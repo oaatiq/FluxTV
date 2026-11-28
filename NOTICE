@@ -1,0 +1,93 @@
+FluxTV / MotionTV
+Copyright (C) 2026 Oussama AATIQ
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+General Public License for more details. The full text is in the LICENSE file, or at
+<https://www.gnu.org/licenses/gpl-3.0.html>.
+
+
+TRADEMARKS
+==========
+
+"FluxTV" and "MotionTV", and their icons, logos, TV banners and store graphics (the files in
+art/, play/graphics/ and the app's launcher icon and banner resources), are trademarks of
+Oussama AATIQ. The GNU General Public License covers the source code; it gives no right to use
+these names or graphics (GPL v3, section 7(e)).
+
+You may say that your work is based on FluxTV or MotionTV. You may not publish a modified version,
+or any other app, under the name FluxTV or MotionTV, with their icons or graphics, or in a way that
+suggests it comes from or is endorsed by Oussama AATIQ. If you publish a modified version, give it
+your own name, icon and application ID (package name).
+
+For permission to use the names or graphics, contact the developer at the address in
+play/PRIVACY.md.
+
+
+THIRD-PARTY SOFTWARE
+====================
+
+The app includes the following libraries. Each keeps its own copyright and license.
+
+GNU General Public License v3.0
+-------------------------------
+- Jellyfin Media3 FFmpeg decoder (org.jellyfin.media3:media3-ffmpeg-decoder)
+  https://github.com/jellyfin/jellyfin-androidx-media
+  AndroidX Media3's FFmpeg extension, built by the Jellyfin project. It contains FFmpeg
+  (https://ffmpeg.org), whose source and licensing are described at https://ffmpeg.org/legal.html.
+  Used to decode AC-3, E-AC-3, MP2 and DTS sound.
+
+Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+----------------------------------------------------------------
+- AndroidX: Core, Activity, Lifecycle, DataStore, WorkManager — The Android Open Source Project
+  https://developer.android.com/jetpack/androidx
+- Jetpack Compose (UI, Foundation, Animation, Material Icons) and Compose for TV Material
+  — The Android Open Source Project, https://developer.android.com/jetpack/compose
+- AndroidX Media3 (ExoPlayer, HLS, DASH, UI, OkHttp data source) — The Android Open Source Project
+  https://github.com/androidx/media
+- Kotlin standard library, kotlinx.coroutines, kotlinx.serialization — JetBrains s.r.o. and
+  Kotlin Programming Language contributors, https://kotlinlang.org
+- OkHttp and Okio — Square, Inc., https://square.github.io/okhttp/
+- Coil — Coil Contributors, https://coil-kt.github.io/coil/
+- ZXing core — ZXing authors, https://github.com/zxing/zxing
+
+MIT License
+-----------
+- Shizuku API and provider (dev.rikka.shizuku:api, dev.rikka.shizuku:provider)
+  https://github.com/RikkaApps/Shizuku-API
+  Used by the GitHub build of FluxTV; the MotionTV (Google Play) edition includes it but turns it off.
+
+  MIT License
+
+  Copyright (c) 2021 RikkaW
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+
+MEDIA IN THE DEMO PLAYLIST AND SCREENSHOTS
+==========================================
+
+The demo playlist (play/demo-playlist.m3u) only links to streams hosted by others; no video is
+included in this repository or the app. The store screenshots show Big Buck Bunny,
+(c) copyright 2008, Blender Foundation, www.bigbuckbunny.org, licensed under the Creative Commons
+Attribution 3.0 license (https://creativecommons.org/licenses/by/3.0/).
