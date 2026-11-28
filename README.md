@@ -859,3 +859,13 @@ and `play/` its store listing; `tools/make_play_art.py` builds its banner and li
 No VOD/series/movie library, DVR/recording, cloud accounts, social features, multiple profiles,
 themes/skins, complex EPG grids, or Viewer-facing codec/resolution/buffer knobs. These must never
 compromise Easy Mode.
+
+## License
+
+Copyright © 2026 Oussama AATIQ. FluxTV and MotionTV are free software under the
+[GNU General Public License v3.0](LICENSE) or any later version. It has to be: the FFmpeg sound
+decoder it includes (Jellyfin's `media3-ffmpeg-decoder`) is GPL v3, so the whole app is.
+
+The names **FluxTV** and **MotionTV**, and their icons and graphics, are trademarks and are not
+covered by the GPL. A modified version needs its own name, icon and application ID.
+[NOTICE](NOTICE) has the trademark terms and the licenses of the libraries the app includes.
