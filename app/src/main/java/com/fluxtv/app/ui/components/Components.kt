@@ -39,12 +39,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -267,6 +274,11 @@ internal fun SwitchMark(checked: Boolean, onAccent: Boolean = false) {
     }
 }
 
+/**
+ * A one-line text field. On a TV remote, ▲ and ▼ leave it for the control above or below: a one-line
+ * field has no other use for them, and without this they stayed in the field, so nothing after it
+ * (the next field, Check and add) could be reached with the arrows.
+ */
 @Composable
 fun FluxTextField(
     label: String,
@@ -278,6 +290,7 @@ fun FluxTextField(
     keyboardType: KeyboardType = KeyboardType.Text
 ) {
     var focused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     val shape = RoundedCornerShape(10.dp)
     Column(modifier) {
         BasicText(label, style = TextStyle(color = FluxMuted, fontSize = 16.sp))
@@ -291,6 +304,14 @@ fun FluxTextField(
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
             modifier = Modifier
                 .fillMaxWidth()
+                .onPreviewKeyEvent { event ->
+                    val direction = when (event.key) {
+                        Key.DirectionDown -> FocusDirection.Down
+                        Key.DirectionUp -> FocusDirection.Up
+                        else -> null
+                    }
+                    direction != null && event.type == KeyEventType.KeyDown && focusManager.moveFocus(direction)
+                }
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .onFocusChanged { focused = it.isFocused }
                 .clip(shape)
