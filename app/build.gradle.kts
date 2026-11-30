@@ -56,7 +56,8 @@ val releaseKeystore: String? = setting("fluxtv.keystore", "FLUXTV_KEYSTORE")
  * Google Play may not do or would have to justify to Google: updating itself (Google Play updates it),
  * the Shizuku helper, and the foreground service that listens for the TV to wake (special use). Its
  * sample playlist is a short list of openly licensed test streams. It targets the API level Google
- * Play requires of phone apps; the other builds keep `targetSdk` below.
+ * Play requires of phone apps; the other builds keep `targetSdk` below. On a phone or tablet, it
+ * keeps playing in a picture-in-picture window when the person leaves it (PICTURE_IN_PICTURE).
  */
 val playApplicationId = "io.github.oaatiq.motiontv"
 val playAppName = "MotionTV"
@@ -91,6 +92,9 @@ android {
         buildConfigField("boolean", "SHIZUKU", "true")
         buildConfigField("String", "SAMPLE_PLAYLIST_URL", "\"https://iptv-org.github.io/iptv/index.m3u\"")
         buildConfigField("String", "SAMPLE_PLAYLIST_NAME", "\"IPTV-Org Sample\"")
+        // Picture-in-picture on phones and tablets (PictureInPicture.kt): MotionTV's, whose manifest
+        // (src/play) declares it; FluxTV stops the channel on leaving, as it always has.
+        buildConfigField("boolean", "PICTURE_IN_PICTURE", "false")
     }
 
     signingConfigs {
@@ -152,6 +156,7 @@ android {
             buildConfigField("boolean", "SHIZUKU", "false")
             buildConfigField("String", "SAMPLE_PLAYLIST_URL", "\"$playSamplePlaylist\"")
             buildConfigField("String", "SAMPLE_PLAYLIST_NAME", "\"$playAppName demo\"")
+            buildConfigField("boolean", "PICTURE_IN_PICTURE", "true")
         }
     }
 

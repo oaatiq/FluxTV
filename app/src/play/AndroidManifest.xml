@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     The Google Play edition, MotionTV (the `play` build type in app/build.gradle.kts): what it leaves
-    out of the main manifest, for Google Play's policies (play/README.md).
+    out of the main manifest, for Google Play's policies (play/README.md), and picture-in-picture on
+    phones, which it adds.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
@@ -24,6 +25,17 @@
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" tools:node="remove" />
 
     <application>
+        <!--
+            What it adds: on a phone or tablet, leaving MotionTV with a channel playing shrinks the
+            picture into a small window over the other apps, where it plays on (PictureInPicture.kt,
+            BuildConfig.PICTURE_IN_PICTURE). Never on a TV, where MotionTV never asks for the window.
+            The activity already handles the size and orientation changes the window brings, so it
+            is not recreated on the way in or out.
+        -->
+        <activity
+            android:name="com.fluxtv.app.MainActivity"
+            android:supportsPictureInPicture="true" />
+
         <service android:name="com.fluxtv.app.WakeListenerService" tools:node="remove" />
         <provider android:name="rikka.shizuku.ShizukuProvider" tools:node="remove" />
         <meta-data android:name="moe.shizuku.client.V3_SUPPORT" tools:node="remove" />

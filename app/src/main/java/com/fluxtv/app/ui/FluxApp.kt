@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fluxtv.app.ui.admin.AdminScreen
@@ -24,13 +25,20 @@ import com.fluxtv.app.ui.theme.ScaledText
  *
  * [touchUi]: a phone or tablet, where Easy Mode is worked by touch ([TouchEasyModeScreen]) instead of
  * a remote; Settings adapts its layout to the narrower screen. [onFullscreen] turns a phone sideways
- * (true) or back upright (false).
+ * (true) or back upright (false). [onPictureBounds] hears where the phone's picture is on screen, for
+ * the picture-in-picture window (MotionTV; null without one).
  *
  * While FluxTV installs its own update on screen, "Updating FluxTV…" covers everything: FluxTV is
  * closed and comes back on the new version by itself (UpdateManager).
  */
 @Composable
-fun FluxApp(vm: AppViewModel, touchUi: Boolean, onExit: () -> Unit, onFullscreen: (Boolean) -> Unit) {
+fun FluxApp(
+    vm: AppViewModel,
+    touchUi: Boolean,
+    onExit: () -> Unit,
+    onFullscreen: (Boolean) -> Unit,
+    onPictureBounds: ((Rect) -> Unit)? = null
+) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val updates by vm.updates.collectAsStateWithLifecycle()
     CompositionLocalProvider(LocalTouchUi provides touchUi) {
@@ -44,7 +52,8 @@ fun FluxApp(vm: AppViewModel, touchUi: Boolean, onExit: () -> Unit, onFullscreen
                         StartingScreen(state.startupMessage, networkLost = state.playback.networkLost)
                     }
                     AppMode.EASY -> ScaledText(textScale) {
-                        if (touchUi) TouchEasyModeScreen(state, vm, onFullscreen) else EasyModeScreen(state, vm, onExit)
+                        if (touchUi) TouchEasyModeScreen(state, vm, onFullscreen, onPictureBounds)
+                        else EasyModeScreen(state, vm, onExit)
                     }
                     AppMode.ADMIN -> AdminScreen(state, vm, onExit)
                 }

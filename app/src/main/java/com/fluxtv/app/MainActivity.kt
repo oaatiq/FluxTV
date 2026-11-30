@@ -13,6 +13,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.ui.geometry.Rect
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -43,6 +44,7 @@ import kotlinx.coroutines.launch
  * On a phone or tablet, Easy Mode is worked by touch instead: the screen turns with the phone (and
  * goes sideways with the full-screen button), the status bar shows while it is upright, and the
  * remote's handler keeps only the keys that mean nothing else, so a keyboard types into the search.
+ * MotionTV there plays on in a picture-in-picture window when left ([PictureInPicture]).
  */
 class MainActivity : ComponentActivity() {
 
@@ -58,6 +60,19 @@ class MainActivity : ComponentActivity() {
 
     /** After the full-screen button, gives the turning back to the phone once it is held that way. */
     private var orientationRelease: OrientationEventListener? = null
+
+    /**
+     * The picture-in-picture window MotionTV plays on in when left on a phone or tablet; null wherever
+     * there is none (FluxTV, a TV, Android 7, a device without it).
+     */
+    private var pictureInPicture: PictureInPicture? = null
+
+    /**
+     * In the picture-in-picture window now. Only asked where there is one: FluxTV and TVs never are,
+     * and on Android 7 to 9 asking is a call to the system.
+     */
+    private val inPictureInPicture: Boolean
+        get() = pictureInPicture != null && isInPictureInPictureMode
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,8 +98,17 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(BootTrace.EXTRA_FROM_BOOT, false) == true) BootTrace.markLaunchedByBoot()
         if (savedInstanceState == null) noteStartedByWakeHelper(intent)
 
+        val pip = PictureInPicture.create(this, viewModel, touchUi)
+        pictureInPicture = pip
+        val onPictureBounds: ((Rect) -> Unit)? = pip?.let { window -> { bounds: Rect -> window.setPictureBounds(bounds) } }
         setContent {
-            FluxApp(viewModel, touchUi, onExit = ::finishAndRemoveTask, onFullscreen = ::setFullscreen)
+            FluxApp(
+                viewModel,
+                touchUi,
+                onExit = ::finishAndRemoveTask,
+                onFullscreen = ::setFullscreen,
+                onPictureBounds = onPictureBounds
+            )
         }
 
         // The last resort when Android gives the video view no surface back after a wake, even
@@ -135,6 +159,8 @@ class MainActivity : ComponentActivity() {
      * a moment while they are hidden.
      */
     private fun applySystemBars() {
+        // The picture-in-picture window has no bars of its own; they are set again on the way out.
+        if (inPictureInPicture) return
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             isAppearanceLightStatusBars = false
@@ -219,9 +245,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // The picture-in-picture window back on screen after the phone's screen was off: the channel
+        // comes back in it. (onResume, which brings it back on every other return, does not come
+        // while the window is small.)
+        if (inPictureInPicture) viewModel.onPictureInPictureShown()
+    }
+
     override fun onPause() {
         super.onPause()
-        viewModel.onActivityPause()
+        // Going into the picture-in-picture window, the channel plays on.
+        viewModel.onActivityPause(toPictureInPicture = inPictureInPicture)
+    }
+
+    // Home, the recent apps, another app: MotionTV on a phone plays on in a small window (PictureInPicture).
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        pictureInPicture?.onUserLeaveHint()
     }
 
     // The TV has gone into standby, or another app is on screen: the video surface goes away with
@@ -240,6 +281,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        pictureInPicture?.release()
+        pictureInPicture = null
         orientationRelease?.disable()
         if (!touchUi) frameRateController.reset()
         super.onDestroy()

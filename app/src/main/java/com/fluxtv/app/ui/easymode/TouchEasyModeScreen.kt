@@ -68,12 +68,15 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -144,9 +147,19 @@ private class BrowseState {
  * opens from them. Either way, swiping up or down on the picture goes to the next or previous channel
  * (▲ / ▼ on the remote), and pressing on a channel for a moment adds it to the favorites or takes it
  * out. [onFullscreen] turns the screen sideways (true) or back upright (false).
+ *
+ * In the picture-in-picture window (MotionTV, [UiState.pictureInPicture]) the picture fills the
+ * window with nothing over it but the dots of a wait, the reason the channel is not playing, and the
+ * channel's name after a change; the window's own buttons do the rest. [onPictureBounds] hears where
+ * the picture is on the full screen, which the window grows out of.
  */
 @Composable
-fun TouchEasyModeScreen(state: UiState, vm: AppViewModel, onFullscreen: (Boolean) -> Unit) {
+fun TouchEasyModeScreen(
+    state: UiState,
+    vm: AppViewModel,
+    onFullscreen: (Boolean) -> Unit,
+    onPictureBounds: ((Rect) -> Unit)? = null
+) {
     val player by vm.controller.activePlayer.collectAsStateWithLifecycle()
     val pausedBySystem by vm.controller.pausedBySystem.collectAsStateWithLifecycle()
     val surfaceGeneration by vm.surfaceGeneration.collectAsStateWithLifecycle()
@@ -176,27 +189,42 @@ fun TouchEasyModeScreen(state: UiState, vm: AppViewModel, onFullscreen: (Boolean
     }
     val toggleFavorite: (Channel) -> Unit = { vm.toggleFavorite(it, announce = true) }
 
+    val pip = state.pictureInPicture
+    // Into the small window: nothing of the full screen is left open behind it, the keyboard least.
+    LaunchedEffect(pip) {
+        if (pip) {
+            controlsShown = false
+            browse.searching = false
+            focusManager.clearFocus()
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
-        val portrait = maxHeight > maxWidth
+        // The small window holds the picture alone, whatever its shape.
+        val portrait = !pip && maxHeight > maxWidth
         val screenWidth = maxWidth
         // Upright, the channels are always on screen, so a list opened sideways has nowhere to be.
         LaunchedEffect(portrait) {
             controlsShown = false
             if (portrait && vm.uiState.value.overlay == EasyOverlay.CHANNEL_LIST) vm.closeOverlay()
         }
+        val reportBounds = onPictureBounds?.takeIf { !pip }
 
         Column(Modifier.fillMaxSize()) {
-            // The picture stays this one view in both layouts, only resized, so turning the phone
-            // never tears down the video surface (which would re-tune the channel).
+            // The picture stays this one view in both layouts and in the small window, only resized,
+            // so turning the phone or leaving it never tears down the video surface (which would
+            // re-tune the channel).
+            val pictureArea = if (portrait) {
+                Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .aspectRatio(16f / 9f)
+            } else {
+                Modifier.fillMaxSize()
+            }
             Box(
-                if (portrait) {
-                    Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                        .aspectRatio(16f / 9f)
-                } else {
-                    Modifier.fillMaxSize()
-                }
+                if (reportBounds == null) pictureArea
+                else pictureArea.onGloballyPositioned { reportBounds(it.boundsInWindow()) }
             ) {
                 PlayerSurface(
                     player = player,
@@ -205,104 +233,109 @@ fun TouchEasyModeScreen(state: UiState, vm: AppViewModel, onFullscreen: (Boolean
                     generation = surfaceGeneration,
                     modifier = Modifier.fillMaxSize()
                 )
-                Box(
-                    Modifier.fillMaxSize().videoGestures(
-                        onTap = {
-                            focusManager.clearFocus()
-                            if (!portrait) {
-                                if (controlsShown) controlsShown = false else { controlsShown = true; touched() }
+                if (pip) {
+                    // Over other apps: the picture alone, and the little it needs to say.
+                    PictureInPictureOverlay(state, pausedBySystem)
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().videoGestures(
+                            onTap = {
+                                focusManager.clearFocus()
+                                if (!portrait) {
+                                    if (controlsShown) controlsShown = false else { controlsShown = true; touched() }
+                                }
+                            },
+                            onSwipe = { up ->
+                                if (controlsShown) touched()
+                                if (up) vm.channelUp() else vm.channelDown()
                             }
-                        },
-                        onSwipe = { up ->
-                            if (controlsShown) touched()
-                            if (up) vm.channelUp() else vm.channelDown()
-                        }
-                    )
-                )
-
-                if (!portrait && state.channels.isEmpty()) {
-                    NoChannels(state, onSettings = vm::requestAdmin, Modifier.fillMaxSize().background(Scrim).overscan())
-                }
-
-                val problem = state.playback.problem ?: PlaybackProblem.UNAVAILABLE
-                val listOpen = state.overlay != EasyOverlay.NONE
-                when {
-                    recovery && portrait -> CompactRecovery(problem, onRetry = vm::retryCurrent)
-                    recovery && !listOpen -> RecoveryCard(
-                        channel = state.playback.channel ?: channel,
-                        problem = problem,
-                        onRetry = vm::retryCurrent,
-                        onPrevious = vm::channelDown,
-                        onNext = vm::channelUp,
-                        onChannels = vm::openChannelList
-                    )
-                    pausedBySystem && channel != null -> RoundButton(
-                        "Play",
-                        onClick = vm::resumePlayback,
-                        modifier = Modifier.align(Alignment.Center),
-                        size = 72.dp
-                    ) { Glyph(Icons.Filled.PlayArrow, FluxOnSurface, 44.dp) }
-                    notice != null && !listOpen -> StreamNoticeCard(
-                        notice,
-                        compact = true,
-                        modifier = Modifier.align(Alignment.Center).padding(12.dp)
-                    )
-                }
-
-                // A lost or slow connection, at the top left of the picture while it lasts. Not with
-                // a retry or the reconnecting screen, which show its icon themselves, nor under the
-                // sideways controls, which take that corner for a moment.
-                val connection = state.playback.connectionNotice()
-                if (connection != null && !recovery && notice !is StreamNotice.Retrying && (portrait || !controlsShown)) {
-                    Box(Modifier.fillMaxSize().overscan(), contentAlignment = Alignment.TopStart) {
-                        ConnectionBadge(connection, compact = true)
-                    }
-                }
-
-                if (!portrait && !listOpen && !recovery) {
-                    if (controlsShown) {
-                        LandscapeControls(
-                            channel = channel,
-                            guide = guide,
-                            isFavorite = isFavorite,
-                            onPrevious = { touched(); vm.channelDown() },
-                            onNext = { touched(); vm.channelUp() },
-                            onChannels = { controlsShown = false; vm.openChannelList() },
-                            onFavorite = { touched(); channel?.let(toggleFavorite) },
-                            onSettings = vm::requestAdmin,
-                            onLeaveFullscreen = { controlsShown = false; onFullscreen(false) }
                         )
-                    } else if (state.showInfoBanner && channel != null) {
-                        LandscapeBanner(channel, guide, isFavorite)
-                    }
-                }
-
-                if (portrait && channel != null) {
-                    RoundButton(
-                        "Full screen",
-                        onClick = { onFullscreen(true) },
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
-                        size = 44.dp
-                    ) { FullscreenGlyph(leave = false, color = FluxOnSurface, modifier = Modifier.size(20.dp)) }
-                }
-
-                if (!portrait && state.overlay == EasyOverlay.CHANNEL_LIST) {
-                    LandscapeChannelPanel(
-                        screenWidth = screenWidth,
-                        state = state,
-                        guide = guide,
-                        browse = browse,
-                        onSelect = select,
-                        onToggleFavorite = toggleFavorite,
-                        onClose = {
-                            focusManager.clearFocus()
-                            vm.closeOverlay()
-                        }
                     )
-                }
 
-                state.transientMessage?.let {
-                    Box(Modifier.fillMaxSize().overscan(), contentAlignment = Alignment.TopCenter) { StatusPill(it) }
+                    if (!portrait && state.channels.isEmpty()) {
+                        NoChannels(state, onSettings = vm::requestAdmin, Modifier.fillMaxSize().background(Scrim).overscan())
+                    }
+
+                    val problem = state.playback.problem ?: PlaybackProblem.UNAVAILABLE
+                    val listOpen = state.overlay != EasyOverlay.NONE
+                    when {
+                        recovery && portrait -> CompactRecovery(problem, onRetry = vm::retryCurrent)
+                        recovery && !listOpen -> RecoveryCard(
+                            channel = state.playback.channel ?: channel,
+                            problem = problem,
+                            onRetry = vm::retryCurrent,
+                            onPrevious = vm::channelDown,
+                            onNext = vm::channelUp,
+                            onChannels = vm::openChannelList
+                        )
+                        pausedBySystem && channel != null -> RoundButton(
+                            "Play",
+                            onClick = vm::resumePlayback,
+                            modifier = Modifier.align(Alignment.Center),
+                            size = 72.dp
+                        ) { Glyph(Icons.Filled.PlayArrow, FluxOnSurface, 44.dp) }
+                        notice != null && !listOpen -> StreamNoticeCard(
+                            notice,
+                            compact = true,
+                            modifier = Modifier.align(Alignment.Center).padding(12.dp)
+                        )
+                    }
+
+                    // A lost or slow connection, at the top left of the picture while it lasts. Not with
+                    // a retry or the reconnecting screen, which show its icon themselves, nor under the
+                    // sideways controls, which take that corner for a moment.
+                    val connection = state.playback.connectionNotice()
+                    if (connection != null && !recovery && notice !is StreamNotice.Retrying && (portrait || !controlsShown)) {
+                        Box(Modifier.fillMaxSize().overscan(), contentAlignment = Alignment.TopStart) {
+                            ConnectionBadge(connection, compact = true)
+                        }
+                    }
+
+                    if (!portrait && !listOpen && !recovery) {
+                        if (controlsShown) {
+                            LandscapeControls(
+                                channel = channel,
+                                guide = guide,
+                                isFavorite = isFavorite,
+                                onPrevious = { touched(); vm.channelDown() },
+                                onNext = { touched(); vm.channelUp() },
+                                onChannels = { controlsShown = false; vm.openChannelList() },
+                                onFavorite = { touched(); channel?.let(toggleFavorite) },
+                                onSettings = vm::requestAdmin,
+                                onLeaveFullscreen = { controlsShown = false; onFullscreen(false) }
+                            )
+                        } else if (state.showInfoBanner && channel != null) {
+                            LandscapeBanner(channel, guide, isFavorite)
+                        }
+                    }
+
+                    if (portrait && channel != null) {
+                        RoundButton(
+                            "Full screen",
+                            onClick = { onFullscreen(true) },
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                            size = 44.dp
+                        ) { FullscreenGlyph(leave = false, color = FluxOnSurface, modifier = Modifier.size(20.dp)) }
+                    }
+
+                    if (!portrait && state.overlay == EasyOverlay.CHANNEL_LIST) {
+                        LandscapeChannelPanel(
+                            screenWidth = screenWidth,
+                            state = state,
+                            guide = guide,
+                            browse = browse,
+                            onSelect = select,
+                            onToggleFavorite = toggleFavorite,
+                            onClose = {
+                                focusManager.clearFocus()
+                                vm.closeOverlay()
+                            }
+                        )
+                    }
+
+                    state.transientMessage?.let {
+                        Box(Modifier.fillMaxSize().overscan(), contentAlignment = Alignment.TopCenter) { StatusPill(it) }
+                    }
                 }
             }
 
@@ -322,7 +355,7 @@ fun TouchEasyModeScreen(state: UiState, vm: AppViewModel, onFullscreen: (Boolean
     }
 
     // Back closes what is open; with nothing open it leaves FluxTV, as Back does in any phone app.
-    BackHandler(enabled = state.overlay != EasyOverlay.NONE || controlsShown || browse.searching) {
+    BackHandler(enabled = !pip && (state.overlay != EasyOverlay.NONE || controlsShown || browse.searching)) {
         when {
             browse.searching -> focusManager.clearFocus()
             state.overlay != EasyOverlay.NONE -> vm.closeOverlay()
@@ -353,6 +386,68 @@ private fun Modifier.videoGestures(onTap: () -> Unit, onSwipe: (up: Boolean) -> 
                 }
             )
         }
+}
+
+/**
+ * Over the picture in the picture-in-picture window, too small for sentences: in the middle, the
+ * moving dots while the channel starts or reconnects and the icon of what keeps it from playing (the
+ * provider, a picture problem, Android's pause, a channel given up on); in the corner, the icon of a
+ * lost or slow connection; and at the bottom, the channel's number and name for a moment after a
+ * change (the window's Previous / Next). Nothing to touch: the window's own buttons are the controls.
+ */
+@Composable
+private fun PictureInPictureOverlay(state: UiState, pausedBySystem: Boolean) {
+    val playback = state.playback
+    val notice = rememberStreamNotice(playback, pausedBySystem)
+    val problem = when {
+        playback.showRecoveryPrompt -> playback.problem ?: PlaybackProblem.UNAVAILABLE
+        notice is StreamNotice.Retrying -> notice.problem
+        notice is StreamNotice.Picture -> notice.problem
+        notice == StreamNotice.Paused -> PlaybackProblem.PAUSED
+        else -> null
+    }
+    val working = notice == StreamNotice.Busy || notice is StreamNotice.Retrying ||
+        (notice is StreamNotice.Picture && notice.problem.healing)
+    val connection = playback.connectionNotice()
+    val channel = state.currentChannel
+    Box(Modifier.fillMaxSize()) {
+        if (problem != null || working) {
+            Row(
+                Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Scrim)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (problem != null) ProblemIcon(problem, 18.dp, FluxOnSurface)
+                if (problem != null && working) Spacer(Modifier.width(8.dp))
+                if (working) WaitingDots(5.dp)
+            }
+        } else if (connection != null) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Scrim)
+                    .padding(4.dp)
+            ) { ProblemIcon(connection.problem, 14.dp, FluxOnSurface) }
+        }
+        if (state.showInfoBanner && channel != null) {
+            BasicText(
+                "${channel.number}  ${channel.name}",
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(Scrim)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = FluxOnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            )
+        }
+    }
 }
 
 /** Upright: the channel playing, Previous / Next, and the channel list, under the picture. */
