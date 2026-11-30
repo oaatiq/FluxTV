@@ -342,6 +342,19 @@ The full-screen button turns the screen at once, whichever way the phone is held
 on, the phone takes over again once it is held the new way; with the rotation locked, the screen
 stays as the button left it, so full screen works with the lock on too.
 
+**In a small window (MotionTV only).** Leave MotionTV while a channel plays (Home, the recent apps,
+another app) and the channel keeps playing in a small picture-in-picture window over the other
+apps, on Android 8 and newer. It is moved, resized and closed like any such window; a tap on it shows
+Android's buttons for it, with MotionTV's **Previous** and **Next** channel (and **Play** once
+Android paused the channel for another app's sound), and the middle one brings MotionTV back full
+screen, as it was. The window shows the picture alone; the dots while a channel starts, an icon when
+it cannot play, and the channel's name for a moment after a change. Closing it stops the channel, as
+leaving always did. Leaving from Settings, or with a channel that failed or that Android paused,
+stops it as before, and **Back** still leaves without a window. With the screen off, the channel
+stops (or plays its sound on, with **Keep playing with the screen off**) and comes back in the window
+once the phone is unlocked. Android's own setting (Settings → Apps → MotionTV → Picture-in-picture)
+turns the window off. FluxTV from GitHub has no window, and neither edition has one on a TV.
+
 What a phone does differently from a TV:
 
 - **It never opens by itself.** Starting when the TV turns on (after a boot, or a wake from standby)
@@ -705,8 +718,9 @@ never over it, so the TVs above keep their FluxTV and its GitHub updates.
 
 It is the `play` build type (`./gradlew :app:bundlePlay`), with its own manifest and resources in
 `app/src/play`: no self-updates (Google Play updates it), no Shizuku helper, no wake listener
-service, a sample playlist of openly licensed streams, and `targetSdk` 36. The name it shows comes
-from `AppName`. [play/README.md](play/README.md) has the listing, graphics, privacy policy and the
+service, a sample playlist of openly licensed streams, and `targetSdk` 36. On phones and tablets it
+adds a picture-in-picture window ([On a phone or tablet](#on-a-phone-or-tablet)). The name it shows
+comes from `AppName`. [play/README.md](play/README.md) has the listing, graphics, privacy policy and the
 publishing steps.
 
 ## Acceptance testing
@@ -823,6 +837,13 @@ Unplug headphones while a channel plays: it pauses and offers Play. Lock and unl
 restart it: FluxTV does not open by itself. On a TV, everything above is as before: the remote's
 controls, starting when the TV turns on, and refresh-rate matching.
 
+**Phone, MotionTV's small window.** With a channel playing, go Home: the picture shrinks into a small
+window that keeps playing. Tap it: **Next** changes the channel there (its name shows for a moment),
+and the middle button brings MotionTV back full screen on that channel without restarting it. Turn
+the screen off and unlock: the channel comes back in the window. Close the window: the channel stops
+(Diagnostics: *left the screen*). From Settings, or after **Back**, Home leaves with no window. On a
+TV (or an emulator without a touchscreen) Home leaves as before, with no window.
+
 ## Project structure
 
 ```
@@ -843,6 +864,7 @@ app/src/main/java/com/fluxtv/app/
 │                   install (Shizuku helper or Android's installer), the background job
 ├─ work/            WorkManager periodic refresh
 ├─ DeviceKind       TV or phone/tablet, which decides the layout and whether FluxTV starts by itself
+├─ PictureInPicture MotionTV's small window on a phone: when it opens, its shape and its buttons
 └─ MainActivity     central remote-key handling + fullscreen + frame-rate matching; orientation and
                     system bars on a phone
 ```

@@ -34,14 +34,23 @@ It is the `play` build type in `app/build.gradle.kts`, with its own manifest and
 | Shizuku helper | Yes | No |
 | Sample playlist | iptv-org's index | `demo-playlist.m3u` (iptv-org lists channels whose rights Play reviewers cannot check) |
 | `targetSdk` | 34 | 36, which Play has required of phone apps since 31 August 2026 |
+| Picture-in-picture | No | On phones and tablets: leaving with a channel playing keeps it in a small window (`PictureInPicture.kt`). Never on a TV |
 
 The code reads these as `BuildConfig.APP_NAME`, `SELF_UPDATE`, `WAKE_SERVICE`, `SHIZUKU`,
-`SAMPLE_PLAYLIST_URL` and `SAMPLE_PLAYLIST_NAME`. Every name a person reads comes from `AppName`.
+`SAMPLE_PLAYLIST_URL`, `SAMPLE_PLAYLIST_NAME` and `PICTURE_IN_PICTURE`. Every name a person reads
+comes from `AppName`.
 
 Checked on the Android 17 emulator with 16 KB memory pages, at target 36: a playlist added, live HLS
 and DASH and the films play, Back steps through Settings and out, Settings → Updates says Google Play
 updates it, and "Keep playing with the screen off" starts its media service with the screen off.
 The native libraries (FFmpeg, graphics-path, DataStore) are 16 KB aligned, as Play requires.
+
+Picture-in-picture was checked there too (2026-11-30): Home and Recents into the window with the
+channel playing on, Next from the window, back to full screen (upright or sideways) without a
+re-tune, screen off and unlock (the channel comes back in the window, with *Keep playing with the
+screen off* on or off), closing the window, and no window from Settings or after Back. On an
+emulator without a touchscreen (the TV layout) Home stops the channel as before, with no window.
+Android 8 to 11, which go into the window from `onUserLeaveHint`, have not been tried on a device.
 
 ## Building the bundle to upload
 

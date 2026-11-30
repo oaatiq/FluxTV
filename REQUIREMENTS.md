@@ -258,6 +258,20 @@ implementation.
   focus is handled as on the TV, so a call pauses it and it plays on afterwards.
 - **Keys** — on a phone only channel up / down, last channel and info / guide keep their remote
   meaning, so a keyboard types into the search (`MainActivity.TOUCH_KEYS`).
+- **Picture-in-picture (MotionTV only)** — `PictureInPicture.kt`, on with
+  `BuildConfig.PICTURE_IN_PICTURE` in the `play` build type, whose manifest (`app/src/play`) declares
+  `supportsPictureInPicture`; FluxTV's manifest and builds are unchanged. On a phone or tablet,
+  Android 8+, leaving with a channel playing, starting or reconnecting (Home, recent apps, another
+  app) keeps it playing in a small window: auto-enter on Android 12+, `onUserLeaveHint` before; not
+  from Settings, nor for a channel that failed or that Android paused, and never on a TV. The window
+  takes the picture's shape (pixel aspect included) and grows from where it was (source rect hint);
+  its buttons are Previous / Next, and Play after Android's pause. Easy Mode shows the picture alone
+  in it (`UiState.pictureInPicture`, `TouchEasyModeScreen.PictureInPictureOverlay`: the dots, the
+  problem icon, the channel's name after a change), with the same video view, so going in or out
+  never re-tunes. For playback the window is FluxTV on screen (`AppViewModel.onActivityPause`,
+  `onPictureInPictureShown`): closing it stops the channel as leaving does, the screen going off
+  follows *Keep playing with the screen off*, and unlocking re-tunes the channel in the window.
+  Diagnostics records going in and out.
 - **Acceptance test** — README → Acceptance testing → *Phone*.
 
 ## Visual feedback for streaming problems (added section)

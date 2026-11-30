@@ -131,7 +131,12 @@ data class UiState(
     val firstLoadFailed: Boolean = false,
     /** How adding the last playlist went (Settings, and the phone page). */
     val addStatus: AddStatus? = null,
-    val phoneSetup: PhoneSetup? = null
+    val phoneSetup: PhoneSetup? = null,
+    /**
+     * The picture is in its picture-in-picture window, over other apps (MotionTV on a phone or tablet,
+     * see PictureInPicture): Easy Mode shows the picture alone.
+     */
+    val pictureInPicture: Boolean = false
 ) {
     /** Channels the Viewer may reach in Easy Mode (favorites-only aware), ordered by number. */
     val lineup: List<Channel>
@@ -193,6 +198,8 @@ class AppViewModel(
     private var currentChannelId: String? = null
     private var previousChannelId: String? = null
     private var started = false
+
+    /** FluxTV is on screen to be watched: resumed, or showing the channel in its picture-in-picture window. */
     private var resumed = false
     private var videoSurfaceReady = false
     private var retuneWhenOnScreen = false
@@ -1108,7 +1115,13 @@ class AppViewModel(
         if (_state.value.mode == AppMode.EASY) container.playerController.onResume()
     }
 
-    fun onActivityPause() {
+    /**
+     * The activity is paused. [toPictureInPicture]: it is going into its picture-in-picture window (a
+     * phone, MotionTV), where the channel plays on, so FluxTV is still on screen and nothing changes:
+     * the window going (closed, or the phone's screen off) is onActivityStop, as leaving always is.
+     */
+    fun onActivityPause(toPictureInPicture: Boolean = false) {
+        if (toPictureInPicture) return
         resumed = false
         surfaceWatchJob?.cancel()
         // The phone's screen is going off and the sound is to play on: no pause on the way, which
@@ -1142,6 +1155,28 @@ class AppViewModel(
         // saved now.
         if (lastChannelJob?.isActive == true) saveLastChannel(0)
     }
+
+    /**
+     * The picture-in-picture window went up ([on]) or away (PictureInPicture, a phone with MotionTV).
+     * Easy Mode shows the picture alone in it; for playback, the window is FluxTV on screen.
+     */
+    fun onPictureInPictureChanged(on: Boolean) {
+        if (_state.value.pictureInPicture == on) return
+        _state.update { it.copy(pictureInPicture = on) }
+        val channel = _state.value.currentChannel?.name
+        logStandby(
+            if (!on) "$AppName left its small window"
+            else if (channel != null) "$AppName went into a small window over other apps: $channel plays on"
+            else "$AppName went into a small window over other apps"
+        )
+    }
+
+    /**
+     * The picture-in-picture window is on screen again after it was hidden: the phone's screen went
+     * off and came back. FluxTV is back on screen as after any return, so the channel is tuned
+     * again in the window once its video surface is back.
+     */
+    fun onPictureInPictureShown() = onActivityResume()
 
     /**
      * Whether FluxTV leaving the screen now is a phone's screen going off with a channel playing, and
