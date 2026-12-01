@@ -336,11 +336,29 @@ channel banner, as on the TV.
 | **Swipe up / down on the picture** | Next / previous channel (like ▲ / ▼ on the remote) |
 | **Press and hold a channel** | Add it to the favorites, or take it out; a message says which |
 | **Tap the picture** (sideways) | Show or hide the controls |
-| **Back** | Close the list, the controls or the keyboard; then leave FluxTV, as in any phone app |
+| **Back** | Close the list, the controls or the keyboard; then leave FluxTV, as in any phone app (MotionTV first shrinks the picture into its small player, below) |
 
 The full-screen button turns the screen at once, whichever way the phone is held. With auto-rotate
 on, the phone takes over again once it is held the new way; with the rotation locked, the screen
 stays as the button left it, so full screen works with the lock on too.
+
+**The small player (MotionTV only).** Back on the picture shrinks it, in a quarter of a second, into
+a small player in the bottom corner, and the channel list takes the whole screen under a *Channels*
+heading with ⚙ Settings, with more channels in sight; sideways it works the same way. The channel
+plays on without a break: it is the same video view, only drawn smaller, so nothing reconnects,
+buffers or goes black. Scroll and search the list freely: nothing changes channel until one is
+tapped, and a channel tapped plays in the small player, which stays small.
+
+| On the small player | Does |
+|---|---|
+| **Tap** | Make the picture big again, on the channel playing (so does tapping that channel in the list) |
+| **Swipe up / down** | Next / previous channel, as on the big picture |
+| **×** | Close it: the channel stops, and stays stopped until a channel is tapped in the list |
+| **Play** (after Android paused the channel) | Play it again |
+
+Swiping down never closes it, as that is the previous channel. **Back** from the small player leaves
+MotionTV, which stops the channel; **Home** from it goes into the small window below. FluxTV from
+GitHub has no small player, and neither edition has one on a TV.
 
 **In a small window (MotionTV only).** Leave MotionTV while a channel plays (Home, the recent apps,
 another app) and the channel keeps playing in a small picture-in-picture window over the other
@@ -350,7 +368,9 @@ Android paused the channel for another app's sound), and the middle one brings M
 screen, as it was. The window shows the picture alone; the dots while a channel starts, an icon when
 it cannot play, and the channel's name for a moment after a change. Closing it stops the channel, as
 leaving always did. Leaving from Settings, or with a channel that failed or that Android paused,
-stops it as before, and **Back** still leaves without a window. With the screen off, the channel
+stops it as before, and **Back** still leaves without a window (from the small player). Home from the
+small player goes into the window too, and the window comes back full screen with the picture big.
+With the screen off, the channel
 stops (or plays its sound on, with **Keep playing with the screen off**) and comes back in the window
 once the phone is unlocked. Android's own setting (Settings → Apps → MotionTV → Picture-in-picture)
 turns the window off. FluxTV from GitHub has no window, and neither edition has one on a TV.
@@ -719,7 +739,7 @@ never over it, so the TVs above keep their FluxTV and its GitHub updates.
 It is the `play` build type (`./gradlew :app:bundlePlay`), with its own manifest and resources in
 `app/src/play`: no self-updates (Google Play updates it), no Shizuku helper, no wake listener
 service, a sample playlist of openly licensed streams, and `targetSdk` 36. On phones and tablets it
-adds a picture-in-picture window ([On a phone or tablet](#on-a-phone-or-tablet)). The name it shows
+adds a small player and a picture-in-picture window ([On a phone or tablet](#on-a-phone-or-tablet)). The name it shows
 comes from `AppName`. [play/README.md](play/README.md) has the listing, graphics, privacy policy and the
 publishing steps.
 
@@ -843,6 +863,19 @@ and the middle button brings MotionTV back full screen on that channel without r
 the screen off and unlock: the channel comes back in the window. Close the window: the channel stops
 (Diagnostics: *left the screen*). From Settings, or after **Back**, Home leaves with no window. On a
 TV (or an emulator without a touchscreen) Home leaves as before, with no window.
+
+**Phone, MotionTV's small player.** With a channel playing upright, press Back: in a quarter of a
+second the picture shrinks into the bottom-right corner and the list takes the screen, the picture
+and sound going on without a break (Diagnostics: no new *Preparing* line). Scroll the list: the
+channel plays on. Swipe up and down on the small player: the next and previous channel play in it,
+with their name on it for a moment, and ▶ follows in the list. Tap another channel: it plays in the
+small player. Tap the small player (or the channel playing, in the list): the picture grows back to
+its place without restarting. Press ×: the small player slides away and the channel stops
+(Diagnostics: *The small player was closed*); go Home and come back, or open Settings and leave it:
+it stays stopped until a channel is tapped. Sideways, and turning the phone while it is small: the
+same, the list on the whole screen. Home from the small player: the small window. Back from it:
+MotionTV leaves. On a TV (or an emulator without a touchscreen), Back opens the channel list as
+before.
 
 ## Project structure
 

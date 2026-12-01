@@ -1,6 +1,14 @@
 package com.fluxtv.app.ui.easymode
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -19,7 +27,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,10 +39,13 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -56,43 +69,63 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.fluxtv.app.AppName
+import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.data.guide.Guide
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.playback.PlaybackProblem
@@ -114,12 +147,24 @@ import java.text.Normalizer
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** How long the controls stay on the full-screen picture after the last touch. */
 private const val CONTROLS_MS = 5_000L
 
 /** How far a finger travels up or down the picture to change channel. */
 private val SWIPE_DISTANCE = 56.dp
+
+/** How long the picture takes to go into the small player and out again (MotionTV), as a video app's does. */
+private const val MINI_MS = 250
+
+private val MiniMotion = tween<Float>(MINI_MS, easing = FastOutSlowInEasing)
+private val MiniEnter = fadeIn(tween(MINI_MS)) + expandVertically(tween(MINI_MS, easing = FastOutSlowInEasing))
+private val MiniExit = fadeOut(tween(MINI_MS)) + shrinkVertically(tween(MINI_MS, easing = FastOutSlowInEasing))
+
+/** The small player's rounded corners, and the thin line around it that sets it off from the list. */
+private val MiniCorner = 12.dp
+private val MiniOutline = Color(0x40FFFFFF)
 
 private val Scrim = Color(0xCC0A0F18)
 private val PanelBackground = Color(0xF2080C14)
@@ -152,6 +197,14 @@ private class BrowseState {
  * window with nothing over it but the dots of a wait, the reason the channel is not playing, and the
  * channel's name after a change; the window's own buttons do the rest. [onPictureBounds] hears where
  * the picture is on the full screen, which the window grows out of.
+ *
+ * MotionTV also has a small player ([UiState.miniPlayer]): Back on the picture shrinks it into the
+ * bottom corner, and the channel list takes the whole screen, with more channels in sight. The
+ * channel plays on: it is the same video view, laid out as before and only drawn smaller
+ * ([pictureTransform]), so nothing re-tunes, buffers or goes black. Over the small player, a tap
+ * makes the picture big again, a swipe up or down changes channel as on the big picture, and ×
+ * closes it, which stops the channel. Swiping down never closes it: that is the previous channel.
+ * A channel tapped in the list plays in the small player.
  */
 @Composable
 fun TouchEasyModeScreen(
@@ -199,32 +252,93 @@ fun TouchEasyModeScreen(
         }
     }
 
+    // The small player (MotionTV): never in the picture-in-picture window, which is small already.
+    val mini = BuildConfig.MINI_PLAYER && state.miniPlayer && !pip
+    val closed = mini && state.playerClosed
+    // How far the picture is on its way into the small player (0: full size, 1: in it), and whether
+    // the small player is in place (1) or has slid down out of the screen, closed (0). Both are read
+    // only while laying out and drawing, so the move does not recompose the screen at every frame.
+    val shrink = remember { Animatable(if (mini) 1f else 0f) }
+    val presence = remember { Animatable(if (closed) 0f else 1f) }
+    LaunchedEffect(mini, pip) {
+        if (pip) shrink.snapTo(0f) else shrink.animateTo(if (mini) 1f else 0f, MiniMotion)
+    }
+    LaunchedEffect(closed) { presence.animateTo(if (closed) 0f else 1f, MiniMotion) }
+    val inCorner by remember { derivedStateOf { shrink.value >= 1f && presence.value >= 1f } }
+    val shrunk by remember { derivedStateOf { shrink.value > 0f } }
+    LaunchedEffect(mini) { if (mini) controlsShown = false }
+
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         // The small window holds the picture alone, whatever its shape.
         val portrait = !pip && maxHeight > maxWidth
         val screenWidth = maxWidth
+        val screenHeight = constraints.maxHeight
         // Upright, the channels are always on screen, so a list opened sideways has nowhere to be.
         LaunchedEffect(portrait) {
             controlsShown = false
             if (portrait && vm.uiState.value.overlay == EasyOverlay.CHANNEL_LIST) vm.closeOverlay()
         }
         val reportBounds = onPictureBounds?.takeIf { !pip }
+        // Upright, the picture is under the status bar and clear of a cut-out at the side.
+        val pictureInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+        val layoutDirection = LocalLayoutDirection.current
+        // Where the small player sits; null where there is none (FluxTV).
+        val miniBounds = if (BuildConfig.MINI_PLAYER) rememberMiniPlayerBounds(constraints, portrait) else null
 
         Column(Modifier.fillMaxSize()) {
-            // The picture stays this one view in both layouts and in the small window, only resized,
-            // so turning the phone or leaving it never tears down the video surface (which would
-            // re-tune the channel).
+            // The picture stays this one view in both layouts, in the small window and in the small
+            // player, only resized or drawn smaller, so turning the phone, leaving it or shrinking
+            // the picture never tears down the video surface (which would re-tune the channel).
+            val collapse = if (miniBounds == null) Modifier else Modifier.collapsing { 1f - shrink.value }
             val pictureArea = if (portrait) {
                 Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .windowInsetsPadding(pictureInsets)
+                    .then(collapse)
                     .aspectRatio(16f / 9f)
             } else {
-                Modifier.fillMaxSize()
+                collapse.fillMaxSize()
             }
+            // The small player's own controls report where it is, once it is there.
+            val reportPicture = reportBounds?.takeIf { !mini }
             Box(
-                if (reportBounds == null) pictureArea
-                else pictureArea.onGloballyPositioned { reportBounds(it.boundsInWindow()) }
+                // Drawn over the list it shrinks onto.
+                (if (miniBounds == null) Modifier else Modifier.zIndex(1f))
+                    .then(pictureArea)
+                    .then(if (reportPicture == null) Modifier else Modifier.onGloballyPositioned { reportPicture(it.boundsInWindow()) })
+                    .then(
+                        if (miniBounds == null) Modifier
+                        else Modifier.graphicsLayer {
+                            if (size.width.isNaN() || size.width <= 0f) return@graphicsLayer
+                            val progress = if (pip) 0f else shrink.value
+                            val frame = PixelRect(
+                                left = if (portrait) pictureInsets.getLeft(this, layoutDirection) else 0,
+                                top = if (portrait) pictureInsets.getTop(this) else 0,
+                                width = size.width.roundToInt(),
+                                height = size.height.roundToInt()
+                            )
+                            val move = pictureTransform(
+                                frame,
+                                miniBounds,
+                                progress,
+                                away = if (pip) 0f else 1f - presence.value,
+                                screenHeight = screenHeight
+                            )
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            scaleX = move.scale
+                            scaleY = move.scale
+                            translationX = move.translationX
+                            translationY = move.translationY
+                            shape = PictureClip(
+                                move.clipLeft,
+                                move.clipTop,
+                                move.clipRight,
+                                move.clipBottom,
+                                radius = MiniCorner.toPx() * progress / move.scale
+                            )
+                            clip = true
+                        }
+                    )
             ) {
                 PlayerSurface(
                     player = player,
@@ -235,8 +349,9 @@ fun TouchEasyModeScreen(
                 )
                 if (pip) {
                     // Over other apps: the picture alone, and the little it needs to say.
-                    PictureInPictureOverlay(state, pausedBySystem)
-                } else {
+                    SmallPictureOverlay(state, pausedBySystem)
+                } else if (!mini) {
+                    // (In the small player, the picture alone: its controls are over it, at its size.)
                     Box(
                         Modifier.fillMaxSize().videoGestures(
                             onTap = {
@@ -339,8 +454,10 @@ fun TouchEasyModeScreen(
                 }
             }
 
-            if (portrait) {
-                PortraitPanel(
+            // Upright under the picture; with the small player, on the whole screen, either way up (it
+            // comes up from below as the picture goes small sideways, and goes back down after it).
+            if (!pip && (portrait || shrunk)) {
+                ChannelPanel(
                     state = state,
                     guide = guide,
                     browse = browse,
@@ -348,19 +465,171 @@ fun TouchEasyModeScreen(
                     vm = vm,
                     onSelect = select,
                     onToggleFavorite = toggleFavorite,
+                    details = portrait && !mini,
+                    heading = mini || !portrait,
+                    // Room at the end of the list, so that its last channels can come out from under
+                    // the small player.
+                    playerSpace = if (miniBounds != null && mini && !closed) {
+                        with(LocalDensity.current) { miniBounds.height.toDp() } + MINI_PLAYER_MARGIN_DP.dp + 8.dp
+                    } else {
+                        0.dp
+                    },
+                    insets = if (portrait) {
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                    } else {
+                        WindowInsets.safeDrawing
+                    },
                     modifier = Modifier.weight(1f).fillMaxWidth()
+                )
+            }
+        }
+
+        if (miniBounds != null && mini && !closed && inCorner) {
+            MiniPlayerControls(
+                state = state,
+                pausedBySystem = pausedBySystem,
+                bounds = miniBounds,
+                onExpand = {
+                    focusManager.clearFocus()
+                    vm.expandPlayer()
+                },
+                onSwipe = { up -> if (up) vm.channelUp() else vm.channelDown() },
+                onClose = vm::closePlayer,
+                onPlay = vm::resumePlayback,
+                onBounds = reportBounds,
+                modifier = Modifier.align(AbsoluteAlignment.TopLeft)
+            )
+        }
+        // A favorite added or taken out with the picture small: said over the list.
+        if (mini) {
+            state.transientMessage?.let {
+                StatusPill(
+                    it,
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                 )
             }
         }
     }
 
     // Back closes what is open; with nothing open it leaves FluxTV, as Back does in any phone app.
-    BackHandler(enabled = !pip && (state.overlay != EasyOverlay.NONE || controlsShown || browse.searching)) {
+    // MotionTV first shrinks the picture into the small player, as a phone's video app does; Back from
+    // there leaves.
+    val canShrink = BuildConfig.MINI_PLAYER && !mini && channel != null && state.channels.isNotEmpty()
+    BackHandler(enabled = !pip && (state.overlay != EasyOverlay.NONE || controlsShown || browse.searching || canShrink)) {
         when {
             browse.searching -> focusManager.clearFocus()
             state.overlay != EasyOverlay.NONE -> vm.closeOverlay()
-            else -> controlsShown = false
+            controlsShown -> controlsShown = false
+            else -> vm.minimizePlayer()
         }
+    }
+}
+
+/** Where the small player sits on this screen, in px ([miniPlayerBounds]). */
+@Composable
+private fun rememberMiniPlayerBounds(constraints: Constraints, portrait: Boolean): PixelRect {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    // The system bars and the camera cut-out, not the keyboard, which covers the small player while up.
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val left = bars.getLeft(density, layoutDirection)
+    val top = bars.getTop(density)
+    val right = bars.getRight(density, layoutDirection)
+    val bottom = bars.getBottom(density)
+    val width = constraints.maxWidth
+    val height = constraints.maxHeight
+    return remember(width, height, left, top, right, bottom, density.density, portrait, layoutDirection) {
+        miniPlayerBounds(
+            width, height, left, top, right, bottom,
+            density.density, portrait, rtl = layoutDirection == LayoutDirection.Rtl
+        )
+    }
+}
+
+/**
+ * Lays the picture out at its full size, but takes only [share] (1 to 0) of its height in the column,
+ * so that the channel list under it moves up into the room it leaves as it goes small.
+ */
+private fun Modifier.collapsing(share: () -> Float): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, (placeable.height * share().coerceIn(0f, 1f)).roundToInt()) {
+        placeable.place(0, 0)
+    }
+}
+
+/** The part of the picture drawn ([left] to [bottom], in its own px), its corners rounded by [radius] px. */
+private data class PictureClip(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val radius: Float
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        if (radius <= 0f) Outline.Rectangle(Rect(left, top, right, bottom))
+        else Outline.Rounded(RoundRect(left, top, right, bottom, CornerRadius(radius)))
+}
+
+/**
+ * Over the small player, at its size (the picture under it is the big one, drawn smaller): a tap
+ * makes the picture big again, a swipe up or down changes channel as on the big picture, and ×
+ * closes it, which stops the channel. On the picture: the dots while a channel starts, the icon of
+ * what keeps it from playing, and the channel's number and name for a moment after a change; Play
+ * once Android paused the channel for another app's sound.
+ */
+@Composable
+private fun MiniPlayerControls(
+    state: UiState,
+    pausedBySystem: Boolean,
+    bounds: PixelRect,
+    onExpand: () -> Unit,
+    onSwipe: (up: Boolean) -> Unit,
+    onClose: () -> Unit,
+    onPlay: () -> Unit,
+    onBounds: ((Rect) -> Unit)?,
+    modifier: Modifier
+) {
+    val shape = RoundedCornerShape(MiniCorner)
+    val channel = state.currentChannel
+    Box(
+        modifier
+            .absoluteOffset { IntOffset(bounds.left, bounds.top) }
+            .layout { measurable, _ ->
+                val placeable = measurable.measure(Constraints.fixed(bounds.width, bounds.height))
+                layout(bounds.width, bounds.height) { placeable.place(0, 0) }
+            }
+            .then(if (onBounds == null) Modifier else Modifier.onGloballyPositioned { onBounds(it.boundsInWindow()) })
+            .clip(shape)
+            .border(1.dp, MiniOutline, shape)
+            .semantics {
+                contentDescription = channel?.let { "${it.number} ${it.name}, small picture" } ?: "Small picture"
+                onClick(label = "Make the picture big") {
+                    onExpand()
+                    true
+                }
+                customActions = listOf(
+                    CustomAccessibilityAction("Next channel") { onSwipe(true); true },
+                    CustomAccessibilityAction("Previous channel") { onSwipe(false); true }
+                )
+            }
+            .videoGestures(onTap = onExpand, onSwipe = onSwipe)
+    ) {
+        // Android's pause gets the Play button rather than its icon, as on the big picture.
+        SmallPictureOverlay(state, pausedBySystem = false)
+        if (pausedBySystem && channel != null) {
+            RoundButton("Play", onClick = onPlay, modifier = Modifier.align(Alignment.Center), size = 48.dp) {
+                Glyph(Icons.Filled.PlayArrow, FluxOnSurface, 30.dp)
+            }
+        }
+        RoundButton(
+            "Close the small picture",
+            onClick = onClose,
+            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+            size = 36.dp,
+            background = Scrim
+        ) { Glyph(Icons.Filled.Close, FluxOnSurface, 20.dp) }
     }
 }
 
@@ -389,14 +658,15 @@ private fun Modifier.videoGestures(onTap: () -> Unit, onSwipe: (up: Boolean) -> 
 }
 
 /**
- * Over the picture in the picture-in-picture window, too small for sentences: in the middle, the
- * moving dots while the channel starts or reconnects and the icon of what keeps it from playing (the
- * provider, a picture problem, Android's pause, a channel given up on); in the corner, the icon of a
- * lost or slow connection; and at the bottom, the channel's number and name for a moment after a
- * change (the window's Previous / Next). Nothing to touch: the window's own buttons are the controls.
+ * Over a picture too small for sentences, in the picture-in-picture window or the small player: in
+ * the middle, the moving dots while the channel starts or reconnects and the icon of what keeps it
+ * from playing (the provider, a picture problem, Android's pause, a channel given up on); in the
+ * corner, the icon of a lost or slow connection; and at the bottom, the channel's number and name for
+ * a moment after a change (the window's Previous / Next, a swipe). Nothing to touch here: the
+ * window's own buttons, or the small player's, are the controls.
  */
 @Composable
-private fun PictureInPictureOverlay(state: UiState, pausedBySystem: Boolean) {
+private fun SmallPictureOverlay(state: UiState, pausedBySystem: Boolean) {
     val playback = state.playback
     val notice = rememberStreamNotice(playback, pausedBySystem)
     val problem = when {
@@ -450,9 +720,14 @@ private fun PictureInPictureOverlay(state: UiState, pausedBySystem: Boolean) {
     }
 }
 
-/** Upright: the channel playing, Previous / Next, and the channel list, under the picture. */
+/**
+ * The channel list and what goes above it. Upright under the picture ([details]): the channel playing,
+ * Previous / Next, ★ and Settings. With the small player (MotionTV), on the whole screen: a heading
+ * with Settings ([heading]), and room at the end of the list for the small player over it
+ * ([playerSpace]). The two change over as the picture goes small, and back as it grows again.
+ */
 @Composable
-private fun PortraitPanel(
+private fun ChannelPanel(
     state: UiState,
     guide: Guide,
     browse: BrowseState,
@@ -460,32 +735,59 @@ private fun PortraitPanel(
     vm: AppViewModel,
     onSelect: (Channel) -> Unit,
     onToggleFavorite: (Channel) -> Unit,
+    details: Boolean,
+    heading: Boolean,
+    playerSpace: Dp,
+    insets: WindowInsets,
     modifier: Modifier
 ) {
     val channel = state.currentChannel
-    Column(modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+    Column(modifier.windowInsetsPadding(insets)) {
+        AnimatedVisibility(visible = heading, enter = MiniEnter, exit = MiniExit) {
+            PanelHeading(onSettings = vm::requestAdmin)
+        }
         if (state.channels.isEmpty()) {
             NoChannels(state, onSettings = vm::requestAdmin, Modifier.fillMaxSize().padding(24.dp))
         } else {
-            if (!browse.searching) {
-                if (channel != null) {
-                    NowPlaying(channel, guide, isFavorite, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp))
+            AnimatedVisibility(visible = details, enter = MiniEnter, exit = MiniExit) {
+                if (!browse.searching) {
+                    Column {
+                        if (channel != null) {
+                            NowPlaying(channel, guide, isFavorite, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp))
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PillButton("Previous", Icons.AutoMirrored.Filled.KeyboardArrowLeft, Modifier.weight(1f), onClick = vm::channelDown)
+                            PillButton("Next", Icons.AutoMirrored.Filled.KeyboardArrowRight, Modifier.weight(1f), iconAtEnd = true, onClick = vm::channelUp)
+                            if (channel != null) FavoriteButton(isFavorite) { onToggleFavorite(channel) }
+                            RoundButton("Settings", onClick = vm::requestAdmin) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.height(12.dp))
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PillButton("Previous", Icons.AutoMirrored.Filled.KeyboardArrowLeft, Modifier.weight(1f), onClick = vm::channelDown)
-                    PillButton("Next", Icons.AutoMirrored.Filled.KeyboardArrowRight, Modifier.weight(1f), iconAtEnd = true, onClick = vm::channelUp)
-                    if (channel != null) FavoriteButton(isFavorite) { onToggleFavorite(channel) }
-                    RoundButton("Settings", onClick = vm::requestAdmin) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
-                }
-            } else {
-                Spacer(Modifier.height(12.dp))
             }
-            ChannelBrowser(state, guide, browse, onSelect, onToggleFavorite, Modifier.weight(1f).fillMaxWidth())
+            ChannelBrowser(state, guide, browse, onSelect, onToggleFavorite, Modifier.weight(1f).fillMaxWidth(), playerSpace)
         }
+    }
+}
+
+/** Above the list on the whole screen, with the small player: "Channels", and Settings. */
+@Composable
+private fun PanelHeading(onSettings: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BasicText(
+            "Channels",
+            modifier = Modifier.weight(1f),
+            style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        )
+        RoundButton("Settings", onClick = onSettings) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
     }
 }
 
@@ -539,6 +841,7 @@ private fun LandscapeChannelPanel(
 /**
  * A search field, the categories as a row of chips (Favorites and All channels first, as on the TV),
  * and the channels of the one picked. A search looks through all the channels, by name or number.
+ * [endSpace]: room after the last channel, for what covers the end of the list (the small player).
  */
 @Composable
 private fun ChannelBrowser(
@@ -547,7 +850,8 @@ private fun ChannelBrowser(
     browse: BrowseState,
     onSelect: (Channel) -> Unit,
     onToggleFavorite: (Channel) -> Unit,
-    modifier: Modifier
+    modifier: Modifier,
+    endSpace: Dp = 0.dp
 ) {
     val all = state.channels
     val favorites = state.favorites
@@ -614,6 +918,7 @@ private fun ChannelBrowser(
                 guide = guide.takeIf { state.settings.programmeInList },
                 onSelect = onSelect,
                 onToggleFavorite = onToggleFavorite,
+                endSpace = endSpace,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             )
         }
@@ -622,7 +927,8 @@ private fun ChannelBrowser(
 
 /**
  * The channels, opening on the channel playing. A new category or search starts there too (or at
- * the top, when it is not in it), and a channel changed by a swipe is scrolled into view.
+ * the top, when it is not in it), and a channel changed by a swipe is scrolled into view: out from
+ * under the small player too, which the list makes [endSpace] of room for after its last channel.
  */
 @Composable
 private fun ChannelColumn(
@@ -634,6 +940,7 @@ private fun ChannelColumn(
     guide: Guide?,
     onSelect: (Channel) -> Unit,
     onToggleFavorite: (Channel) -> Unit,
+    endSpace: Dp,
     modifier: Modifier
 ) {
     val listState = rememberLazyListState()
@@ -647,7 +954,7 @@ private fun ChannelColumn(
         if (currentId == followed) return@LaunchedEffect
         followed = currentId
         val index = latest.indexOfFirst { it.stableId == currentId }
-        if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+        if (index >= 0 && !listState.inSight(index)) {
             listState.animateScrollToItem((index - 1).coerceAtLeast(0))
         }
     }
@@ -656,7 +963,11 @@ private fun ChannelColumn(
     val now = if (guide != null && guide.channelCount > 0) rememberMinuteClock() else 0L
     val digits = remember(all) { (all.maxOfOrNull { it.number } ?: 0).toString().length }
 
-    LazyColumn(state = listState, modifier = modifier, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 4.dp + endSpace)
+    ) {
         items(channels, key = { it.stableId }) { channel ->
             val programme = remember(guide, channel, now) {
                 if (now == 0L) null else guide?.nowAndNext(channel, now)?.now?.title
@@ -672,6 +983,16 @@ private fun ChannelColumn(
             )
         }
     }
+}
+
+/**
+ * Whether row [index] is on screen, above the room left after the last channel (where the small
+ * player covers the list).
+ */
+private fun LazyListState.inSight(index: Int): Boolean {
+    val info = layoutInfo
+    val row = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return false
+    return row.offset < info.viewportEndOffset - info.afterContentPadding
 }
 
 /**

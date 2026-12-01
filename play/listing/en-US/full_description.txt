@@ -24,6 +24,7 @@ KEEPS PLAYING
 
 ON A PHONE OR TABLET
 • Touch controls: swipe on the picture to change channel, search the channel list, full screen.
+• Browse while you watch: Back shrinks the picture into a mini-player in the corner while the channel list fills the screen and the channel keeps playing. Tap it to make it big again, or swipe on it to change channel.
 • Keep watching in a small window over your other apps when you leave MotionTV (picture-in-picture), with Previous and Next channel on it.
 • Keep a channel's sound playing with the screen off, if you turn that on.
 
