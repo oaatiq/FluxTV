@@ -35,10 +35,11 @@ It is the `play` build type in `app/build.gradle.kts`, with its own manifest and
 | Sample playlist | iptv-org's index | `demo-playlist.m3u` (iptv-org lists channels whose rights Play reviewers cannot check) |
 | `targetSdk` | 34 | 36, which Play has required of phone apps since 31 August 2026 |
 | Picture-in-picture | No | On phones and tablets: leaving with a channel playing keeps it in a small window (`PictureInPicture.kt`). Never on a TV |
+| Small player | No: Back on the picture leaves | On phones and tablets: Back on the picture shrinks it into a small player in the corner over the channel list, the channel playing on (`TouchEasyModeScreen.kt`). Never on a TV |
 
 The code reads these as `BuildConfig.APP_NAME`, `SELF_UPDATE`, `WAKE_SERVICE`, `SHIZUKU`,
-`SAMPLE_PLAYLIST_URL`, `SAMPLE_PLAYLIST_NAME` and `PICTURE_IN_PICTURE`. Every name a person reads
-comes from `AppName`.
+`SAMPLE_PLAYLIST_URL`, `SAMPLE_PLAYLIST_NAME`, `PICTURE_IN_PICTURE` and `MINI_PLAYER`. Every name a
+person reads comes from `AppName`.
 
 Checked on the Android 17 emulator with 16 KB memory pages, at target 36: a playlist added, live HLS
 and DASH and the films play, Back steps through Settings and out, Settings → Updates says Google Play
@@ -51,6 +52,15 @@ re-tune, screen off and unlock (the channel comes back in the window, with *Keep
 screen off* on or off), closing the window, and no window from Settings or after Back. On an
 emulator without a touchscreen (the TV layout) Home stops the channel as before, with no window.
 Android 8 to 11, which go into the window from `onUserLeaveHint`, have not been tried on a device.
+
+The small player was checked there on 2026-12-01: Back into it and a tap out of it with the same
+video surface and no new decoder (the stream's own clock running on), no black frame in a screen
+recording of the move, swipes up and down changing channel in it, a channel tapped in the list
+playing in it, the channel playing tapped in the list making it big, × stopping the channel (which
+stays stopped through Home and back and through Settings, until a channel is tapped), search, the
+sideways layout and turning the phone while it is small, Home from it into the picture-in-picture
+window (which comes back big), and Back from it leaving. On the emulator without a touchscreen,
+Back on the TV opens the channel list as before.
 
 ## Building the bundle to upload
 

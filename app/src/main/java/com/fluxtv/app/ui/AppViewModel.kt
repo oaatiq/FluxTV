@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.fluxtv.app.AppContainer
 import com.fluxtv.app.AppName
+import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.FluxTvApplication
 import com.fluxtv.app.ScreenOffPlaybackService
 import com.fluxtv.app.data.guide.Guide
@@ -136,7 +137,18 @@ data class UiState(
      * The picture is in its picture-in-picture window, over other apps (MotionTV on a phone or tablet,
      * see PictureInPicture): Easy Mode shows the picture alone.
      */
-    val pictureInPicture: Boolean = false
+    val pictureInPicture: Boolean = false,
+    /**
+     * The phone's picture is small, in the bottom corner over the channel list, which takes the
+     * screen (MotionTV on a phone or tablet, see TouchEasyModeScreen): Back on the picture put it
+     * there, and a tap on it brings it back. The channel plays on in it; only the layout changes.
+     */
+    val miniPlayer: Boolean = false,
+    /**
+     * The small player was closed with its ×: the channel is stopped, and stays stopped until one is
+     * chosen, which then plays in the small player again. Only ever with [miniPlayer].
+     */
+    val playerClosed: Boolean = false
 ) {
     /** Channels the Viewer may reach in Easy Mode (favorites-only aware), ordered by number. */
     val lineup: List<Channel>
@@ -279,7 +291,7 @@ class AppViewModel(
                 // channel is tuned again once the picture is back, as after Settings.
                 numberJob?.cancel()
                 _state.update { it.copy(overlay = EasyOverlay.NONE, numberEntry = "") }
-                if (_state.value.currentChannel != null) retuneWhenOnScreen = true
+                if (_state.value.currentChannel != null && !_state.value.playerClosed) retuneWhenOnScreen = true
                 container.playerController.onStop()
             }
         }
@@ -533,7 +545,9 @@ class AppViewModel(
                 currentChannel = channel,
                 overlay = EasyOverlay.NONE,
                 numberEntry = "",
-                transientMessage = null
+                transientMessage = null,
+                // A channel chosen after the small player was closed plays in it again.
+                playerClosed = false
             )
         }
         if (!videoSurfaceReady) {
@@ -603,13 +617,16 @@ class AppViewModel(
 
     /**
      * Picked in the channel list: the channel already on screen just closes the list instead of
-     * restarting, and plays on if something had paused it (e.g. another app taking the sound).
+     * restarting, and plays on if something had paused it (e.g. another app taking the sound). In the
+     * phone's small player, it is also made big again, as a tap on the small player does; any other
+     * channel plays in the small player.
      */
     fun selectChannel(channel: Channel) {
         val phase = _state.value.playback.phase
         val showing = phase == PlaybackPhase.PLAYING || phase == PlaybackPhase.BUFFERING || phase == PlaybackPhase.PREPARING
         if (channel.stableId == currentChannelId && showing) {
             closeOverlay()
+            expandPlayer()
             container.playerController.onResume()
             // Choosing the channel already on screen is a way to see what is on it.
             showBanner(channel)
@@ -649,6 +666,46 @@ class AppViewModel(
     fun closeOverlay() {
         numberJob?.cancel()
         _state.update { it.copy(overlay = EasyOverlay.NONE, numberEntry = "") }
+    }
+
+    // ---------- the phone's small player (MotionTV) ----------
+
+    /** Whether there is a small player: MotionTV on a phone or tablet, never on a TV. */
+    private val miniPlayerAvailable: Boolean
+        get() = BuildConfig.MINI_PLAYER && !container.isTelevision
+
+    /**
+     * Back on the phone's picture: it goes small, into the bottom corner, and the channel list takes
+     * the screen. The channel plays on as it is: the same player and video view, only drawn smaller.
+     */
+    fun minimizePlayer() {
+        val st = _state.value
+        if (!miniPlayerAvailable || st.miniPlayer || st.mode != AppMode.EASY || st.currentChannel == null) return
+        numberJob?.cancel()
+        _state.update { it.copy(miniPlayer = true, overlay = EasyOverlay.NONE, numberEntry = "") }
+    }
+
+    /** A tap on the small player: the picture big again, the channel playing on in it. */
+    fun expandPlayer() {
+        val st = _state.value
+        if (!st.miniPlayer || st.playerClosed) return
+        _state.update { it.copy(miniPlayer = false) }
+    }
+
+    /**
+     * The small player's ×: it goes, and the channel stops. Nothing starts it again by itself, neither
+     * a return to the app nor one from Settings: it stays stopped while the list is browsed, until a
+     * channel is chosen, which then plays in the small player again ([tuneTo]).
+     */
+    fun closePlayer() {
+        val st = _state.value
+        if (!st.miniPlayer || st.playerClosed) return
+        bannerJob?.cancel()
+        surfaceWatchJob?.cancel()
+        retuneWhenOnScreen = false
+        tuneAwaitsSurface = false
+        _state.update { it.copy(playerClosed = true, showInfoBanner = false) }
+        container.playerController.stopByViewer()
     }
 
     // ---------- number entry (REQ-REM-005) ----------
@@ -1149,7 +1206,8 @@ class AppViewModel(
         surfaceWatchJob?.cancel()
         // A setup session lasts only while its screen is on the TV.
         endPhoneSetup()
-        if (_state.value.currentChannel != null) retuneWhenOnScreen = true
+        // A channel the small player's × stopped stays stopped on the way back.
+        if (_state.value.currentChannel != null && !_state.value.playerClosed) retuneWhenOnScreen = true
         if (!(soundGoesOnWithScreenOff() && playOnWithScreenOff())) container.playerController.onStop()
         // Standby can be followed by the power going off: a channel still waiting to be saved is
         // saved now.
@@ -1158,11 +1216,12 @@ class AppViewModel(
 
     /**
      * The picture-in-picture window went up ([on]) or away (PictureInPicture, a phone with MotionTV).
-     * Easy Mode shows the picture alone in it; for playback, the window is FluxTV on screen.
+     * Easy Mode shows the picture alone in it; for playback, the window is FluxTV on screen. A small
+     * player that went into the window comes back from it big, as the window is made full screen.
      */
     fun onPictureInPictureChanged(on: Boolean) {
         if (_state.value.pictureInPicture == on) return
-        _state.update { it.copy(pictureInPicture = on) }
+        _state.update { it.copy(pictureInPicture = on, miniPlayer = it.miniPlayer && (!on || it.playerClosed)) }
         val channel = _state.value.currentChannel?.name
         logStandby(
             if (!on) "$AppName left its small window"
@@ -1253,8 +1312,9 @@ class AppViewModel(
     fun onVideoSurfaceLost() {
         videoSurfaceReady = false
         // The decoder in use was built around this surface and cannot be handed the replacement, so
-        // the channel is re-tuned rather than resumed once a new surface arrives.
-        if (_state.value.currentChannel != null) retuneWhenOnScreen = true
+        // the channel is re-tuned rather than resumed once a new surface arrives (not one the small
+        // player's × stopped).
+        if (_state.value.currentChannel != null && !_state.value.playerClosed) retuneWhenOnScreen = true
     }
 
     /**

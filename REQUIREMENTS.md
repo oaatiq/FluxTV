@@ -240,7 +240,7 @@ implementation.
   opening on the channel playing's), a search by name (accents ignored) or number across all
   channels, the list scrolled to keep the channel playing in sight; press and hold a channel for a
   favorite, said in words (`AppViewModel.toggleFavorite(announce = true)`, REQ-SEN-013). Back closes
-  what is open, then leaves the app.
+  what is open, then leaves the app (MotionTV first shrinks the picture into its small player).
 - **Same Easy Mode protections** — no playlist names, links or choices outside Settings; Settings
   behind a button in the controls and the optional PIN (REQ-CFG); the same text sizes, guide, clock
   and recovery (Try again, with Previous / Next / Channels sideways).
@@ -272,6 +272,26 @@ implementation.
   `onPictureInPictureShown`): closing it stops the channel as leaving does, the screen going off
   follows *Keep playing with the screen off*, and unlocking re-tunes the channel in the window.
   Diagnostics records going in and out.
+- **Small player (MotionTV only)** — on with `BuildConfig.MINI_PLAYER` in the `play` build type, on a
+  phone or tablet. Back on the picture shrinks it into a small player in the bottom corner (16:9,
+  about half the width upright and a third sideways, 160–320 dp, clear of the system bars and the
+  cut-out; `MiniPlayerGeometry.kt`, unit-tested), and the channel list takes the whole screen under
+  a *Channels* heading with Settings (`ChannelPanel`), in 250 ms either way. The channel plays on:
+  the picture keeps its one video view, laid out at its full size and only drawn smaller by a
+  graphics layer (`pictureTransform`: scale, move and clip), while its slot in the column collapses
+  so the list moves up (`collapsing`); the video surface is never resized or rebuilt, so going small
+  or big never re-tunes, re-buffers or shows a black frame. Over the small player
+  (`MiniPlayerControls`): a tap makes it big again (as does tapping the channel playing in the list,
+  `AppViewModel.selectChannel`); a vertical swipe is the next / previous channel (`videoGestures`:
+  a tap and a swipe are told apart by the touch slop); × closes it and stops the channel
+  (`AppViewModel.closePlayer`, `FluxPlayerController.stopByViewer`: phase IDLE, no retries, and no
+  re-tune on coming back to the app or from Settings, `UiState.playerClosed`); Play after Android's
+  pause. No swipe to dismiss: swiping down is the previous channel. A channel tapped in the list plays
+  in the small player; the list keeps the channel playing marked (▶) and scrolls it out from under the
+  small player. Back from it leaves the app; Home from it goes into the picture-in-picture window,
+  which comes back big. The state is `UiState.miniPlayer`, so it outlives turning the phone and a visit
+  to Settings. Never on a TV: `AppViewModel.minimizePlayer` checks `isTelevision`, and the TV's Easy
+  Mode is not touched.
 - **Acceptance test** — README → Acceptance testing → *Phone*.
 
 ## Visual feedback for streaming problems (added section)

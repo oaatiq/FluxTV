@@ -349,7 +349,32 @@ class FluxPlayerController(
      * edge once the new surface is in place, which also builds a fresh decoder for it.
      */
     fun onStop() {
-        if (stopPlayback() && currentChannel != null) logEvent("standby", "${AppName} left the screen: playback stopped")
+        // A channel the Viewer already stopped ([stopByViewer]) has nothing left to stop or to say.
+        val playing = _status.value.phase != PlaybackPhase.IDLE
+        if (stopPlayback() && currentChannel != null && playing) logEvent("standby", "${AppName} left the screen: playback stopped")
+    }
+
+    /**
+     * The Viewer stopped the channel: the × of the phone's small player (MotionTV). It stops as off
+     * screen ([onStop]), and the status then says that nothing plays ([PlaybackPhase.IDLE]), so the
+     * screen shows no wait or problem for it, nothing retries it, and a network coming back does not
+     * start it again. The next tune plays as usual.
+     */
+    fun stopByViewer() {
+        val channel = currentChannel
+        stopPlayback()
+        slowConnectionJob?.cancel()
+        recentStalls.clear()
+        _pausedBySystem.value = false
+        _status.value = _status.value.copy(
+            phase = PlaybackPhase.IDLE,
+            userMessage = null,
+            showRecoveryPrompt = false,
+            problem = null,
+            slowConnection = false,
+            pictureProblem = null
+        )
+        if (channel != null) logEvent("standby", "The small player was closed: ${channel.name} stopped")
     }
 
     /** Stops the channel off screen; false if there was no player to stop. */

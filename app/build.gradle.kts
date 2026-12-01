@@ -57,7 +57,8 @@ val releaseKeystore: String? = setting("fluxtv.keystore", "FLUXTV_KEYSTORE")
  * the Shizuku helper, and the foreground service that listens for the TV to wake (special use). Its
  * sample playlist is a short list of openly licensed test streams. It targets the API level Google
  * Play requires of phone apps; the other builds keep `targetSdk` below. On a phone or tablet, it
- * keeps playing in a picture-in-picture window when the person leaves it (PICTURE_IN_PICTURE).
+ * keeps playing in a picture-in-picture window when the person leaves it (PICTURE_IN_PICTURE), and
+ * Back shrinks the picture into a small player over the channel list (MINI_PLAYER).
  */
 val playApplicationId = "io.github.oaatiq.motiontv"
 val playAppName = "MotionTV"
@@ -95,6 +96,9 @@ android {
         // Picture-in-picture on phones and tablets (PictureInPicture.kt): MotionTV's, whose manifest
         // (src/play) declares it; FluxTV stops the channel on leaving, as it always has.
         buildConfigField("boolean", "PICTURE_IN_PICTURE", "false")
+        // The small player on phones and tablets (TouchEasyModeScreen): MotionTV's. In FluxTV, Back on
+        // the picture leaves the app, as it always has.
+        buildConfigField("boolean", "MINI_PLAYER", "false")
     }
 
     signingConfigs {
@@ -157,6 +161,7 @@ android {
             buildConfigField("String", "SAMPLE_PLAYLIST_URL", "\"$playSamplePlaylist\"")
             buildConfigField("String", "SAMPLE_PLAYLIST_NAME", "\"$playAppName demo\"")
             buildConfigField("boolean", "PICTURE_IN_PICTURE", "true")
+            buildConfigField("boolean", "MINI_PLAYER", "true")
         }
     }
 
