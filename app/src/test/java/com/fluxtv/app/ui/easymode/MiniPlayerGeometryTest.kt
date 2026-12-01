@@ -43,6 +43,53 @@ class MiniPlayerGeometryTest {
     }
 
     @Test
+    fun draggedOverItSitsInTheOtherBottomCorner() {
+        val margin = (MINI_PLAYER_MARGIN_DP * 3f).toInt()
+        val left = miniPlayerBounds(1344, 2992, 0, 162, 0, 72, density = 3f, portrait = true, rtl = false, atEnd = false)
+        assertEquals(margin, left.left)
+        assertEquals(upright.top, left.top)
+        assertEquals(upright.width, left.width)
+        // In a right-to-left language, the other corner is the right one.
+        val rtlOther = miniPlayerBounds(1344, 2992, 0, 162, 0, 72, density = 3f, portrait = true, rtl = true, atEnd = false)
+        assertEquals(upright.left, rtlOther.left)
+    }
+
+    @Test
+    fun theOtherCornerSidewaysStaysClearOfTheCutOut() {
+        // Sideways, with the camera cut-out on the left.
+        val left = miniPlayerBounds(2992, 1344, 130, 0, 0, 0, density = 3f, portrait = false, rtl = false, atEnd = false)
+        assertEquals(130 + (MINI_PLAYER_MARGIN_DP * 3f).toInt(), left.left)
+    }
+
+    @Test
+    fun letGoSlowlyItGoesToTheNearerCorner() {
+        val leftmost = 36
+        val rightmost = upright.left
+        val middle = (leftmost + rightmost) / 2f
+        assertTrue(dockAtEnd(middle + 1f, leftmost, rightmost, velocityX = 0f, density = 3f, rtl = false))
+        assertTrue(!dockAtEnd(middle - 1f, leftmost, rightmost, velocityX = 0f, density = 3f, rtl = false))
+        // Too slow to count as a throw: still the nearer one.
+        assertTrue(dockAtEnd(middle + 1f, leftmost, rightmost, velocityX = -399f * 3f, density = 3f, rtl = false))
+    }
+
+    @Test
+    fun thrownItGoesTheWayItWasThrown() {
+        val leftmost = 36
+        val rightmost = upright.left
+        // Thrown left from near the right corner, and right from near the left one.
+        assertTrue(!dockAtEnd(rightmost - 10f, leftmost, rightmost, velocityX = -1500f, density = 3f, rtl = false))
+        assertTrue(dockAtEnd(leftmost + 10f, leftmost, rightmost, velocityX = 1500f, density = 3f, rtl = false))
+    }
+
+    @Test
+    fun inARightToLeftLanguageTheEndIsTheLeftCorner() {
+        val leftmost = 36
+        val rightmost = upright.left
+        assertTrue(dockAtEnd(leftmost.toFloat(), leftmost, rightmost, velocityX = 0f, density = 3f, rtl = true))
+        assertTrue(!dockAtEnd(rightmost.toFloat(), leftmost, rightmost, velocityX = 0f, density = 3f, rtl = true))
+    }
+
+    @Test
     fun sidewaysItStaysSmallAndClearOfTheCutOut() {
         // Sideways, with the camera cut-out on the left and the bars hidden.
         val sideways = miniPlayerBounds(2992, 1344, 130, 0, 0, 0, density = 3f, portrait = false, rtl = false)

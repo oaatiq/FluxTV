@@ -35,7 +35,7 @@ It is the `play` build type in `app/build.gradle.kts`, with its own manifest and
 | Sample playlist | iptv-org's index | `demo-playlist.m3u` (iptv-org lists channels whose rights Play reviewers cannot check) |
 | `targetSdk` | 34 | 36, which Play has required of phone apps since 31 August 2026 |
 | Picture-in-picture | No | On phones and tablets: leaving with a channel playing keeps it in a small window (`PictureInPicture.kt`). Never on a TV |
-| Small player | No: Back on the picture leaves | On phones and tablets: Back on the picture shrinks it into a small player in the corner over the channel list, the channel playing on (`TouchEasyModeScreen.kt`). Never on a TV |
+| Small player | No: Back on the picture leaves | On phones and tablets: Back on the picture, or its ⌄ button, shrinks it into a small player in a bottom corner over the channel list (dragged to the other corner if wanted), the channel playing on (`TouchEasyModeScreen.kt`). Never on a TV |
 
 The code reads these as `BuildConfig.APP_NAME`, `SELF_UPDATE`, `WAKE_SERVICE`, `SHIZUKU`,
 `SAMPLE_PLAYLIST_URL`, `SAMPLE_PLAYLIST_NAME`, `PICTURE_IN_PICTURE` and `MINI_PLAYER`. Every name a
@@ -62,6 +62,13 @@ sideways layout and turning the phone while it is small, Home from it into the p
 window (which comes back big), and Back from it leaving. On the emulator without a touchscreen,
 Back on the TV opens the channel list as before.
 
+On a Galaxy A33 (Android 16, One UI 8, three-button navigation, large text), 2026-12-01: the same
+with MotionTV 1.1.88 from Play and a provider's playlist, then, with a test build beside it, the ⌄
+button upright and in the sideways controls, a slow drag and a quick flick between the two bottom
+corners (swipes still changing channel in the left one), the corner kept when the phone turns, and
+the one-line search and categories sideways. The decoder was rebuilt only for a channel change to a
+stream of another format; never for growing, shrinking, dragging or turning.
+
 ## Building the bundle to upload
 
 Play takes an Android App Bundle signed with your **upload key**. Google then signs the APKs it
@@ -83,6 +90,13 @@ The bundle is `app/build/outputs/bundle/play/app-play.aab`. Without a key set, G
 the debug key, which is fine for trying it on a device but which Play refuses.
 
 `./gradlew :app:assemblePlay` builds an APK of the same edition to install with `adb install`.
+
+A phone that has MotionTV from Google Play cannot take such an APK over it: Google signs what Play
+delivers with its own key. To try a build there without uninstalling MotionTV (and losing its
+playlists), give the test build a package of its own, and it installs beside it:
+`./gradlew :app:assemblePlay -Pfluxtv.playApplicationIdSuffix=.test` (package
+`io.github.oaatiq.motiontv.test`, also called MotionTV; `adb uninstall` it afterwards). Never set it
+for a bundle uploaded to Play.
 
 **Version numbers** work as for FluxTV: the build number is the number of commits, so build from a
 commit on `main`, and each upload must have a higher build number than the last.

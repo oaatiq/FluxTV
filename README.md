@@ -342,17 +342,20 @@ The full-screen button turns the screen at once, whichever way the phone is held
 on, the phone takes over again once it is held the new way; with the rotation locked, the screen
 stays as the button left it, so full screen works with the lock on too.
 
-**The small player (MotionTV only).** Back on the picture shrinks it, in a quarter of a second, into
-a small player in the bottom corner, and the channel list takes the whole screen under a *Channels*
-heading with ⚙ Settings, with more channels in sight; sideways it works the same way. The channel
-plays on without a break: it is the same video view, only drawn smaller, so nothing reconnects,
-buffers or goes black. Scroll and search the list freely: nothing changes channel until one is
-tapped, and a channel tapped plays in the small player, which stays small.
+**The small player (MotionTV only).** Back on the picture, or the **⌄** button at its top left (in
+the controls when sideways), shrinks it, in a quarter of a second, into a small player in a bottom
+corner, and the channel list takes the whole screen under a *Channels* heading with ⚙ Settings, with
+more channels in sight. Sideways it works the same way, with the search, the categories and ⚙ on one
+line, so that more channels fit in the height. The channel plays on without a break: it is the same
+video view, only drawn smaller, so nothing reconnects, buffers or goes black. Scroll and search the
+list freely: nothing changes channel until one is tapped, and a channel tapped plays in the small
+player, which stays small.
 
 | On the small player | Does |
 |---|---|
 | **Tap** | Make the picture big again, on the channel playing (so does tapping that channel in the list) |
 | **Swipe up / down** | Next / previous channel, as on the big picture |
+| **Drag sideways** | Move it to the other bottom corner (a quick flick is enough); it stays there, also when the phone turns |
 | **×** | Close it: the channel stops, and stays stopped until a channel is tapped in the list |
 | **Play** (after Android paused the channel) | Play it again |
 
@@ -866,16 +869,20 @@ TV (or an emulator without a touchscreen) Home leaves as before, with no window.
 
 **Phone, MotionTV's small player.** With a channel playing upright, press Back: in a quarter of a
 second the picture shrinks into the bottom-right corner and the list takes the screen, the picture
-and sound going on without a break (Diagnostics: no new *Preparing* line). Scroll the list: the
+and sound going on without a break (Diagnostics: no new *Preparing* line). Tap the small player to
+make it big again, then the **⌄** at the top left of the picture: the same. Scroll the list: the
 channel plays on. Swipe up and down on the small player: the next and previous channel play in it,
-with their name on it for a moment, and ▶ follows in the list. Tap another channel: it plays in the
-small player. Tap the small player (or the channel playing, in the list): the picture grows back to
-its place without restarting. Press ×: the small player slides away and the channel stops
-(Diagnostics: *The small player was closed*); go Home and come back, or open Settings and leave it:
-it stays stopped until a channel is tapped. Sideways, and turning the phone while it is small: the
-same, the list on the whole screen. Home from the small player: the small window. Back from it:
-MotionTV leaves. On a TV (or an emulator without a touchscreen), Back opens the channel list as
-before.
+with their name on it for a moment, and ▶ follows in the list. Drag it slowly to the left and let
+go: it settles in the bottom-left corner, and swipes there still change channel; flick it back to
+the right, even a short way: it goes to the right corner. Tap another channel: it plays in the small
+player. Tap the small player (or the channel playing, in the list): the picture grows back to its
+place without restarting. Press ×: the small player slides away and the channel stops (Diagnostics:
+*The small player was closed*); go Home and come back, or open Settings and leave it: it stays
+stopped until a channel is tapped. Sideways, and turning the phone while it is small: the same, the
+list on the whole screen under one line of search, categories and ⚙, the **⌄** among the controls a
+tap on the picture shows, and the small player staying in the corner it was dragged to. Home from
+the small player: the small window. Back from it: MotionTV leaves. On a TV (or an emulator without a
+touchscreen), Back opens the channel list as before, and there is no ⌄.
 
 ## Project structure
 

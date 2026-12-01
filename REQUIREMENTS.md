@@ -273,10 +273,18 @@ implementation.
   follows *Keep playing with the screen off*, and unlocking re-tunes the channel in the window.
   Diagnostics records going in and out.
 - **Small player (MotionTV only)** — on with `BuildConfig.MINI_PLAYER` in the `play` build type, on a
-  phone or tablet. Back on the picture shrinks it into a small player in the bottom corner (16:9,
+  phone or tablet. Back on the picture, or its ⌄ button (top left of the picture upright, first of
+  the sideways controls; `canMinimize`), shrinks it into a small player in a bottom corner (16:9,
   about half the width upright and a third sideways, 160–320 dp, clear of the system bars and the
   cut-out; `MiniPlayerGeometry.kt`, unit-tested), and the channel list takes the whole screen under
-  a *Channels* heading with Settings (`ChannelPanel`), in 250 ms either way. The channel plays on:
+  a *Channels* heading with Settings (`ChannelPanel`), in 250 ms either way. Sideways, the search,
+  the categories and Settings share one line instead (`ChannelBrowser`'s `onSettings`), so the list
+  keeps most of the short height. A drag sideways on the small player moves it along under the
+  finger (`sidewaysDrag`, read only at layout and drawing) and lets it go into the corner it was
+  flung toward (faster than 400 dp/s) or else the nearer one (`dockAtEnd`); the corner
+  (`miniPlayerBounds`' `atEnd`) is kept when the phone turns, and a screen reader has *Move to the
+  other corner*. The first way the finger goes past the touch slop decides between that drag and a
+  channel swipe. The channel plays on:
   the picture keeps its one video view, laid out at its full size and only drawn smaller by a
   graphics layer (`pictureTransform`: scale, move and clip), while its slot in the column collapses
   so the list moves up (`collapsing`); the video surface is never resized or rebuilt, so going small

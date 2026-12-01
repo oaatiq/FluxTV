@@ -28,9 +28,10 @@ private const val MINI_SIDEWAYS_SHARE = 0.30f
 private const val MINI_MAX_HEIGHT_SHARE = 0.38f
 
 /**
- * Where the small player sits on a screen of [screenWidth] x [screenHeight] px: 16:9, in the bottom
- * corner at the end of the reading direction (the right, or the left when [rtl]), clear of the
- * system bars and the camera cut-out ([insetLeft] to [insetBottom], in px; never the keyboard's).
+ * Where the small player sits on a screen of [screenWidth] x [screenHeight] px: 16:9, in a bottom
+ * corner, clear of the system bars and the camera cut-out ([insetLeft] to [insetBottom], in px; never
+ * the keyboard's). [atEnd]: the corner at the end of the reading direction (the right, or the left
+ * when [rtl]), where it starts out; else the other one, where the Viewer can drag it ([dockAtEnd]).
  * About half the width of an upright phone, a third of a sideways one, between 160 and 320 dp.
  * [density]: px per dp.
  */
@@ -43,7 +44,8 @@ internal fun miniPlayerBounds(
     insetBottom: Int,
     density: Float,
     portrait: Boolean,
-    rtl: Boolean
+    rtl: Boolean,
+    atEnd: Boolean = true
 ): PixelRect {
     val margin = (MINI_PLAYER_MARGIN_DP * density).roundToInt()
     val share = if (portrait) MINI_UPRIGHT_SHARE else MINI_SIDEWAYS_SHARE
@@ -56,9 +58,37 @@ internal fun miniPlayerBounds(
         .coerceAtLeast(1f)
     val w = width.roundToInt()
     val h = (width * 9f / 16f).roundToInt().coerceAtLeast(1)
-    val left = if (rtl) insetLeft + margin else screenWidth - insetRight - margin - w
+    val onRight = atEnd != rtl
+    val left = if (onRight) screenWidth - insetRight - margin - w else insetLeft + margin
     val top = screenHeight - insetBottom - margin - h
     return PixelRect(left, top, w, h)
+}
+
+/** How fast (dp a second) a small player that is let go must be moving sideways to go the way it moves. */
+internal const val MINI_PLAYER_FLING_DP = 400f
+
+/**
+ * The corner the small player goes to when it is let go after a sideways drag: the one it was thrown
+ * toward, or else the nearer one. [left]: where its left edge is now, between [leftmost] and
+ * [rightmost] (its left edge in the left and in the right corner), in px; [velocityX]: how fast it
+ * moves, in px a second, to the right when positive; [density]: px per dp. True: the corner at the end
+ * of the reading direction (the right, or the left when [rtl]), as [miniPlayerBounds] takes it.
+ */
+internal fun dockAtEnd(
+    left: Float,
+    leftmost: Int,
+    rightmost: Int,
+    velocityX: Float,
+    density: Float,
+    rtl: Boolean
+): Boolean {
+    val fling = MINI_PLAYER_FLING_DP * density
+    val onRight = when {
+        velocityX >= fling -> true
+        velocityX <= -fling -> false
+        else -> left >= (leftmost + rightmost) / 2f
+    }
+    return onRight != rtl
 }
 
 /**
