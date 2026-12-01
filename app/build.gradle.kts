@@ -71,6 +71,14 @@ val playSamplePlaylist = "https://raw.githubusercontent.com/oaatiq/FluxTV/main/p
  */
 val uploadKeystore: String? = setting("fluxtv.uploadKeystore", "FLUXTV_UPLOAD_KEYSTORE")
 
+/**
+ * Added to the Google Play edition's package for a build to try on a phone that already has MotionTV
+ * from Google Play (`-Pfluxtv.playApplicationIdSuffix=.test`): Google signs what Google Play delivers
+ * with a key of its own, so a build from here cannot update that MotionTV, but one with a package of
+ * its own installs beside it. Never for a bundle uploaded to Google Play.
+ */
+val playApplicationIdSuffix: String = setting("fluxtv.playApplicationIdSuffix", "FLUXTV_PLAY_APPLICATION_ID_SUFFIX") ?: ""
+
 android {
     namespace = "com.fluxtv.app"
     compileSdk = 35
@@ -193,7 +201,7 @@ androidComponents {
         variant.targetSdk = playTargetSdk
     }
     onVariants(selector().withBuildType("play")) { variant ->
-        variant.applicationId.set(playApplicationId)
+        variant.applicationId.set(playApplicationId + playApplicationIdSuffix)
     }
 }
 

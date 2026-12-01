@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -16,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +62,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -71,10 +74,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
@@ -97,6 +103,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -142,7 +149,9 @@ import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.FluxWarning
 import com.fluxtv.app.ui.theme.LocalTextScale
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.Normalizer
 import java.util.Date
 import java.util.Locale
@@ -198,13 +207,14 @@ private class BrowseState {
  * channel's name after a change; the window's own buttons do the rest. [onPictureBounds] hears where
  * the picture is on the full screen, which the window grows out of.
  *
- * MotionTV also has a small player ([UiState.miniPlayer]): Back on the picture shrinks it into the
- * bottom corner, and the channel list takes the whole screen, with more channels in sight. The
- * channel plays on: it is the same video view, laid out as before and only drawn smaller
- * ([pictureTransform]), so nothing re-tunes, buffers or goes black. Over the small player, a tap
- * makes the picture big again, a swipe up or down changes channel as on the big picture, and ×
- * closes it, which stops the channel. Swiping down never closes it: that is the previous channel.
- * A channel tapped in the list plays in the small player.
+ * MotionTV also has a small player ([UiState.miniPlayer]): Back on the picture, or its ⌄ button as in
+ * a phone's video app, shrinks it into a bottom corner, and the channel list takes the whole screen,
+ * with more channels in sight. The channel plays on: it is the same video view, laid out as before and
+ * only drawn smaller ([pictureTransform]), so nothing re-tunes, buffers or goes black. Over the small
+ * player, a tap makes the picture big again, a swipe up or down changes channel as on the big
+ * picture, a drag sideways takes it to the other bottom corner, and × closes it, which stops the
+ * channel. Swiping down never closes it: that is the previous channel. A channel tapped in the list
+ * plays in the small player.
  */
 @Composable
 fun TouchEasyModeScreen(
@@ -267,6 +277,18 @@ fun TouchEasyModeScreen(
     val inCorner by remember { derivedStateOf { shrink.value >= 1f && presence.value >= 1f } }
     val shrunk by remember { derivedStateOf { shrink.value > 0f } }
     LaunchedEffect(mini) { if (mini) controlsShown = false }
+    // MotionTV's ⌄ on the big picture, which does what Back does there: there is a channel to shrink.
+    val canMinimize = BuildConfig.MINI_PLAYER && channel != null && state.channels.isNotEmpty()
+
+    // The small player's corner: the one at the end of the reading direction (the right) at first,
+    // or the other once it is dragged there, kept when the phone turns. [slide]: how far it is from
+    // that corner sideways, in px, while a finger drags it and on its way into a corner once let go;
+    // read only while laying out and drawing, like [shrink].
+    var miniAtEnd by rememberSaveable { mutableStateOf(true) }
+    var slide by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         // The small window holds the picture alone, whatever its shape.
@@ -282,8 +304,15 @@ fun TouchEasyModeScreen(
         // Upright, the picture is under the status bar and clear of a cut-out at the side.
         val pictureInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
         val layoutDirection = LocalLayoutDirection.current
-        // Where the small player sits; null where there is none (FluxTV).
-        val miniBounds = if (BuildConfig.MINI_PLAYER) rememberMiniPlayerBounds(constraints, portrait) else null
+        // The two bottom corners the small player can sit in, and the one it is in ([miniAtEnd]); null
+        // where there is none (FluxTV).
+        val docks = if (BuildConfig.MINI_PLAYER) rememberMiniPlayerDocks(constraints, portrait) else null
+        val miniBounds = docks?.let { if (miniAtEnd) it.end else it.start }
+        // Turning the phone puts it straight into its corner.
+        LaunchedEffect(portrait) {
+            settling?.cancel()
+            slide = 0f
+        }
 
         Column(Modifier.fillMaxSize()) {
             // The picture stays this one view in both layouts, in the small window and in the small
@@ -327,7 +356,8 @@ fun TouchEasyModeScreen(
                             transformOrigin = TransformOrigin(0f, 0f)
                             scaleX = move.scale
                             scaleY = move.scale
-                            translationX = move.translationX
+                            // Dragged sideways, or on its way into a corner: only ever the small player.
+                            translationX = move.translationX + slide * progress
                             translationY = move.translationY
                             shape = PictureClip(
                                 move.clipLeft,
@@ -396,12 +426,18 @@ fun TouchEasyModeScreen(
                         )
                     }
 
-                    // A lost or slow connection, at the top left of the picture while it lasts. Not with
-                    // a retry or the reconnecting screen, which show its icon themselves, nor under the
-                    // sideways controls, which take that corner for a moment.
+                    // Upright, MotionTV's ⌄ in the top left corner of the picture.
+                    val minimizeShown = portrait && canMinimize
+
+                    // A lost or slow connection, at the top left of the picture while it lasts (beside
+                    // the ⌄). Not with a retry or the reconnecting screen, which show its icon
+                    // themselves, nor under the sideways controls, which take that corner for a moment.
                     val connection = state.playback.connectionNotice()
                     if (connection != null && !recovery && notice !is StreamNotice.Retrying && (portrait || !controlsShown)) {
-                        Box(Modifier.fillMaxSize().overscan(), contentAlignment = Alignment.TopStart) {
+                        Box(
+                            Modifier.fillMaxSize().padding(start = if (minimizeShown) 48.dp else 0.dp).overscan(),
+                            contentAlignment = Alignment.TopStart
+                        ) {
                             ConnectionBadge(connection, compact = true)
                         }
                     }
@@ -417,11 +453,24 @@ fun TouchEasyModeScreen(
                                 onChannels = { controlsShown = false; vm.openChannelList() },
                                 onFavorite = { touched(); channel?.let(toggleFavorite) },
                                 onSettings = vm::requestAdmin,
-                                onLeaveFullscreen = { controlsShown = false; onFullscreen(false) }
+                                onLeaveFullscreen = { controlsShown = false; onFullscreen(false) },
+                                onMinimize = if (canMinimize) vm::minimizePlayer else null
                             )
                         } else if (state.showInfoBanner && channel != null) {
                             LandscapeBanner(channel, guide, isFavorite)
                         }
+                    }
+
+                    if (minimizeShown) {
+                        RoundButton(
+                            "Make the picture small",
+                            onClick = {
+                                focusManager.clearFocus()
+                                vm.minimizePlayer()
+                            },
+                            modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                            size = 44.dp
+                        ) { Glyph(Icons.Filled.KeyboardArrowDown, FluxOnSurface, 30.dp) }
                     }
 
                     if (portrait && channel != null) {
@@ -466,11 +515,14 @@ fun TouchEasyModeScreen(
                     onSelect = select,
                     onToggleFavorite = toggleFavorite,
                     details = portrait && !mini,
-                    heading = mini || !portrait,
+                    // Upright with the small player, a heading with Settings over the list. Sideways,
+                    // where the height is short, the search, the categories and Settings share one line.
+                    heading = mini && portrait,
+                    compact = !portrait,
                     // Room at the end of the list, so that its last channels can come out from under
                     // the small player.
                     playerSpace = if (miniBounds != null && mini && !closed) {
-                        with(LocalDensity.current) { miniBounds.height.toDp() } + MINI_PLAYER_MARGIN_DP.dp + 8.dp
+                        with(density) { miniBounds.height.toDp() } + MINI_PLAYER_MARGIN_DP.dp + 8.dp
                     } else {
                         0.dp
                     },
@@ -484,16 +536,42 @@ fun TouchEasyModeScreen(
             }
         }
 
-        if (miniBounds != null && mini && !closed && inCorner) {
+        if (docks != null && miniBounds != null && mini && !closed && inCorner) {
+            // From one bottom corner to the other, and no further.
+            val leftmost = minOf(docks.start.left, docks.end.left)
+            val rightmost = maxOf(docks.start.left, docks.end.left)
+            val rtl = layoutDirection == LayoutDirection.Rtl
+            // Into the corner [atEnd] from wherever the small player is now, as fast as it shrinks.
+            val settleInto = { atEnd: Boolean ->
+                val left = miniBounds.left + slide
+                if (atEnd != miniAtEnd) {
+                    // The other corner: the same place on the screen, now measured from there.
+                    slide = left - (if (atEnd) docks.end.left else docks.start.left)
+                    miniAtEnd = atEnd
+                }
+                settling?.cancel()
+                settling = scope.launch {
+                    animate(slide, 0f, animationSpec = MiniMotion) { value, _ -> slide = value }
+                }
+            }
             MiniPlayerControls(
                 state = state,
                 pausedBySystem = pausedBySystem,
                 bounds = miniBounds,
+                slide = { slide },
                 onExpand = {
                     focusManager.clearFocus()
                     vm.expandPlayer()
                 },
                 onSwipe = { up -> if (up) vm.channelUp() else vm.channelDown() },
+                onDrag = { dx ->
+                    settling?.cancel()
+                    slide = (slide + dx).coerceIn((leftmost - miniBounds.left).toFloat(), (rightmost - miniBounds.left).toFloat())
+                },
+                onDragEnd = { velocityX ->
+                    settleInto(dockAtEnd(miniBounds.left + slide, leftmost, rightmost, velocityX, density.density, rtl))
+                },
+                onOtherCorner = { settleInto(!miniAtEnd) },
                 onClose = vm::closePlayer,
                 onPlay = vm::resumePlayback,
                 onBounds = reportBounds,
@@ -516,7 +594,7 @@ fun TouchEasyModeScreen(
     // Back closes what is open; with nothing open it leaves FluxTV, as Back does in any phone app.
     // MotionTV first shrinks the picture into the small player, as a phone's video app does; Back from
     // there leaves.
-    val canShrink = BuildConfig.MINI_PLAYER && !mini && channel != null && state.channels.isNotEmpty()
+    val canShrink = canMinimize && !mini
     BackHandler(enabled = !pip && (state.overlay != EasyOverlay.NONE || controlsShown || browse.searching || canShrink)) {
         when {
             browse.searching -> focusManager.clearFocus()
@@ -527,9 +605,15 @@ fun TouchEasyModeScreen(
     }
 }
 
-/** Where the small player sits on this screen, in px ([miniPlayerBounds]). */
+/**
+ * The two bottom corners the small player can sit in on a screen, in px ([miniPlayerBounds]): [end],
+ * at the end of the reading direction (the right), where it starts out, and [start], the other.
+ */
+private class MiniDocks(val start: PixelRect, val end: PixelRect)
+
+/** Where the small player can sit on this screen ([MiniDocks]). */
 @Composable
-private fun rememberMiniPlayerBounds(constraints: Constraints, portrait: Boolean): PixelRect {
+private fun rememberMiniPlayerDocks(constraints: Constraints, portrait: Boolean): MiniDocks {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     // The system bars and the camera cut-out, not the keyboard, which covers the small player while up.
@@ -541,9 +625,10 @@ private fun rememberMiniPlayerBounds(constraints: Constraints, portrait: Boolean
     val width = constraints.maxWidth
     val height = constraints.maxHeight
     return remember(width, height, left, top, right, bottom, density.density, portrait, layoutDirection) {
-        miniPlayerBounds(
-            width, height, left, top, right, bottom,
-            density.density, portrait, rtl = layoutDirection == LayoutDirection.Rtl
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        MiniDocks(
+            start = miniPlayerBounds(width, height, left, top, right, bottom, density.density, portrait, rtl, atEnd = false),
+            end = miniPlayerBounds(width, height, left, top, right, bottom, density.density, portrait, rtl, atEnd = true)
         )
     }
 }
@@ -574,18 +659,24 @@ private data class PictureClip(
 
 /**
  * Over the small player, at its size (the picture under it is the big one, drawn smaller): a tap
- * makes the picture big again, a swipe up or down changes channel as on the big picture, and ×
- * closes it, which stops the channel. On the picture: the dots while a channel starts, the icon of
- * what keeps it from playing, and the channel's number and name for a moment after a change; Play
- * once Android paused the channel for another app's sound.
+ * makes the picture big again, a swipe up or down changes channel as on the big picture, a drag
+ * sideways moves it with the finger ([onDrag], px) and lets it go into a corner ([onDragEnd], with how
+ * fast it was moving, px a second), and × closes it, which stops the channel. It sits at [bounds],
+ * [slide] px to the side. On the picture: the dots while a channel starts, the icon of what keeps it
+ * from playing, and the channel's number and name for a moment after a change; Play once Android
+ * paused the channel for another app's sound. [onOtherCorner]: the same move, for a screen reader.
  */
 @Composable
 private fun MiniPlayerControls(
     state: UiState,
     pausedBySystem: Boolean,
     bounds: PixelRect,
+    slide: () -> Float,
     onExpand: () -> Unit,
     onSwipe: (up: Boolean) -> Unit,
+    onDrag: (dx: Float) -> Unit,
+    onDragEnd: (velocityX: Float) -> Unit,
+    onOtherCorner: () -> Unit,
     onClose: () -> Unit,
     onPlay: () -> Unit,
     onBounds: ((Rect) -> Unit)?,
@@ -595,7 +686,7 @@ private fun MiniPlayerControls(
     val channel = state.currentChannel
     Box(
         modifier
-            .absoluteOffset { IntOffset(bounds.left, bounds.top) }
+            .absoluteOffset { IntOffset(bounds.left + slide().roundToInt(), bounds.top) }
             .layout { measurable, _ ->
                 val placeable = measurable.measure(Constraints.fixed(bounds.width, bounds.height))
                 layout(bounds.width, bounds.height) { placeable.place(0, 0) }
@@ -611,10 +702,12 @@ private fun MiniPlayerControls(
                 }
                 customActions = listOf(
                     CustomAccessibilityAction("Next channel") { onSwipe(true); true },
-                    CustomAccessibilityAction("Previous channel") { onSwipe(false); true }
+                    CustomAccessibilityAction("Previous channel") { onSwipe(false); true },
+                    CustomAccessibilityAction("Move to the other corner") { onOtherCorner(); true }
                 )
             }
             .videoGestures(onTap = onExpand, onSwipe = onSwipe)
+            .sidewaysDrag(onDrag = onDrag, onDragEnd = onDragEnd)
     ) {
         // Android's pause gets the Play button rather than its icon, as on the big picture.
         SmallPictureOverlay(state, pausedBySystem = false)
@@ -655,6 +748,35 @@ private fun Modifier.videoGestures(onTap: () -> Unit, onSwipe: (up: Boolean) -> 
                 }
             )
         }
+}
+
+/**
+ * A drag sideways (the small player's): [onDrag] hears each move, in px, to the right when positive,
+ * and [onDragEnd] how fast the finger was moving when it let go, in px a second. A swipe up or down is
+ * not one: whichever way the finger first goes far enough decides, and up or down is [videoGestures]'s.
+ */
+private fun Modifier.sidewaysDrag(onDrag: (dx: Float) -> Unit, onDragEnd: (velocityX: Float) -> Unit): Modifier = composed {
+    val drag by rememberUpdatedState(onDrag)
+    val end by rememberUpdatedState(onDragEnd)
+    pointerInput(Unit) {
+        val tracker = VelocityTracker()
+        // Where the finger is, measured from where the drag began: what it drags moves along under it.
+        var travelled = 0f
+        detectHorizontalDragGestures(
+            onDragStart = {
+                tracker.resetTracking()
+                travelled = 0f
+            },
+            onDragEnd = { end(tracker.calculateVelocity().x) },
+            onDragCancel = { end(0f) },
+            onHorizontalDrag = { change, dx ->
+                change.consume()
+                travelled += dx
+                tracker.addPosition(change.uptimeMillis, Offset(travelled, 0f))
+                drag(dx)
+            }
+        )
+    }
 }
 
 /**
@@ -722,9 +844,11 @@ private fun SmallPictureOverlay(state: UiState, pausedBySystem: Boolean) {
 
 /**
  * The channel list and what goes above it. Upright under the picture ([details]): the channel playing,
- * Previous / Next, ★ and Settings. With the small player (MotionTV), on the whole screen: a heading
- * with Settings ([heading]), and room at the end of the list for the small player over it
- * ([playerSpace]). The two change over as the picture goes small, and back as it grows again.
+ * Previous / Next, ★ and Settings. With the small player (MotionTV), on the whole screen: upright, a
+ * heading with Settings ([heading]); sideways ([compact]), the search, the categories and Settings on
+ * one line, to leave the list what little height there is; and room at the end of the list for the
+ * small player over it ([playerSpace]). They change over as the picture goes small, and back as it
+ * grows again.
  */
 @Composable
 private fun ChannelPanel(
@@ -737,6 +861,7 @@ private fun ChannelPanel(
     onToggleFavorite: (Channel) -> Unit,
     details: Boolean,
     heading: Boolean,
+    compact: Boolean,
     playerSpace: Dp,
     insets: WindowInsets,
     modifier: Modifier
@@ -770,7 +895,16 @@ private fun ChannelPanel(
                     Spacer(Modifier.height(12.dp))
                 }
             }
-            ChannelBrowser(state, guide, browse, onSelect, onToggleFavorite, Modifier.weight(1f).fillMaxWidth(), playerSpace)
+            ChannelBrowser(
+                state,
+                guide,
+                browse,
+                onSelect,
+                onToggleFavorite,
+                Modifier.weight(1f).fillMaxWidth(),
+                endSpace = playerSpace,
+                onSettings = if (compact) vm::requestAdmin else null
+            )
         }
     }
 }
@@ -842,6 +976,8 @@ private fun LandscapeChannelPanel(
  * A search field, the categories as a row of chips (Favorites and All channels first, as on the TV),
  * and the channels of the one picked. A search looks through all the channels, by name or number.
  * [endSpace]: room after the last channel, for what covers the end of the list (the small player).
+ * [onSettings]: the search, the categories and a Settings button all on one line (sideways with the
+ * small player, where the height is short); otherwise the search above the categories.
  */
 @Composable
 private fun ChannelBrowser(
@@ -851,7 +987,8 @@ private fun ChannelBrowser(
     onSelect: (Channel) -> Unit,
     onToggleFavorite: (Channel) -> Unit,
     modifier: Modifier,
-    endSpace: Dp = 0.dp
+    endSpace: Dp = 0.dp,
+    onSettings: (() -> Unit)? = null
 ) {
     val all = state.channels
     val favorites = state.favorites
@@ -883,20 +1020,38 @@ private fun ChannelBrowser(
     }
 
     Column(modifier) {
-        SearchField(
-            value = browse.query,
-            onValueChange = { browse.query = it },
-            onFocusChange = { browse.searching = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-        )
-        if (query.isEmpty()) {
-            CategoryChips(entries, key, onPick = { browse.key = it }, Modifier.fillMaxWidth().padding(vertical = 10.dp))
+        if (onSettings != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SearchField(
+                    value = browse.query,
+                    onValueChange = { browse.query = it },
+                    onFocusChange = { browse.searching = it },
+                    modifier = Modifier.weight(0.4f)
+                )
+                if (query.isEmpty()) {
+                    CategoryChips(entries, key, onPick = { browse.key = it }, Modifier.weight(0.6f))
+                } else {
+                    FoundCount(shown.size, Modifier.weight(0.6f).padding(horizontal = 16.dp))
+                }
+                // A gap where the chips scroll away, rather than a chip cut off against the button.
+                Spacer(Modifier.width(8.dp))
+                RoundButton("Settings", onClick = onSettings) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
+            }
         } else {
-            BasicText(
-                if (shown.size == 1) "1 channel found" else "${shown.size} channels found",
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                style = TextStyle(color = FluxMuted, fontSize = 14.sp)
+            SearchField(
+                value = browse.query,
+                onValueChange = { browse.query = it },
+                onFocusChange = { browse.searching = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             )
+            if (query.isEmpty()) {
+                CategoryChips(entries, key, onPick = { browse.key = it }, Modifier.fillMaxWidth().padding(vertical = 10.dp))
+            } else {
+                FoundCount(shown.size, Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+            }
         }
         if (shown.isEmpty()) {
             BasicText(
@@ -923,6 +1078,18 @@ private fun ChannelBrowser(
             )
         }
     }
+}
+
+/** How many channels a search found. */
+@Composable
+private fun FoundCount(count: Int, modifier: Modifier) {
+    BasicText(
+        if (count == 1) "1 channel found" else "$count channels found",
+        modifier = modifier,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = TextStyle(color = FluxMuted, fontSize = 14.sp)
+    )
 }
 
 /**
@@ -1281,7 +1448,8 @@ private fun LandscapeBanner(channel: Channel, guide: Guide, isFavorite: Boolean)
 
 /**
  * Sideways, after a tap on the picture: Previous, Channels and Next in the middle, the channel
- * playing at the bottom with its favorite star, and Settings and leaving full screen at the top.
+ * playing at the bottom with its favorite star, and Settings and leaving full screen at the top,
+ * after MotionTV's ⌄, which makes the picture small ([onMinimize]; null where there is none).
  * A tap on the picture, or a few seconds untouched, hides them.
  */
 @Composable
@@ -1294,11 +1462,18 @@ private fun LandscapeControls(
     onChannels: () -> Unit,
     onFavorite: () -> Unit,
     onSettings: () -> Unit,
-    onLeaveFullscreen: () -> Unit
+    onLeaveFullscreen: () -> Unit,
+    onMinimize: (() -> Unit)?
 ) {
     // No touch handling of its own: a tap between the buttons reaches the picture, which hides them.
     Box(Modifier.fillMaxSize().background(Color(0x8C000000)).overscan()) {
         Row(Modifier.align(Alignment.TopStart).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (onMinimize != null) {
+                RoundButton("Make the picture small", onClick = onMinimize) {
+                    Glyph(Icons.Filled.KeyboardArrowDown, FluxOnSurface, 32.dp)
+                }
+                Spacer(Modifier.width(12.dp))
+            }
             RoundButton("Leave full screen", onClick = onLeaveFullscreen) {
                 FullscreenGlyph(leave = true, color = FluxOnSurface, modifier = Modifier.size(20.dp))
             }
