@@ -71,6 +71,12 @@ import java.util.Locale
 /** How often the place reached is saved while a film plays, besides on pause, on leaving and at the end. */
 private const val SAVE_EVERY_MS = 10_000L
 
+/**
+ * Paused this long, the film lets go of its connection to the provider (see [VodPlayer]). A shorter
+ * pause keeps it, and the film goes on at once from what it holds.
+ */
+private const val RELEASE_WHEN_PAUSED_MS = 60_000L
+
 /** How often where it has got to is noted, to tell an end from one cut off ([VodRecovery.endedEarly]). */
 private const val REACHED_EVERY_MS = 500L
 
@@ -83,8 +89,15 @@ private const val REACHED_EVERY_MS = 500L
  * The place reached is saved every few seconds, on pause and on leaving, for Resume and Continue
  * watching; an episode played to its end counts as watched, and the next one starts. One that stops
  * well before its length was cut off by the provider ([VodRecovery.endedEarly]): it is not counted as
- * watched, and starts again where it stopped, as after a lost connection. FluxTV leaving the screen
- * pauses it. On a phone, the screen turns sideways while it plays.
+ * watched, and starts again where it stopped, as after a lost connection. On a phone, the screen turns
+ * sideways while it plays.
+ *
+ * A paused film still holds a connection to the provider: Media3 fills its buffer, then keeps the
+ * connection open until it reads on. An account that allows one screen then refused every other one,
+ * for as long as the film stayed paused. So FluxTV leaving the screen (Home, standby) stops the film
+ * where it is, which closes it, and coming back shows it again, paused there; a pause of more than
+ * [RELEASE_WHEN_PAUSED_MS] closes it too, the picture kept on screen. Play (or the remote's play key)
+ * opens it again and goes on from the same place.
  *
  * A panel may send a film's .mp4 address on to an HLS stream; a film that does not read as a file is
  * opened once more as HLS before it fails.
@@ -157,6 +170,26 @@ fun VodPlayer(
     DisposableEffect(player) {
         val triedAsHls = HashSet<String>()
 
+        // Paused a while: the connection to the provider is let go, the place and the picture kept.
+        fun releaseWhilePaused() {
+            val state = player.playbackState
+            val paused = !player.playWhenReady && (state == Player.STATE_READY || state == Player.STATE_BUFFERING)
+            if (!paused) {
+                recovery.release?.cancel()
+                recovery.release = null
+                return
+            }
+            if (recovery.release?.isActive == true) return
+            recovery.release = scope.launch {
+                delay(RELEASE_WHEN_PAUSED_MS)
+                if (player.playWhenReady) return@launch
+                save()
+                request.queue.getOrNull(player.currentMediaItemIndex)
+                    ?.let { model.logPlaybackEvent(it, "paused for a while: connection to the provider closed until Play") }
+                player.stop()
+            }
+        }
+
         // Item [i]'s length as the player knows it, or 0.
         fun durationOf(i: Int): Long {
             val timeline = player.currentTimeline
@@ -214,7 +247,10 @@ fun VodPlayer(
                 }
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = releaseWhilePaused()
+
             override fun onPlaybackStateChanged(playbackState: Int) {
+                releaseWhilePaused()
                 when (playbackState) {
                     Player.STATE_READY -> {
                         error = null
@@ -294,12 +330,23 @@ fun VodPlayer(
         }
     }
 
-    // FluxTV leaving the screen (Home, standby) pauses it, saved.
+    // FluxTV leaving the screen (Home, standby) stops it where it is, saved, which lets go of the
+    // connection to the provider and of the decoder; coming back shows it again, paused there.
     DisposableEffect(lifecycleOwner, player) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                player.pause()
-                save()
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    player.pause()
+                    save()
+                    player.stop()
+                    recovery.stoppedOffScreen = true
+                }
+                Lifecycle.Event.ON_START -> if (recovery.stoppedOffScreen) {
+                    recovery.stoppedOffScreen = false
+                    // Not over an error, nor ahead of a try to start again, which prepares by itself.
+                    if (error == null && recovery.retry?.isActive != true) player.prepare()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -328,6 +375,8 @@ fun VodPlayer(
                     layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                     setBackgroundColor(AndroidColor.BLACK)
                     setShutterBackgroundColor(AndroidColor.BLACK)
+                    // The paused picture stays when the film lets go of its connection (see above).
+                    setKeepContentOnPlayerReset(true)
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     useController = true
                     controllerAutoShow = true
@@ -476,8 +525,15 @@ private class RecoveryJobs {
     /** Where each item was last seen playing. */
     val reached = HashMap<Int, Long>()
 
+    /** The wait after which a paused film lets go of its connection. */
+    var release: Job? = null
+
+    /** Stopped as FluxTV left the screen: shown again, paused, when it comes back. */
+    var stoppedOffScreen = false
+
     fun cancel() {
         retry?.cancel()
         stable?.cancel()
+        release?.cancel()
     }
 }

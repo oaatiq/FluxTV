@@ -630,7 +630,10 @@ playlist that is an account (signed in, or a `get.php` link) has them.
   once. A panel takes a few seconds to count a closed connection off, so a film it refuses as busy
   (403, 429, 458, 509) is asked for again after 1.5, 3, 5 and 8 s before the player gives up, never
   at once: the live channel just stopped, or the film's own connection before a seek, is what it
-  was still counting.
+  was still counting. A paused film lets go of its connection too, so that it does not keep another
+  screen out: leaving FluxTV (Home, standby) stops the film where it is, and coming back shows it
+  again, paused there; a pause of more than a minute closes the connection, the picture kept on
+  screen. **Play** goes on from the same place. A shorter pause goes on at once from what is buffered.
 - **When the connection drops**, the film starts again by itself where it stopped, "Reconnecting…"
   on screen meanwhile: after 2, 4, 8 and then 15 s, six tries in all, and at once when the network
   comes back. Without a network it waits for it, without using up its tries, and it tries only
