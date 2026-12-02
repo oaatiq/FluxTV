@@ -623,6 +623,10 @@ playlist that is an account (signed in, or a `get.php` link) has them.
   the exact frame; files without an index (MPEG-TS) can be seeked in by their bitrate. Its sound in
   the device's own language comes first. The TV's refresh rate follows the film's frame rate, as for
   channels (Preferences): a 24 fps film on a TV left at 60 Hz judders.
+- **On a box with little memory** (apps get 192 MB or less), the buffer is capped at a quarter of
+  that, as live TV's, and all of it is for what comes next: the last 15 s are not kept, which in a
+  high-bitrate film took nearly the whole cap and left a second or two ahead. 10 s back then reads
+  from the provider again, a second or so.
 - **One screen at a time.** Live TV is stopped, not paused, when Movies or Series opens: a paused
   live stream keeps its connection to the provider, and an account that allows one screen would
   then refuse the film. The channel is tuned again on the way back. The film player has its own

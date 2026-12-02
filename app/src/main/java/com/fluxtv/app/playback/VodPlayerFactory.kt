@@ -27,8 +27,8 @@ import okhttp3.OkHttpClient
  * and the picture height Preferences allows. Unlike it: a provider busy with the account is asked
  * again a few times, with pauses, before the film fails ([VodLoadErrorPolicy]), as nothing else would
  * ask again; and the player keeps its place to be seeked in (10 s back, 30 s forward), quickly: the
- * last 15 s stay in memory, and a seek lands on a nearby keyframe. The sound in the device's own
- * language comes first when a film has several.
+ * last 15 s stay in memory (not on a low-memory box, see [bufferPlan]), and a seek lands on a nearby
+ * keyframe. The sound in the device's own language comes first when a film has several.
  */
 object VodPlayerFactory {
 
@@ -37,6 +37,27 @@ object VodPlayerFactory {
     private const val BACK_BUFFER_MS = 15_000
     private const val SEEK_TOLERANCE_US = 2_000_000L
 
+    /**
+     * How much a film keeps in memory: [targetBytes] at most (null: no cap by size, the times alone),
+     * of which the last [backBufferMs] played.
+     */
+    internal data class BufferPlan(val targetBytes: Int?, val backBufferMs: Int)
+
+    /**
+     * The [BufferPlan] for a device whose apps get [heapMb] MB of Java heap (0: not known), where the
+     * buffer is held.
+     *
+     * Elsewhere, the last 15 s stay in memory: 10 s back is instant, without asking the provider
+     * again. At [PlayerFactory.LOW_MEMORY_HEAP_MB] or less, the buffer is capped at a quarter of the
+     * heap, as live TV's, and kept for what is ahead alone: what was played counts against the cap
+     * too, and a high-bitrate film's last 15 s (about 45 MB at 25 Mbit/s) took nearly all of the 48 MB
+     * a 192 MB box allows, which left a second or two ahead, and a stall at the least hiccup on the
+     * line. There, 10 s back asks the provider again, a second or so.
+     */
+    internal fun bufferPlan(heapMb: Int): BufferPlan =
+        if (heapMb in 1..PlayerFactory.LOW_MEMORY_HEAP_MB) BufferPlan(targetBytes = heapMb / 4 * 1024 * 1024, backBufferMs = 0)
+        else BufferPlan(targetBytes = null, backBufferMs = BACK_BUFFER_MS)
+
     fun create(
         context: Context,
         httpClient: () -> OkHttpClient,
@@ -44,16 +65,15 @@ object VodPlayerFactory {
         maxVideoHeight: Int,
         pauseOnNoisyAudio: Boolean
     ): ExoPlayer {
+        val plan = bufferPlan(context.getSystemService(ActivityManager::class.java)?.memoryClass ?: 0)
         val loadControl = DefaultLoadControl.Builder()
             // Starts once 1 s is in, after a seek too; after a stall it waits for 2.5 s, so a weak line
             // does not stall again straight away. 30 to 60 s ahead, as live TV.
             .setBufferDurationsMs(30_000, 60_000, 1_000, 2_500)
-            // The last 15 s stay in memory: 10 s back is instant, without asking the provider again.
-            .setBackBuffer(BACK_BUFFER_MS, /* retainBackBufferFromKeyframe = */ true)
+            .setBackBuffer(plan.backBufferMs, /* retainBackBufferFromKeyframe = */ true)
             .apply {
-                val heapMb = context.getSystemService(ActivityManager::class.java)?.memoryClass ?: 0
-                if (heapMb in 1..PlayerFactory.LOW_MEMORY_HEAP_MB) {
-                    setTargetBufferBytes(heapMb / 4 * 1024 * 1024)
+                plan.targetBytes?.let {
+                    setTargetBufferBytes(it)
                     setPrioritizeTimeOverSizeThresholds(false)
                 }
             }
