@@ -1,0 +1,109 @@
+package com.fluxtv.app.setup
+
+import okhttp3.FormBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** The phone page's sign-in: what a phone sends, and what the TV is given. */
+class PhoneSetupServerTest {
+
+    private val sent = CopyOnWriteArrayList<Pair<String, String>>()
+    @Volatile private var status: AddStatus? = null
+
+    private val server = PhoneSetupServer(
+        tvName = "Living room TV",
+        status = { status },
+        submit = { link, name ->
+            sent += link to name
+            status = AddStatus.Checking
+            true
+        },
+        signInProblem = { _, _, _ -> "Enter the user name and password your provider gave you." }
+    )
+    private val http = OkHttpClient.Builder().followRedirects(false).build()
+    private var port = 0
+
+    @Before
+    fun start() {
+        port = server.start()!!
+    }
+
+    @After
+    fun stop() {
+        server.stop()
+    }
+
+    @Test
+    fun theLinkPageLeadsToTheSignInPage() {
+        val html = get("/${server.token}").use { it.body!!.string() }
+        assertTrue(html.contains("href=\"/${server.token}/signin\""))
+    }
+
+    @Test
+    fun theSignInPageAsksForTheServerUserNameAndPassword() {
+        val html = get("/${server.token}/signin").use { it.body!!.string() }
+        assertTrue(html.contains("name=\"server\""))
+        assertTrue(html.contains("name=\"username\""))
+        assertTrue(html.contains("name=\"password\" type=\"password\""))
+        assertTrue(html.contains("href=\"/${server.token}\""))
+    }
+
+    @Test
+    fun aSignInReachesTheTvAsTheAccountsLink() {
+        post("/${server.token}/signin", "provider.example:8080 ", " anna", "s3cret", "Sports").use { response ->
+            assertEquals(303, response.code)
+            assertEquals("/${server.token}/status", response.header("Location"))
+        }
+        assertEquals(
+            listOf("http://provider.example:8080/get.php?username=anna&password=s3cret&type=m3u_plus&output=ts" to "Sports"),
+            sent
+        )
+        val checking = get("/${server.token}/status").use { it.body!!.string() }
+        assertTrue(checking.contains("signing in"))
+    }
+
+    @Test
+    fun anIncompleteSignInComesBackFilledIn() {
+        val html = post("/${server.token}/signin", "provider.example", "anna", "", "").use { it.body!!.string() }
+        assertTrue(html.contains("Enter the user name and password your provider gave you."))
+        assertTrue(html.contains("value=\"provider.example\""))
+        assertTrue(html.contains("value=\"anna\""))
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun aRefusedSignInShowsWhyWithTheSignInForm() {
+        post("/${server.token}/signin", "provider.example", "anna", "wrong", "").close()
+        status = AddStatus.Failed("The provider did not accept this user name and password.")
+        val html = get("/${server.token}/status").use { it.body!!.string() }
+        assertTrue(html.contains("The provider did not accept this user name and password."))
+        assertTrue(html.contains("action=\"/${server.token}/signin\""))
+        assertTrue(html.contains("value=\"anna\""))
+    }
+
+    @Test
+    fun anotherTokenGetsNothing() {
+        get("/abcdefabcdef/signin").use { assertEquals(404, it.code) }
+        assertTrue(sent.isEmpty())
+    }
+
+    private fun get(path: String): Response =
+        http.newCall(Request.Builder().url("http://127.0.0.1:$port$path").build()).execute()
+
+    private fun post(path: String, server: String, username: String, password: String, name: String): Response {
+        val form = FormBody.Builder()
+            .add("server", server)
+            .add("username", username)
+            .add("password", password)
+            .add("name", name)
+            .build()
+        return http.newCall(Request.Builder().url("http://127.0.0.1:$port$path").post(form).build()).execute()
+    }
+}

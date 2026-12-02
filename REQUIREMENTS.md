@@ -83,7 +83,9 @@ implementation.
   than an empty screen.
 
 ## 10. Playlist
-- **REQ-PL-001/002** — `M3uParser` + `PlaylistFetcher` accept M3U from URL, file, or content URI.
+- **REQ-PL-001/002** — `M3uParser` + `PlaylistFetcher` accept M3U from URL, file, or content URI. A
+  provider's Xtream Codes link (`get.php` with a user name and password) is read through the panel's
+  player interface instead: see *Provider sign-in* below.
 - **REQ-PL-003** — saved playlists and the one in use persisted in DataStore (`SavedPlaylist`); the
   one in use's parsed list cached as JSON, tagged with its playlist, written through `AtomicFile` so
   a power cut mid-write keeps the previous list (`PlaylistCache`).
@@ -120,6 +122,10 @@ implementation.
   success the playlist's channels and categories are available (at once for the first playlist,
   through *Use this playlist* for any other).
 - **No app on the phone** — plain HTML in any browser, no script.
+- **A provider's sign-in instead of a link** — *Sign in with them*, under the link form, opens
+  `/<code>/signin` (`PhoneSetupServer.signInForm`): server address, user name, password, optional
+  name. The TV gets the account's playlist link (`XtreamLogin.link`); one that is not complete comes
+  back filled in, with what is missing (`AppViewModel.signInFormProblem`).
 - **An invalid or inaccessible playlist does not replace the working list** — nothing is saved or
   changed unless it loaded; the phone gets the link back in the form to correct it.
 - **Replacing a playlist takes an explicit administrator action** — a playlist added while another
@@ -160,6 +166,48 @@ implementation.
 - **Upgrade** — `SinglePlaylistMigration` turns the single playlist of earlier versions into the
   first saved playlist, in use, with its favorites and last channel (REQ-UPD-001/002).
 - **Acceptance test** — README → Acceptance testing → *Multiple playlists*.
+
+## Provider sign-in (Xtream Codes) (added section)
+- **Sign in with a server address, user name and password** — Settings → Playlists → *Sign in with
+  user name and password* (`ui/admin/AdminScreen.kt`, `SignInSection`), on a TV and on a phone, and
+  the phone page. `data/xtream/XtreamLogin.fromParts` takes the server as typed (`http://` and the
+  port optional; a pasted `get.php` link signs in on its own). The account is saved as its `get.php`
+  link (`XtreamLogin.link`), a `SavedPlaylist` like any other.
+- **Live channels only; adult channels left out** — `PlaylistFetcher` hands such links to
+  `XtreamClient.playlist`: the sign-in (`player_api.php`), `get_live_categories`, then
+  `get_live_streams`, read one channel at a time as it arrives (REQ-PL-004). Films and series are
+  never fetched; channels the provider marks `is_adult` are skipped.
+- **The same channels as the M3U link** — each channel gets the name, identity name (`idName`), group,
+  logo, tvg-id and address (`/live/user/password/id.ts`) that `M3uParser` reads from the panel's
+  `get.php`, so `ChannelRepository.stableId` gives the same identity and favorites, numbers and the
+  last channel carry over (REQ-PL-008). Checked entry for entry by
+  `XtreamClientTest.theChannelsAreTheOnesGetPhpLists` and, against the mock panel,
+  `MockPanelTest.theLiveChannelsAreTheOnesGetPhpLists`. The order is the panel's (`num`); the numbers
+  stay FluxTV's own. MPEG-TS unless the link asks for HLS or the account allows only HLS
+  (`XtreamClient.streamExtension`).
+- **Automatic programme guide** — the account's `xmltv.php` is the playlist's guide
+  (`FetchResult.Success.guideUrls`); a guide link set in Settings still comes first.
+- **Fallback to the M3U** — a server without the player interface, an error or non-JSON answer, or no
+  live channels listed: `get.php` is read instead, without its `/movie/` and `/series/` entries
+  (`XtreamClient.fromM3u`). A server that cannot be reached, or an account the panel refuses, is not
+  asked a second time.
+- **Account status in Settings** — `PlaylistSection` shows the server and user name, never the
+  password, and `AppViewModel.checkAccount` asks the provider each time the screen opens (and after
+  *Refresh now*): active until when, how many screens at once and in use (`ui/Accounts.kt`,
+  `accountText`), or what is wrong. *Change sign-in* (`AppViewModel.editSignIn`) replaces *Change
+  link* for such a playlist, kept only once the channels load.
+- **Clear messages** — `AccountProblem` (user name and password not accepted, subscription ended on a
+  date, account stopped, server not reached, no live channels) travels in `FetchResult.Failure` and
+  `RefreshOutcome.Failed` to `accountProblemText`; `signInProblemText` words failures the provider did
+  not explain (refused, no TV service at the address, server error). Adding, switching and refreshing
+  all use them; a failed refresh keeps the channels (REQ-PL-005).
+- **Lenient reading** — numbers as text or as numbers, null and missing values, a byte order mark,
+  categories as an object rather than a list (`XtreamClient`).
+- **Credentials** — `XtreamLogin.toString` leaves the password out, and failure reasons kept in the
+  history never quote the panel's answer.
+- **Tests** — `XtreamLoginTest`, `XtreamClientTest` (MockWebServer), `AccountsTest`,
+  `PhoneSetupServerTest`, and `MockPanelTest` against `tools/mock_xtream_server.py` (README →
+  Acceptance testing → *An Xtream account*).
 
 ## Programme guide, clock, text size and even volume (added section)
 - **Now / Next on the channel banner** — `ui/easymode/Overlays.kt` (`ChannelInfoBanner`,

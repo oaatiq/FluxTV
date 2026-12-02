@@ -22,6 +22,10 @@ import com.fluxtv.app.data.settings.DEFAULT_PLAYLIST_NAME
 import com.fluxtv.app.data.settings.FluxSettings
 import com.fluxtv.app.data.settings.SavedPlaylist
 import com.fluxtv.app.data.settings.newPlaylistId
+import com.fluxtv.app.data.xtream.AccountProblem
+import com.fluxtv.app.data.xtream.SignIn
+import com.fluxtv.app.data.xtream.XtreamClient
+import com.fluxtv.app.data.xtream.XtreamLogin
 import com.fluxtv.app.playback.FluxPlayerController
 import com.fluxtv.app.playback.NetworkStatus
 import com.fluxtv.app.playback.PlaybackPhase
@@ -132,6 +136,8 @@ data class UiState(
     val firstLoadFailed: Boolean = false,
     /** How adding the last playlist went (Settings, and the phone page). */
     val addStatus: AddStatus? = null,
+    /** How the account of the playlist open in Settings stands, for an account with a provider. */
+    val accountCheck: AccountCheck? = null,
     val phoneSetup: PhoneSetup? = null,
     /**
      * The picture is in its picture-in-picture window, over other apps (MotionTV on a phone or tablet,
@@ -238,6 +244,7 @@ class AppViewModel(
     private val adding = AtomicBoolean(false)
     private var phoneServer: PhoneSetupServer? = null
     private var phoneSessionJob: Job? = null
+    private var accountJob: Job? = null
 
     init {
         container.networkMonitor.start()
@@ -465,6 +472,7 @@ class AppViewModel(
             is RefreshOutcome.Success -> "Playlist reloaded: ${outcome.count} channels"
             is RefreshOutcome.Failed -> "Playlist reload failed" +
                 (outcome.httpCode?.let { " (HTTP $it)" } ?: "") +
+                (outcome.account?.let { " (${XtreamClient.describe(it)})" } ?: "") +
                 if (outcome.keptExisting) ": keeping the channels there are" else ""
         }
         container.playerController.logPlaylistReload(result)
@@ -804,6 +812,21 @@ class AppViewModel(
     }
 
     /**
+     * An account with a provider, signed in to with the server, user name and password the provider
+     * gave. It is saved as the account's playlist link (see [XtreamLogin.link]), so from then on it is
+     * a playlist like any other.
+     */
+    fun addSignIn(server: String, username: String, password: String, name: String) {
+        if (adding.get()) return
+        val login = XtreamLogin.fromParts(server, username, password)
+        if (login == null) {
+            _state.update { it.copy(addStatus = AddStatus.Failed(signInFormProblem(server, username, password))) }
+            return
+        }
+        startAdd(login.link(), name, "url", fromPhone = false)
+    }
+
+    /**
      * Checks [link] and saves it as a new playlist. Called on the phone page's thread too: false when
      * another link is still being checked. The result goes to [UiState.addStatus], which the phone
      * reads, and [AddStatus.Checking] is there before this returns, for the phone's next request.
@@ -833,7 +856,7 @@ class AppViewModel(
             return AddStatus.Failed("That is not a playlist link: a playlist link starts with http:// or https://.")
         }
         val s = container.settingsRepository.settings.first()
-        s.playlists.firstOrNull { it.url == link }?.let { return AddStatus.AlreadySaved(it.id, it.name) }
+        s.playlists.firstOrNull { sameLink(it, link, type) }?.let { return AddStatus.AlreadySaved(it.id, it.name) }
 
         val playlist = SavedPlaylist(
             id = newPlaylistId(),
@@ -845,7 +868,7 @@ class AppViewModel(
         val outcome = if (first) container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent)
         else container.channelRepository.check(link, type, s.effectiveUserAgent)
         if (outcome !is RefreshOutcome.Success) {
-            val problem = describeProblem(outcome as RefreshOutcome.Failed)
+            val problem = describeProblem(outcome as RefreshOutcome.Failed, isAccountLink(link, type))
             log("Could not add “${playlist.name}”${if (fromPhone) " from a phone" else ""}: ${outcome.reason}")
             return AddStatus.Failed(problem)
         }
@@ -893,7 +916,8 @@ class AppViewModel(
                 }
                 is RefreshOutcome.Failed -> {
                     log("Could not switch to “${playlist.name}”: ${outcome.reason}")
-                    describeProblem(outcome) + (s.activePlaylist?.let { " Still using “${it.name}”." } ?: "")
+                    describeProblem(outcome, isAccountLink(playlist.url, playlist.type)) +
+                        (s.activePlaylist?.let { " Still using “${it.name}”." } ?: "")
                 }
             }
             _state.update { it.copy(isRefreshing = false, lastRefreshMessage = message) }
@@ -923,8 +947,9 @@ class AppViewModel(
         val playlist = s.playlists.firstOrNull { it.id == id } ?: return
         if (newLink.isEmpty() || _state.value.isRefreshing) return
         if (newLink == playlist.url && type == playlist.type) return
-        s.playlists.firstOrNull { it.id != id && it.url == newLink }?.let { other ->
-            _state.update { it.copy(lastRefreshMessage = "This link is already saved, as “${other.name}”.") }
+        s.playlists.firstOrNull { it.id != id && sameLink(it, newLink, type) }?.let { other ->
+            val what = if (isAccountLink(newLink, type)) "This account" else "This link"
+            _state.update { it.copy(lastRefreshMessage = "$what is already saved, as “${other.name}”.") }
             return
         }
         _state.update { it.copy(isRefreshing = true, lastRefreshMessage = null) }
@@ -938,12 +963,78 @@ class AppViewModel(
                 is RefreshOutcome.Success -> {
                     container.settingsRepository.setPlaylistLink(id, newLink, type)
                     log("New link for “${playlist.name}” (${outcome.count} channels)")
-                    "Link saved: ${outcome.count} channels."
+                    if (isAccountLink(newLink, type)) "Sign-in saved: ${outcome.count} channels."
+                    else "Link saved: ${outcome.count} channels."
                 }
-                is RefreshOutcome.Failed -> describeProblem(outcome) + " The link was not changed."
+                is RefreshOutcome.Failed ->
+                    if (isAccountLink(newLink, type)) describeProblem(outcome, signIn = true) + " The sign-in was not changed."
+                    else describeProblem(outcome) + " The link was not changed."
             }
             _state.update { it.copy(isRefreshing = false, lastRefreshMessage = message) }
         }
+    }
+
+    /**
+     * A new server, user name or password for a saved account, kept only once its channels have
+     * loaded, like a new link (see [editPlaylistLink]). The stream format its link asked for stays.
+     */
+    fun editSignIn(id: String, server: String, username: String, password: String) {
+        val playlist = _state.value.settings.playlists.firstOrNull { it.id == id } ?: return
+        val typed = XtreamLogin.fromParts(server, username, password)
+        if (typed == null) {
+            _state.update { it.copy(lastRefreshMessage = signInFormProblem(server, username, password)) }
+            return
+        }
+        val login = XtreamLogin.fromLink(playlist.url)?.withSignIn(typed.server, typed.username, typed.password) ?: typed
+        editPlaylistLink(id, login.link(), "url")
+    }
+
+    /**
+     * Asks the provider how the account of playlist [id] stands, for its screen in Settings: whether
+     * the subscription is active, until when, and on how many screens at once. Nothing is asked for a
+     * playlist that is not an account.
+     */
+    fun checkAccount(id: String) {
+        accountJob?.cancel()
+        val s = _state.value.settings
+        val playlist = s.playlists.firstOrNull { it.id == id }
+        val login = playlist?.takeIf { it.type != "file" }?.let { XtreamLogin.fromLink(it.url) }
+        if (login == null) {
+            _state.update { it.copy(accountCheck = null) }
+            return
+        }
+        _state.update { it.copy(accountCheck = AccountCheck.Checking(id)) }
+        accountJob = viewModelScope.launch {
+            val check = when (val signIn = withContext(Dispatchers.IO) { container.xtreamClient.signIn(login, s.effectiveUserAgent) }) {
+                is SignIn.Accepted -> AccountCheck.Known(id, accountText(signIn.account), ok = true)
+                is SignIn.Refused -> AccountCheck.Known(id, accountProblemText(signIn.problem), ok = false)
+                is SignIn.Unreachable -> AccountCheck.Known(id, accountProblemText(AccountProblem.Unreachable), ok = false)
+                // Some servers only offer the playlist: its channels can still load.
+                is SignIn.NoInterface -> AccountCheck.Known(id, "The provider's server does not say how the account stands.", ok = true)
+            }
+            _state.update { it.copy(accountCheck = check) }
+        }
+    }
+
+    /** What is missing from a sign-in typed or sent from a phone, in plain words. */
+    private fun signInFormProblem(server: String, username: String, password: String): String = when {
+        server.isBlank() -> "Enter the server address your provider gave you."
+        XtreamLogin.parseServer(server) == null ->
+            "That is not a server address. It looks like provider.example:8080, sometimes with http:// in front."
+        username.isBlank() || password.isBlank() -> "Enter the user name and password your provider gave you."
+        else -> "Check the server address, user name and password."
+    }
+
+    /**
+     * Whether [playlist] is [link] already: the same link, or the same account with a provider (the same
+     * server and user name), however its link is written.
+     */
+    private fun sameLink(playlist: SavedPlaylist, link: String, type: String): Boolean {
+        if (playlist.url == link) return true
+        if (playlist.type == "file" || type == "file") return false
+        val saved = XtreamLogin.fromLink(playlist.url) ?: return false
+        val other = XtreamLogin.fromLink(link) ?: return false
+        return saved.sameAccount(other)
     }
 
     /** Deletes a saved playlist; the one in use cannot be, until another is put in use. */
@@ -964,6 +1055,8 @@ class AppViewModel(
             _state.update { it.copy(isRefreshing = true, lastRefreshMessage = null) }
             val outcome = container.channelRepository.refresh(playlist, _state.value.settings.effectiveUserAgent)
             _state.update { it.copy(isRefreshing = false, lastRefreshMessage = describe(outcome)) }
+            // Whatever the refresh found, the account line follows it.
+            if (isAccountLink(playlist.url, playlist.type)) checkAccount(playlist.id)
             recoverIfNothingLoaded(outcome)
         }
     }
@@ -981,7 +1074,8 @@ class AppViewModel(
         val server = PhoneSetupServer(
             tvName = tvName,
             status = { _state.value.addStatus },
-            submit = { link, name -> startAdd(link, name, "url", fromPhone = true) }
+            submit = { link, name -> startAdd(link, name, "url", fromPhone = true) },
+            signInProblem = { server, username, password -> signInFormProblem(server, username, password) }
         )
         phoneServer = server
         _state.update {
@@ -1139,8 +1233,12 @@ class AppViewModel(
         }
     }
 
-    /** Why a playlist would not load, in plain words, for Settings and the phone page alike. */
-    private fun describeProblem(outcome: RefreshOutcome.Failed): String = when {
+    /**
+     * Why a playlist would not load, in plain words, for Settings and the phone page alike. [signIn]:
+     * the playlist is an account with a provider, signed in to rather than given as a link.
+     */
+    private fun describeProblem(outcome: RefreshOutcome.Failed, signIn: Boolean = false): String = when {
+        signIn || outcome.account != null -> signInProblemText(outcome)
         outcome.tooLarge -> "The playlist is too large for this TV's memory."
         outcome.noChannels -> "The link opened, but there are no channels in it. Check that it is an M3U playlist link."
         outcome.httpCode == 401 || outcome.httpCode == 403 ->
@@ -1155,6 +1253,9 @@ class AppViewModel(
     private fun describe(outcome: RefreshOutcome): String = when (outcome) {
         is RefreshOutcome.Success -> "Loaded ${outcome.count} channels."
         is RefreshOutcome.Failed -> when {
+            // The provider said why: an ended subscription, a changed password…
+            outcome.account != null ->
+                accountProblemText(outcome.account) + if (outcome.keptExisting) " Keeping the existing channels." else ""
             outcome.tooLarge ->
                 "The playlist is too large for this TV's memory." +
                     if (outcome.keptExisting) " Keeping the existing channels." else ""

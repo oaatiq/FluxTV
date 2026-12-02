@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
@@ -278,6 +280,9 @@ internal fun SwitchMark(checked: Boolean, onAccent: Boolean = false) {
  * A one-line text field. On a TV remote, ▲ and ▼ leave it for the control above or below: a one-line
  * field has no other use for them, and without this they stayed in the field, so nothing after it
  * (the next field, Check and add) could be reached with the arrows.
+ *
+ * [password]: what is typed shows as dots. [autoCorrect]: off for what the keyboard must not "fix",
+ * such as a user name.
  */
 @Composable
 fun FluxTextField(
@@ -287,7 +292,9 @@ fun FluxTextField(
     modifier: Modifier = Modifier,
     placeholder: String = "",
     focusRequester: FocusRequester? = null,
-    keyboardType: KeyboardType = KeyboardType.Text
+    keyboardType: KeyboardType = KeyboardType.Text,
+    password: Boolean = false,
+    autoCorrect: Boolean = true
 ) {
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -301,7 +308,11 @@ fun FluxTextField(
             singleLine = true,
             textStyle = TextStyle(color = FluxOnSurface, fontSize = 20.sp),
             cursorBrush = SolidColor(FluxAccent),
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (password) KeyboardType.Password else keyboardType,
+                autoCorrectEnabled = if (autoCorrect && !password) null else false
+            ),
+            visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
             modifier = Modifier
                 .fillMaxWidth()
                 .onPreviewKeyEvent { event ->

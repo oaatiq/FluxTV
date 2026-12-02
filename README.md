@@ -108,7 +108,9 @@ apps.
    **Send to TV**, and both the phone and the TV say whether it worked. The phone has to be on the
    same Wi-Fi as the TV. Without a phone, **Type a link on the TV** takes the link (or a local file
    path) from the remote or a keyboard, and has a **Use sample test playlist** button for a quick
-   public test feed.
+   public test feed. A provider that gave a **server address, user name and password** instead of a
+   link is added with **Sign in with user name and password**, on the TV or on the phone page (see
+   [Signing in to a provider](#signing-in-to-a-provider)).
 3. Press **Back** repeatedly, or **Watch TV**, to return to TV. From now on, launching goes straight
    to live TV on the last channel, with no phone needed.
 
@@ -542,6 +544,43 @@ playlist name, link or choice, and the Viewer is never asked to pick one.
 - Updating from a version with a single playlist keeps it, as the first saved playlist and the one in
   use, with its favorites and last channel.
 
+### Signing in to a provider
+
+Many IPTV providers run their service on an Xtream Codes panel (or one that copies its interface) and
+give their customers a server address, a user name and a password for apps, rather than a link.
+**Settings → Playlists → Sign in with user name and password** takes those three, as does the phone
+page. The server can be typed as the provider wrote it: `provider.example:8080` will do, `http://`
+is assumed, and a whole `get.php` link pasted there signs in on its own. The account is saved as its
+playlist link (`http://server:port/get.php?username=…&password=…&type=m3u_plus&output=ts`), so from
+then on it is a playlist like any other: it can be put in use, refreshed, renamed or deleted.
+
+- **Live channels only.** The channels are read through the panel's player interface
+  (`player_api.php`), which lists the live channels apart from the films and series. The panel's M3U
+  playlist lists every film and every episode as a channel too, which makes a large account's
+  playlist many times the size, too much for some TV boxes, and fills the channel list with things
+  that are not channels. Channels the provider marks as adult are left out.
+- **The same channels as the M3U link.** Each channel has the name, category, logo, guide id and
+  address (`/live/user/password/id.ts`) the panel's M3U gives it, so a channel is the same channel
+  either way: its number, favorite and last-channel mark carry over. A provider's `get.php` link added
+  as a playlist, before this version or now, is read this way too; at its next refresh it loses its
+  films, series and adult channels and keeps its other channels as they were. Channels come as
+  MPEG-TS, which FluxTV is tuned for, unless the link asks for HLS (`output=m3u8`) or the account
+  only allows HLS.
+- **The programme guide comes with it**: the account's own (`xmltv.php`), with nothing to set. A
+  guide link set in **Programme guide** still comes first.
+- **Panels that differ.** A server without the player interface, or whose interface fails or lists no
+  live channels, is read through its M3U playlist instead, without the films and series. Numbers that
+  come as text, missing values and a byte order mark before the JSON are all read as meant.
+- **How the account stands.** The playlist's screen in Settings shows the server and the user name,
+  never the password, and asks the provider about the account each time it opens: *Subscription active
+  until 12 March 2027. Up to 2 screens at once (1 in use now).* **Change sign-in** takes a new server,
+  user name or password, kept only once the channels load.
+- **Plain reasons.** When an account cannot be used, adding, switching and refreshing say why, in
+  the provider's terms where it gives them: the user name and password were not accepted, the
+  subscription ended on a date, the provider stopped the account (*Banned*, *Disabled*), the server
+  could not be reached, there is no TV service at that address (often a missing `:8080`), or the
+  account has no live channels. A refresh that fails this way keeps the channels there are.
+
 ### Adding channels from a phone
 
 **Add channels using your phone** shows a QR code. While that screen is open, FluxTV answers on the
@@ -550,7 +589,9 @@ is what the QR code holds; the screen also shows it in text for a phone without 
 names the TV and shows a four-digit TV code that the TV screen also shows, so it is clear which TV
 the link goes to. It has a **Playlist link** field, an optional **Name**, and **Send to TV**. The TV
 then checks the link and both screens say how it went; on the phone, a link that did not work comes
-back in the form to be corrected.
+back in the form to be corrected. **Sign in with them**, under the form, opens a second page for a
+provider's server address, user name and password, which the TV gets as the account's playlist link
+(see [Signing in to a provider](#signing-in-to-a-provider)).
 
 The phone page is a setup session, not a service that is always on:
 
@@ -884,30 +925,48 @@ tap on the picture shows, and the small player staying in the corner it was drag
 the small player: the small window. Back from it: MotionTV leaves. On a TV (or an emulator without a
 touchscreen), Back opens the channel list as before, and there is no ⌄.
 
-**An Xtream account.** A provider whose server runs an Xtream Codes panel hands out an M3U link of the
-form `http://server:port/get.php?username=…&password=…&type=m3u_plus&output=ts`, which is what
-FluxTV takes, and its guide is at `http://server:port/xmltv.php?username=…&password=…` (set it as the
-playlist's **Programme guide** when the playlist does not name it). To try one without a
-subscription, `tools/mock_xtream_server.py` pretends to be such a panel on the computer (Python,
-nothing to install) and prints the link to add; its channels are the public test streams:
+**An Xtream account.** A provider whose server runs an Xtream Codes panel gives a server address, user
+name and password, or an M3U link of the form
+`http://server:port/get.php?username=…&password=…&type=m3u_plus&output=ts`; FluxTV takes either (see
+[Signing in to a provider](#signing-in-to-a-provider)). To try one without a subscription,
+`tools/mock_xtream_server.py` pretends to be such a panel on the computer (Python, nothing to
+install) and prints the sign-in to use (user name and password `demo`); its channels are the public
+test streams:
 
 ```bash
 python3 tools/mock_xtream_server.py
 ```
 
-Its account allows one screen, as most subscriptions do: change channel quickly, and the panel may
-still count the channel just left and refuse the next one (HTTP 403) for a moment; FluxTV tries it
-again by itself, and the Diagnostics history shows the refusal. `--status Expired` refuses
-everything, as an ended subscription does. The *Test cases* category has a channel the provider does
-not have, one it refuses, one slow to start and one that stops every 30 s. Like real panels, it also
-lists films and series in the M3U, after the channels, which FluxTV shows as channels
-(`--live-only-m3u` leaves them out).
+Sign in with **Sign in with user name and password**: the playlist's screen says *Subscription
+active until …* with one screen at a time, TV has the live channels without the panel's films and
+series, and the guide loads with nothing to set. A wrong password is refused, in those words, and
+nothing is saved. The account allows one screen, as most subscriptions do: change channel quickly,
+and the panel may still count the channel just left and refuse the next one (HTTP 403) for a moment;
+FluxTV tries it again by itself, and the Diagnostics history shows the refusal. `--status Expired`
+(or `Banned`, `Disabled`) makes adding the account, or refreshing it, say so, and the playlist's
+screen too. The *Test cases* category has a channel the provider does not have, one it refuses, one
+slow to start and one that stops every 30 s.
+
+The unit tests read such panels as they come (`app/src/test/…/data/xtream`). `MockPanelTest` signs in
+to running mock panels too, and checks that the live channels are exactly the ones the panel's M3U
+lists; it is skipped unless they are named:
+
+```bash
+python3 tools/mock_xtream_server.py --port 18080 &
+python3 tools/mock_xtream_server.py --port 18081 --status Expired &
+python3 tools/mock_xtream_server.py --port 18082 --status Banned &
+python3 tools/mock_xtream_server.py --port 18083 --legacy-urls &
+XTREAM_MOCK_URL=http://127.0.0.1:18080 XTREAM_MOCK_EXPIRED_URL=http://127.0.0.1:18081 \
+  XTREAM_MOCK_BANNED_URL=http://127.0.0.1:18082 XTREAM_MOCK_LEGACY_URL=http://127.0.0.1:18083 \
+  ./gradlew :app:testDebugUnitTest --tests '*MockPanelTest' --rerun
+```
 
 ## Project structure
 
 ```
 app/src/main/java/com/fluxtv/app/
-├─ data/            M3U parsing, settings (DataStore), JSON cache, repository, programme guide (XMLTV)
+├─ data/            M3U parsing, settings (DataStore), JSON cache, repository, programme guide (XMLTV),
+│                   and xtream/: signing in to a provider's Xtream Codes panel, its live channels
 ├─ playback/        ExoPlayer setup, recovery, error mapping, network & frame-rate, volume levelling,
 │                   diagnostics
 ├─ setup/           the phone page behind the QR code (a small web server, during setup only)

@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.os.Build
 import android.provider.Settings
 import com.fluxtv.app.AppName
+import com.fluxtv.app.data.xtream.XtreamLogin
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Inet4Address
@@ -33,13 +34,19 @@ import kotlin.concurrent.thread
  * so only a phone that scanned the TV's screen can send it anything, and a new session has a new one.
  * The phone gets plain HTML (no script), which every browser shows the same way.
  *
+ * A provider's account can be sent instead of a link: the server address, user name and password the
+ * provider gave (see [XtreamLogin]), on a page of its own, which is easier to fill in on a phone than
+ * a long link is to find. It goes to the TV as the account's playlist link.
+ *
  * [submit] is called on a server thread with the link and name the phone sent; false means the TV is
- * still busy with the last one. [status] is what the phone is shown afterwards.
+ * still busy with the last one. [status] is what the phone is shown afterwards. [signInProblem] says,
+ * in plain words, what is missing from a sign-in that is not complete.
  */
 class PhoneSetupServer(
     private val tvName: String,
     private val status: () -> AddStatus?,
-    private val submit: (link: String, name: String) -> Boolean
+    private val submit: (link: String, name: String) -> Boolean,
+    private val signInProblem: (server: String, username: String, password: String) -> String
 ) {
     val token: String = randomToken()
 
@@ -50,9 +57,13 @@ class PhoneSetupServer(
     private var stopped = false
     private val workers: ExecutorService = Executors.newFixedThreadPool(MAX_CONNECTIONS)
 
-    // What the phone sent last, put back in the form when it did not work.
+    // What the phone sent last, put back in the form it came from when it did not work.
     @Volatile private var lastLink = ""
     @Volatile private var lastName = ""
+    @Volatile private var lastSignIn: SignInForm? = null
+
+    /** A sign-in as the phone sent it. */
+    private class SignInForm(val server: String, val username: String, val password: String, val name: String)
 
     /**
      * Opens the server and returns its port, or null if no port could be opened or the session has
@@ -173,9 +184,25 @@ class PhoneSetupServer(
         return when (segments.getOrNull(1).orEmpty()) {
             "" -> Response(200, page(null, form()))
             "send" -> if (request.method == "POST") send(request.body) else Response(303, location = home)
+            "signin" -> if (request.method == "POST") signIn(request.body) else Response(200, page(null, signInForm()))
             "status" -> statusPage()
             else -> Response(303, location = home)
         }
+    }
+
+    private fun signIn(body: String): Response {
+        val form = parseForm(body) ?: return Response(400, page(null, signInForm()))
+        // A pasted address can bring a line break or spaces along; an address has none of its own.
+        val sent = SignInForm(
+            server = form["server"].orEmpty().filterNot { it.isWhitespace() },
+            username = form["username"].orEmpty().trim(),
+            password = form["password"].orEmpty().trim(),
+            name = form["name"].orEmpty().trim().take(MAX_NAME_LENGTH)
+        )
+        val login = XtreamLogin.fromParts(sent.server, sent.username, sent.password)
+            ?: return Response(200, page(failed(signInProblem(sent.server, sent.username, sent.password)), signInForm(sent)))
+        if (submit(login.link(), sent.name)) lastSignIn = sent
+        return Response(303, location = "/$token/status")
     }
 
     private fun send(body: String): Response {
@@ -190,6 +217,7 @@ class PhoneSetupServer(
         if (submit(link, name)) {
             lastLink = link
             lastName = name
+            lastSignIn = null
         }
         return Response(303, location = "/$token/status")
     }
@@ -201,7 +229,8 @@ class PhoneSetupServer(
             page(
                 box(
                     "Checking the playlist…",
-                    "The TV is opening the link to see that it works. A large playlist can take a minute or two.",
+                    if (lastSignIn != null) "The TV is signing in and loading the channels. A large account can take a minute or two."
+                    else "The TV is opening the link to see that it works. A large playlist can take a minute or two.",
                     style = ""
                 ),
                 "",
@@ -236,7 +265,7 @@ class PhoneSetupServer(
             200,
             page(box("Already on the TV", "This TV already has this playlist, saved as “${esc(s.name)}”.", "ok"), ANOTHER)
         )
-        is AddStatus.Failed -> Response(200, page(failed(s.message), form(lastLink, lastName)))
+        is AddStatus.Failed -> Response(200, page(failed(s.message), lastSignIn?.let { signInForm(it) } ?: form(lastLink, lastName)))
     }
 
     private fun write(out: OutputStream, r: Response) {
@@ -292,6 +321,26 @@ class PhoneSetupServer(
         <p class="hint">Shown only in the TV's Settings, to tell playlists apart.</p>
         <button type="submit">Send to TV</button>
         </form>
+        <p class="switch">Did your provider give you a server address, user name and password instead?
+        <a href="/$token/signin">Sign in with them</a></p>
+    """.trimIndent()
+
+    private fun signInForm(sent: SignInForm? = null): String = """
+        <form method="post" action="/$token/signin" accept-charset="utf-8">
+        <label for="server">Server address</label>
+        <input id="server" name="server" inputmode="url" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" required placeholder="http://provider.example:8080" value="${esc(sent?.server.orEmpty())}">
+        <p class="hint">As your provider wrote it, with the port number if there is one (such as :8080).</p>
+        <label for="username">User name</label>
+        <input id="username" name="username" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" required value="${esc(sent?.username.orEmpty())}">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" required value="${esc(sent?.password.orEmpty())}">
+        <label for="name">Name <span class="opt">(optional)</span></label>
+        <input id="name" name="name" maxlength="$MAX_NAME_LENGTH" autocomplete="off" placeholder="For example: Sports package" value="${esc(sent?.name.orEmpty())}">
+        <p class="hint">Shown only in the TV's Settings, to tell playlists apart.</p>
+        <button type="submit">Send to TV</button>
+        </form>
+        <p class="hint">These are the details a provider gives for apps, sometimes called an Xtream Codes login. The TV loads the live channels and their programme guide.</p>
+        <p class="switch">Got a playlist link instead? <a href="/$token">Paste the link</a></p>
     """.trimIndent()
 
     private fun failed(message: String) =
@@ -339,6 +388,7 @@ class PhoneSetupServer(
                 "textarea{min-height:7rem;resize:vertical;word-break:break-all}" +
                 "textarea:focus,input:focus{outline:none;border-color:var(--accent)}" +
                 ".hint{color:var(--muted);font-size:.95rem;margin:6px 0 0}" +
+                ".switch{margin:22px 0 0}" +
                 "button{display:block;width:100%;margin:26px 0 0;padding:16px;font:inherit;font-weight:700;" +
                 "font-size:1.15rem;border:0;border-radius:12px;background:var(--accent);color:var(--on-accent)}" +
                 ".status{border:2px solid var(--border);border-radius:12px;background:var(--card);padding:14px 16px;margin:0 0 20px}" +

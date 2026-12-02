@@ -5,6 +5,9 @@ import android.net.Uri
 import com.fluxtv.app.data.m3u.M3uEntry
 import com.fluxtv.app.data.m3u.M3uParser
 import com.fluxtv.app.data.m3u.M3uPlaylist
+import com.fluxtv.app.data.xtream.AccountProblem
+import com.fluxtv.app.data.xtream.XtreamClient
+import com.fluxtv.app.data.xtream.XtreamLogin
 import com.fluxtv.app.util.localFile
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -13,8 +16,11 @@ import java.util.concurrent.TimeUnit
 sealed class FetchResult {
     /** [guideUrls]: the programme guides the playlist names (see [M3uPlaylist]). */
     data class Success(val entries: List<M3uEntry>, val guideUrls: List<String>) : FetchResult()
-    /** [httpCode]: the provider's server answered, with this error. */
-    data class Failure(val reason: String, val httpCode: Int? = null) : FetchResult()
+    /**
+     * [httpCode]: the provider's server answered, with this error. [account]: the playlist is an
+     * account with a provider (see [XtreamLogin]), and this is what is wrong with it.
+     */
+    data class Failure(val reason: String, val httpCode: Int? = null, val account: AccountProblem? = null) : FetchResult()
 }
 
 /**
@@ -24,10 +30,16 @@ sealed class FetchResult {
  * provider's list can run to tens of megabytes, and that string plus its copies could take more
  * memory than a TV box gives an app, while a channel is playing. An empty playlist comes back as an
  * empty list, which the repository reports like any other playlist with no channels.
+ *
+ * A link to an Xtream Codes panel's playlist (get.php with a user name and password, which is how
+ * a provider's sign-in is saved too) is read through the panel's player interface instead: its live
+ * channels only, the same channels get.php lists, with the account's programme guide (see
+ * [XtreamClient]).
  */
 class PlaylistFetcher(
     private val context: Context,
-    private val baseClient: () -> OkHttpClient = ::newHttpClient
+    private val baseClient: () -> OkHttpClient = ::newHttpClient,
+    private val xtream: XtreamClient = XtreamClient(baseClient)
 ) {
 
     // Built on first use, which is a refresh on a background thread. A stall is caught between reads
@@ -49,21 +61,30 @@ class PlaylistFetcher(
                     success(localFile(source).bufferedReader().use { M3uParser.parse(it) })
 
                 else -> {
-                    val request = Request.Builder()
-                        .url(source)
-                        .header("User-Agent", userAgent)
-                        .build()
-                    client.newCall(request).execute().use { resp ->
-                        if (!resp.isSuccessful) return FetchResult.Failure("HTTP ${resp.code}", resp.code)
-                        val body = resp.body ?: return FetchResult.Failure("empty response")
-                        // charStream() decodes with the response's charset and drops a BOM, as string() did.
-                        success(body.charStream().buffered().use { M3uParser.parse(it) })
-                    }
+                    val login = XtreamLogin.fromLink(source)
+                    if (login != null) xtream.playlist(login, source, userAgent) { download(it, userAgent) }
+                    else download(source, userAgent)
                 }
             }
         } catch (e: Exception) {
             FetchResult.Failure(e.message ?: e.javaClass.simpleName)
         }
+    }
+
+    /** Downloads and parses the M3U playlist at [url]. */
+    private fun download(url: String, userAgent: String): FetchResult = try {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .build()
+        client.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) return FetchResult.Failure("HTTP ${resp.code}", resp.code)
+            val body = resp.body ?: return FetchResult.Failure("empty response")
+            // charStream() decodes with the response's charset and drops a BOM, as string() did.
+            success(body.charStream().buffered().use { M3uParser.parse(it) })
+        }
+    } catch (e: Exception) {
+        FetchResult.Failure(e.message ?: e.javaClass.simpleName)
     }
 
     private fun success(playlist: M3uPlaylist) = FetchResult.Success(playlist.entries, playlist.guideUrls)

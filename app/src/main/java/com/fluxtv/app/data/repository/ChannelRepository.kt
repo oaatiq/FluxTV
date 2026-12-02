@@ -8,6 +8,7 @@ import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
 import com.fluxtv.app.data.remote.FetchResult
 import com.fluxtv.app.data.remote.PlaylistFetcher
 import com.fluxtv.app.data.settings.SavedPlaylist
+import com.fluxtv.app.data.xtream.AccountProblem
 import com.fluxtv.app.util.sha1Hex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,13 +24,15 @@ sealed class RefreshOutcome {
     /**
      * [tooLarge]: the playlist did not fit in the memory this TV gives FluxTV. [httpCode]: the
      * provider's server answered with this error. [noChannels]: it opened, but held no channels.
+     * [account]: the playlist is an account with a provider, and this is what is wrong with it.
      */
     data class Failed(
         val reason: String,
         val keptExisting: Boolean,
         val tooLarge: Boolean = false,
         val httpCode: Int? = null,
-        val noChannels: Boolean = false
+        val noChannels: Boolean = false,
+        val account: AccountProblem? = null
     ) : RefreshOutcome()
 }
 
@@ -198,8 +201,10 @@ class ChannelRepository(
         val keptExisting = _channels.value.isNotEmpty()
         return try {
             when (val result = fetcher.fetch(source, type, userAgent)) {
-                is FetchResult.Failure ->
-                    Fetched(null, RefreshOutcome.Failed(result.reason, keptExisting, httpCode = result.httpCode))
+                is FetchResult.Failure -> Fetched(
+                    null,
+                    RefreshOutcome.Failed(result.reason, keptExisting, httpCode = result.httpCode, account = result.account)
+                )
 
                 is FetchResult.Success ->
                     if (result.entries.isEmpty()) {

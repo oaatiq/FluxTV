@@ -65,8 +65,10 @@ import com.fluxtv.app.data.settings.SavedPlaylist
 import com.fluxtv.app.data.settings.TEXT_SIZE_EXTRA_LARGE
 import com.fluxtv.app.data.settings.TEXT_SIZE_LARGE
 import com.fluxtv.app.data.settings.TEXT_SIZE_NORMAL
+import com.fluxtv.app.data.xtream.XtreamLogin
 import com.fluxtv.app.openSelfStartPermission
 import com.fluxtv.app.setup.AddStatus
+import com.fluxtv.app.ui.AccountCheck
 import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.UiState
 import com.fluxtv.app.ui.components.ButtonRow
@@ -98,9 +100,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** [PLAYLIST] is one saved playlist; it, [ADD_BY_PHONE] and [ADD_BY_TYPING] open from [PLAYLISTS]. */
+/**
+ * [PLAYLIST] is one saved playlist; it, [ADD_BY_PHONE], [ADD_BY_TYPING] and [SIGN_IN] (an account with
+ * a provider) open from [PLAYLISTS].
+ */
 internal enum class AdminSection {
-    MENU, PLAYLISTS, PLAYLIST, ADD_BY_PHONE, ADD_BY_TYPING, CHANNELS, PREFERENCES, DIAGNOSTICS, UPDATES
+    MENU, PLAYLISTS, PLAYLIST, ADD_BY_PHONE, ADD_BY_TYPING, SIGN_IN, CHANNELS, PREFERENCES, DIAGNOSTICS, UPDATES
 }
 
 /**
@@ -139,7 +144,7 @@ fun AdminScreen(state: UiState, vm: AppViewModel, onExitApp: () -> Unit) {
     val goBack: () -> Unit = {
         when (section) {
             AdminSection.MENU -> vm.exitAdmin()
-            AdminSection.PLAYLIST, AdminSection.ADD_BY_PHONE, AdminSection.ADD_BY_TYPING ->
+            AdminSection.PLAYLIST, AdminSection.ADD_BY_PHONE, AdminSection.ADD_BY_TYPING, AdminSection.SIGN_IN ->
                 section = AdminSection.PLAYLISTS
             else -> section = AdminSection.MENU
         }
@@ -182,7 +187,8 @@ fun AdminScreen(state: UiState, vm: AppViewModel, onExitApp: () -> Unit) {
                     vm,
                     onOpen = { playlistId = it; section = AdminSection.PLAYLIST },
                     onAddByPhone = { section = AdminSection.ADD_BY_PHONE },
-                    onAddByTyping = { section = AdminSection.ADD_BY_TYPING }
+                    onAddByTyping = { section = AdminSection.ADD_BY_TYPING },
+                    onSignIn = { section = AdminSection.SIGN_IN }
                 )
                 AdminSection.PLAYLIST -> PlaylistSection(
                     state,
@@ -192,6 +198,7 @@ fun AdminScreen(state: UiState, vm: AppViewModel, onExitApp: () -> Unit) {
                 )
                 AdminSection.ADD_BY_PHONE -> PhoneSetupSection(state, vm, onDone = { section = AdminSection.PLAYLISTS })
                 AdminSection.ADD_BY_TYPING -> AddByTypingSection(state, vm)
+                AdminSection.SIGN_IN -> SignInSection(state, vm)
                 AdminSection.CHANNELS -> ChannelsSection(state, vm)
                 AdminSection.PREFERENCES -> PreferencesSection(state, vm)
                 AdminSection.DIAGNOSTICS -> DiagnosticsSection(state, vm)
@@ -206,7 +213,8 @@ fun AdminScreen(state: UiState, vm: AppViewModel, onExitApp: () -> Unit) {
     }
 }
 
-private val PLAYLIST_SCREENS = setOf(AdminSection.PLAYLIST, AdminSection.ADD_BY_PHONE, AdminSection.ADD_BY_TYPING)
+private val PLAYLIST_SCREENS =
+    setOf(AdminSection.PLAYLIST, AdminSection.ADD_BY_PHONE, AdminSection.ADD_BY_TYPING, AdminSection.SIGN_IN)
 
 @Composable
 private fun PinGate(expected: String, onUnlock: () -> Unit, onCancel: () -> Unit) {
@@ -305,8 +313,9 @@ internal fun tvMenuSections(
             icon = Icons.AutoMirrored.Filled.List,
             title = "Playlists",
             value = active?.name ?: "None yet",
-            description = "Add a playlist from your phone or by typing its link, and choose the one TV " +
-                "shows. Each saved playlist can be refreshed, renamed, given a programme guide or deleted.",
+            description = "Add a playlist from your phone, by typing its link, or by signing in with the " +
+                "user name and password your provider gave you, and choose the one TV shows. Each saved " +
+                "playlist can be refreshed, renamed, given a programme guide or deleted.",
             facts = listOfNotNull(
                 "In use" to (active?.let { "“${it.name}”" } ?: "None yet"),
                 "Channels" to if (state.isRefreshing) "Loading…" else channelCount.toString(),
@@ -441,7 +450,8 @@ private fun PlaylistsSection(
     vm: AppViewModel,
     onOpen: (String) -> Unit,
     onAddByPhone: () -> Unit,
-    onAddByTyping: () -> Unit
+    onAddByTyping: () -> Unit,
+    onSignIn: () -> Unit
 ) {
     val first = remember { FocusRequester() }
     val touch = LocalTouchUi.current
@@ -463,10 +473,14 @@ private fun PlaylistsSection(
         )
         if (touch) {
             // This is the phone: the link is pasted here, with no QR code to scan.
-            FluxButton("Add a playlist link") { onAddByTyping() }
+            ButtonRow {
+                FluxButton("Add a playlist link") { onAddByTyping() }
+                FluxButton(SIGN_IN_TITLE) { onSignIn() }
+            }
         } else {
             ButtonRow {
                 FluxButton("Add channels using your phone", focusRequester = first) { onAddByPhone() }
+                FluxButton(SIGN_IN_TITLE) { onSignIn() }
                 FluxButton("Type a link on the TV") { onAddByTyping() }
             }
         }
@@ -487,11 +501,13 @@ private fun PlaylistsSection(
     }
 }
 
-private enum class PlaylistEdit { NAME, LINK, GUIDE }
+private enum class PlaylistEdit { NAME, LINK, SIGN_IN, GUIDE }
 
 /**
  * One saved playlist: put it in use, rename it, give it a new link or its own programme guide, or
- * delete it.
+ * delete it. An account with a provider shows its server and user name rather than its link, which
+ * holds the password, how the account stands (asked of the provider each time this opens), and has
+ * its sign-in changed rather than its link.
  */
 @Composable
 private fun PlaylistSection(state: UiState, vm: AppViewModel, id: String, onGone: () -> Unit) {
@@ -502,12 +518,19 @@ private fun PlaylistSection(state: UiState, vm: AppViewModel, id: String, onGone
         return
     }
     val inUse = id == state.settings.activePlaylistId
+    val login = remember(playlist.url, playlist.type) {
+        if (playlist.type == "file") null else XtreamLogin.fromLink(playlist.url)
+    }
     var editing by remember { mutableStateOf<PlaylistEdit?>(null) }
     var lastEdit by remember { mutableStateOf<PlaylistEdit?>(null) }
     var nameDraft by remember { mutableStateOf(playlist.name) }
     var linkDraft by remember { mutableStateOf(playlist.url) }
     var guideDraft by remember { mutableStateOf(playlist.guideUrl) }
     var isFile by remember { mutableStateOf(playlist.type == "file") }
+    var serverDraft by remember { mutableStateOf("") }
+    var userDraft by remember { mutableStateOf("") }
+    var passwordDraft by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
     val renameButton = remember { FocusRequester() }
@@ -519,6 +542,8 @@ private fun PlaylistSection(state: UiState, vm: AppViewModel, id: String, onGone
         vm.clearPlaylistMessages()
         if (!touch) runCatching { first.requestFocus() }
     }
+    // How the account stands, asked again when its sign-in changes.
+    LaunchedEffect(playlist.url) { vm.checkAccount(id) }
     // Into the field when it opens (which brings up a phone's keyboard), and back to its button when
     // it closes, for the remote.
     LaunchedEffect(editing) {
@@ -529,7 +554,7 @@ private fun PlaylistSection(state: UiState, vm: AppViewModel, id: String, onGone
         } else if (!touch) {
             val button = when (lastEdit) {
                 PlaylistEdit.NAME -> renameButton
-                PlaylistEdit.LINK -> linkButton
+                PlaylistEdit.LINK, PlaylistEdit.SIGN_IN -> linkButton
                 PlaylistEdit.GUIDE -> guideButton
                 null -> null
             }
@@ -547,24 +572,45 @@ private fun PlaylistSection(state: UiState, vm: AppViewModel, id: String, onGone
             else "Saved. Not in use: TV shows “${state.settings.activePlaylist?.name ?: "—"}”.",
             style = TextStyle(color = FluxOnSurface, fontSize = 20.sp)
         )
-        BasicText(
-            playlist.url,
-            modifier = Modifier.formWidth(0.9f),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = FluxMuted, fontSize = 16.sp)
-        )
-        GuideStatus(vm, playlist, inUse)
+        if (login != null) {
+            BasicText(
+                "Server: ${login.serverLabel}   •   User name: ${login.username}",
+                modifier = Modifier.formWidth(0.9f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = FluxMuted, fontSize = 16.sp)
+            )
+            AccountStatus(state.accountCheck?.takeIf { it.playlistId == id })
+        } else {
+            BasicText(
+                playlist.url,
+                modifier = Modifier.formWidth(0.9f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = FluxMuted, fontSize = 16.sp)
+            )
+        }
+        GuideStatus(vm, playlist, inUse, account = login != null)
         ButtonRow {
             // One button whose job follows the playlist, so the focus stays on it once it is in use.
             FluxButton(if (inUse) "Refresh now" else "Use this playlist", focusRequester = first) {
                 if (inUse) vm.refreshNow() else vm.usePlaylist(id)
             }
             FluxButton("Rename", focusRequester = renameButton) { nameDraft = playlist.name; editing = PlaylistEdit.NAME }
-            FluxButton("Change link", focusRequester = linkButton) {
-                linkDraft = playlist.url
-                isFile = playlist.type == "file"
-                editing = PlaylistEdit.LINK
+            if (login != null) {
+                FluxButton("Change sign-in", focusRequester = linkButton) {
+                    serverDraft = login.serverLabel
+                    userDraft = login.username
+                    passwordDraft = login.password
+                    showPassword = false
+                    editing = PlaylistEdit.SIGN_IN
+                }
+            } else {
+                FluxButton("Change link", focusRequester = linkButton) {
+                    linkDraft = playlist.url
+                    isFile = playlist.type == "file"
+                    editing = PlaylistEdit.LINK
+                }
             }
             FluxButton("Programme guide", focusRequester = guideButton) {
                 guideDraft = playlist.guideUrl
@@ -599,6 +645,27 @@ private fun PlaylistSection(state: UiState, vm: AppViewModel, id: String, onGone
                     FluxButton("Check and save link") {
                         vm.editPlaylistLink(id, linkDraft, if (isFile) "file" else "url")
                         editing = null
+                    }
+                    FluxButton("Cancel") { editing = null }
+                }
+            }
+            PlaylistEdit.SIGN_IN -> {
+                SignInFields(
+                    server = serverDraft,
+                    onServer = { serverDraft = it },
+                    username = userDraft,
+                    onUsername = { userDraft = it },
+                    password = passwordDraft,
+                    onPassword = { passwordDraft = it },
+                    showPassword = showPassword,
+                    onShowPassword = { showPassword = it },
+                    focusRequester = field
+                )
+                ButtonRow {
+                    FluxButton("Check and save sign-in") {
+                        vm.editSignIn(id, serverDraft, userDraft, passwordDraft)
+                        // Kept open when something is missing, which the message under it names.
+                        if (XtreamLogin.fromParts(serverDraft, userDraft, passwordDraft) != null) editing = null
                     }
                     FluxButton("Cancel") { editing = null }
                 }
@@ -649,7 +716,7 @@ private fun PlaylistSection(state: UiState, vm: AppViewModel, id: String, onGone
  * is loaded), how loading it went.
  */
 @Composable
-private fun GuideStatus(vm: AppViewModel, playlist: SavedPlaylist, inUse: Boolean) {
+private fun GuideStatus(vm: AppViewModel, playlist: SavedPlaylist, inUse: Boolean, account: Boolean = false) {
     val guide by vm.guide.collectAsStateWithLifecycle()
     val loading by vm.guideLoading.collectAsStateWithLifecycle()
     val problem by vm.guideProblem.collectAsStateWithLifecycle()
@@ -657,6 +724,7 @@ private fun GuideStatus(vm: AppViewModel, playlist: SavedPlaylist, inUse: Boolea
     val own = playlist.guideUrl.isNotBlank()
     val text = when {
         !inUse && own -> "Programme guide: the link set here."
+        !inUse && account -> "Programme guide: the provider's, for this account."
         !inUse -> "Programme guide: the one the playlist names, if it names one."
         loading -> "Loading the programme guide…"
         problem != null -> problem.orEmpty()
@@ -669,6 +737,127 @@ private fun GuideStatus(vm: AppViewModel, playlist: SavedPlaylist, inUse: Boolea
         else -> "The programme guide loads shortly after TV starts playing."
     }
     BasicText(text, style = TextStyle(color = FluxOnSurface, fontSize = 18.sp))
+}
+
+private const val SIGN_IN_TITLE = "Sign in with user name and password"
+
+/**
+ * How an account's subscription stands ([AccountCheck]): the line under its server and user name. A
+ * problem (it has ended, the password changed) shows in the warning colour.
+ */
+@Composable
+private fun AccountStatus(check: AccountCheck?) {
+    when (check) {
+        null -> Unit
+        is AccountCheck.Checking -> BasicText("Checking the account with the provider…", style = TextStyle(color = FluxAccent, fontSize = 18.sp))
+        is AccountCheck.Known -> BasicText(
+            check.text,
+            modifier = Modifier.formWidth(0.9f),
+            style = TextStyle(color = if (check.ok) FluxOnSurface else FluxWarning, fontSize = 18.sp)
+        )
+    }
+}
+
+/**
+ * The server address, user name and password of an account, with a way to see the password as it is
+ * typed: with a remote, a mistyped character is easy to miss behind dots.
+ */
+@Composable
+private fun SignInFields(
+    server: String,
+    onServer: (String) -> Unit,
+    username: String,
+    onUsername: (String) -> Unit,
+    password: String,
+    onPassword: (String) -> Unit,
+    showPassword: Boolean,
+    onShowPassword: (Boolean) -> Unit,
+    focusRequester: FocusRequester? = null
+) {
+    FluxTextField(
+        label = "Server address",
+        value = server,
+        onValueChange = onServer,
+        modifier = Modifier.formWidth(0.8f),
+        placeholder = "http://provider.example:8080",
+        focusRequester = focusRequester,
+        keyboardType = KeyboardType.Uri
+    )
+    FluxTextField(
+        label = "User name",
+        value = username,
+        onValueChange = onUsername,
+        modifier = Modifier.formWidth(0.6f),
+        autoCorrect = false
+    )
+    FluxTextField(
+        label = "Password",
+        value = password,
+        onValueChange = onPassword,
+        modifier = Modifier.formWidth(0.6f),
+        password = !showPassword,
+        autoCorrect = false
+    )
+    FluxToggleRow("Show the password", showPassword, Modifier.formWidth(0.6f)) { onShowPassword(it) }
+}
+
+/**
+ * An account with a provider, signed in to with the server address, user name and password the
+ * provider gave: far less to type with a remote than a whole playlist link. Saved as the account's
+ * playlist link, it is then a playlist like any other, of the account's live channels.
+ */
+@Composable
+private fun SignInSection(state: UiState, vm: AppViewModel) {
+    var server by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        vm.clearPlaylistMessages()
+        runCatching { first.requestFocus() }
+    }
+
+    Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        SectionTitle(SIGN_IN_TITLE)
+        BasicText(
+            "Enter the details your provider gave you for apps: the server address, your user name and your password.",
+            modifier = Modifier.formWidth(0.9f),
+            style = TextStyle(color = FluxMuted, fontSize = 18.sp)
+        )
+        SignInFields(
+            server = server,
+            onServer = { server = it },
+            username = username,
+            onUsername = { username = it },
+            password = password,
+            onPassword = { password = it },
+            showPassword = showPassword,
+            onShowPassword = { showPassword = it },
+            focusRequester = first
+        )
+        FluxTextField(
+            label = "Name (optional)",
+            value = name,
+            onValueChange = { name = it.take(60) },
+            modifier = Modifier.formWidth(0.6f),
+            placeholder = "For example: Sports package"
+        )
+        ButtonRow {
+            FluxButton("Sign in and add") { vm.addSignIn(server, username, password, name) }
+        }
+        AddStatusCard(state, vm)
+        BasicText(
+            "TV loads the account's live channels and their programme guide. Providers sometimes call these " +
+                "details an Xtream Codes login. The password stays hidden from the Viewer.",
+            modifier = Modifier.formWidth(0.9f),
+            style = TextStyle(color = FluxMuted, fontSize = 15.sp)
+        )
+    }
 }
 
 /** A playlist link or file typed with the remote (or a keyboard), for when there is no phone at hand. */
@@ -783,7 +972,8 @@ private fun PhoneSetupSection(state: UiState, vm: AppViewModel, onDone: () -> Un
                     )
                     BasicText(
                         "1. Point your phone's camera at the code and open the page it finds.\n" +
-                            "2. Paste the playlist link and press Send to TV.",
+                            "2. Paste the playlist link, or sign in with your provider's user name and password, " +
+                            "and press Send to TV.",
                         style = TextStyle(color = FluxOnSurface, fontSize = 20.sp)
                     )
                     BasicText("The phone must be on the same Wi-Fi network as this TV.", style = muted)

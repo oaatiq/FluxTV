@@ -1,0 +1,81 @@
+package com.fluxtv.app.ui
+
+import com.fluxtv.app.data.repository.RefreshOutcome
+import com.fluxtv.app.data.xtream.AccountProblem
+import com.fluxtv.app.data.xtream.XtreamAccount
+import com.fluxtv.app.data.xtream.XtreamLogin
+import java.text.DateFormat
+import java.util.Date
+
+/**
+ * How the account of the playlist open in Settings stands, for a playlist that is an account with a
+ * provider (a server, user name and password: see [XtreamLogin]). Asked for each time that screen
+ * opens, since a subscription can end, or be renewed, at any time.
+ */
+sealed interface AccountCheck {
+    val playlistId: String
+
+    data class Checking(override val playlistId: String) : AccountCheck
+
+    /** [text]: how it stands, in plain words. [ok]: nothing in it stops the channels from playing. */
+    data class Known(override val playlistId: String, val text: String, val ok: Boolean) : AccountCheck
+}
+
+/** Whether a saved playlist is an account with a provider, signed in to with a user name and password. */
+fun isAccountLink(url: String, type: String): Boolean = type != "file" && XtreamLogin.fromLink(url) != null
+
+/** What is wrong with an account, in plain words, for Settings and the phone page alike. */
+fun accountProblemText(problem: AccountProblem): String = when (problem) {
+    AccountProblem.WrongLogin ->
+        "The provider did not accept this user name and password. Check them, and that the subscription has not ended."
+    is AccountProblem.Ended -> problem.endedAtMs?.let { "The subscription ended on ${longDate(it)}. Renew it with the provider." }
+        ?: "The subscription has ended. Renew it with the provider."
+    is AccountProblem.Stopped -> "The provider has stopped this account (it says “${problem.status}”). Contact the provider."
+    AccountProblem.Unreachable ->
+        "The TV could not reach the provider's server. Check the server address, and that the TV is connected to the internet."
+    AccountProblem.NoLiveChannels -> "The sign-in works, but this account has no live TV channels."
+}
+
+/**
+ * Why an account's channels would not load when the provider's server said nothing about the account
+ * itself: its player interface failed or is missing, and so did its playlist (get.php).
+ */
+fun signInProblemText(outcome: RefreshOutcome.Failed): String {
+    outcome.account?.let { return accountProblemText(it) }
+    val code = outcome.httpCode
+    return when {
+        outcome.tooLarge -> "The account's channel list is too large for this TV's memory."
+        code == 401 || code == 403 ->
+            "The provider refused the sign-in. Check the user name and password, and that the subscription is active."
+        code == 404 || code == 410 ->
+            "There is no TV service at this server address. Check the address, with the port number if the " +
+                "provider gave one (such as :8080)."
+        code != null -> "The provider's server did not send the channels (error $code). Try again later."
+        outcome.noChannels -> accountProblemText(AccountProblem.NoLiveChannels)
+        else -> accountProblemText(AccountProblem.Unreachable)
+    }
+}
+
+/**
+ * How an account stands, in a line or two for Settings: "Subscription active until 12 March 2027. Up
+ * to 2 screens at once (1 in use now)."
+ */
+fun accountText(account: XtreamAccount): String = buildString {
+    val until = account.expiresAtMs?.let { longDate(it) }
+    val kind = if (account.trial) "Trial subscription" else "Subscription"
+    if (account.status.equals("Active", ignoreCase = true)) {
+        append(if (until != null) "$kind active until $until." else "$kind active, with no end date.")
+    } else {
+        // A word FluxTV does not know: the provider's own, as it is.
+        append("The provider says this account is “${account.status}”.")
+        if (until != null) append(" It ends on $until.")
+    }
+    account.maxConnections?.let { max ->
+        append(if (max == 1) " One screen at a time" else " Up to $max screens at once")
+        account.activeConnections?.let { append(" ($it in use now)") }
+        append(".")
+    }
+}
+
+/** "12 March 2027", in the TV's language and way of writing dates. */
+private fun longDate(ms: Long): String = DateFormat.getDateInstance(DateFormat.LONG).format(Date(ms))
