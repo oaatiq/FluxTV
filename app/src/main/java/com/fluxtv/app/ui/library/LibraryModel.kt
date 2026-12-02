@@ -116,6 +116,8 @@ class LibraryModel(
     private val library: XtreamLibrary,
     private val progress: WatchProgressStore,
     private val scope: CoroutineScope,
+    /** Apps get 192 MB of heap or less here: the catalogue kept is smaller, and let go as a film starts. */
+    private val lowMemory: Boolean = false,
     private val log: (String) -> Unit
 ) {
     private val _state = MutableStateFlow(LibraryUiState())
@@ -145,15 +147,15 @@ class LibraryModel(
     /** The last search that found everything there was, for narrowing it down without the provider. */
     private var completeSearch: CompleteSearch? = null
 
-    private val cache = object : LinkedHashMap<String, Cached>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Cached>?) = size > CACHE_SIZE
-    }
-
-    private class Cached(val value: Any, val atMs: Long)
+    private val cache = CatalogueCache(
+        maxEntries = CACHE_SIZE,
+        maxItems = if (lowMemory) CACHE_ITEMS_LOW_MEMORY else CACHE_ITEMS,
+        maxAgeMs = CACHE_MS
+    )
 
     fun open(login: XtreamLogin, playlistId: String, kind: LibraryKind, userAgent: String) {
         if (this.login?.let { it.sameAccount(login) && it.password == login.password } != true) {
-            synchronized(cache) { cache.clear() }
+            cache.clear()
             completeSearch = null
         }
         this.login = login
@@ -204,7 +206,7 @@ class LibraryModel(
         categoriesJob?.cancel()
         _state.update { it.copy(categories = Load.Loading, items = Load.Loading) }
         categoriesJob = scope.launch {
-            val result = cached("cat|${kind.name}") { calls -> library.categories(account, kind, userAgent, calls) }
+            val result = cached("cat|${kind.name}", keep = true) { calls -> library.categories(account, kind, userAgent, calls) }
             if (_state.value.kind != kind) return@launch
             when (result) {
                 is LibraryResult.Ok -> {
@@ -254,7 +256,7 @@ class LibraryModel(
     /** Reloads what failed: the categories, the category shown, the search, or the page. */
     fun retry() {
         val st = _state.value
-        synchronized(cache) { cache.clear() }
+        cache.clear()
         completeSearch = null
         when {
             st.detail != null -> st.detail.let { openItem(it.item, (it as? LibraryDetail.Series)?.focusEpisodeId) }
@@ -404,6 +406,7 @@ class LibraryModel(
             extension = extension
         )
         val start = if (fromStart) 0 else WatchRules.resumeAtMs(watchedEntry(playable))
+        makeRoomForPlayback()
         _state.update { it.copy(playing = PlayRequest(listOf(playable), 0, start)) }
     }
 
@@ -433,7 +436,17 @@ class LibraryModel(
         }
         if (queue.isEmpty()) return
         val start = if (fromStart) 0 else WatchRules.resumeAtMs(watchedEntry(queue.first()))
+        makeRoomForPlayback()
         _state.update { it.copy(playing = PlayRequest(queue, 0, start)) }
+    }
+
+    /**
+     * On a low-memory box, the catalogue kept lets go of all but the categories as a film starts: the
+     * film's buffer needs the room. What is on screen (the category, the page) stays, being shown; a
+     * category opened after the film is read again.
+     */
+    private fun makeRoomForPlayback() {
+        if (lowMemory) cache.trim()
     }
 
     /**
@@ -501,16 +514,17 @@ class LibraryModel(
 
     // ---- helpers ----
 
-    /** [read] on a background thread, or what it gave less than [CACHE_MS] ago. Failures are not kept. */
+    /**
+     * [read] on a background thread, or what it gave less than [CACHE_MS] ago. Failures are not kept.
+     * [keep]: kept as a film starts on a low-memory box (the categories, which are few).
+     */
     @Suppress("UNCHECKED_CAST")
-    private suspend fun <T> cached(key: String, read: (CallCanceller) -> LibraryResult<T>): LibraryResult<T> {
+    private suspend fun <T> cached(key: String, keep: Boolean = false, read: (CallCanceller) -> LibraryResult<T>): LibraryResult<T> {
         val fullKey = "${login?.serverLabel}|${login?.username}|$key"
         val now = System.currentTimeMillis()
-        synchronized(cache) {
-            cache[fullKey]?.takeIf { now - it.atMs < CACHE_MS }?.let { return LibraryResult.Ok(it.value as T) }
-        }
+        cache.get(fullKey, now)?.let { return LibraryResult.Ok(it as T) }
         val result = fetch(read)
-        if (result is LibraryResult.Ok) synchronized(cache) { cache[fullKey] = Cached(result.value as Any, now) }
+        if (result is LibraryResult.Ok) cache.put(fullKey, result.value as Any, now, keep)
         return result
     }
 
@@ -545,6 +559,10 @@ class LibraryModel(
 
     companion object {
         private const val CACHE_SIZE = 40
+
+        /** Films, series and episodes kept in all: a few megabytes (see [CatalogueCache]). */
+        private const val CACHE_ITEMS = 20_000
+        private const val CACHE_ITEMS_LOW_MEMORY = 5_000
         private const val CACHE_MS = 3 * 60 * 60 * 1000L
         private const val SEARCH_PAUSE_MS = 600L
 

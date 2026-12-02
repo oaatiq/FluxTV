@@ -1,5 +1,6 @@
 package com.fluxtv.app.ui
 
+import android.app.ActivityManager
 import android.app.Application
 import android.net.Uri
 import android.os.PowerManager
@@ -31,6 +32,7 @@ import com.fluxtv.app.playback.FluxPlayerController
 import com.fluxtv.app.playback.NetworkStatus
 import com.fluxtv.app.playback.PlaybackPhase
 import com.fluxtv.app.playback.PlaybackStatus
+import com.fluxtv.app.playback.PlayerFactory
 import com.fluxtv.app.playback.streamRequestFor
 import com.fluxtv.app.ui.library.LibraryModel
 import com.fluxtv.app.setup.AddStatus
@@ -216,7 +218,12 @@ class AppViewModel(
     val playlistGuideUrls: StateFlow<List<String>> get() = container.channelRepository.guideUrls
 
     /** Movies and Series (AppMode.LIBRARY). */
-    val library = LibraryModel(container.xtreamLibrary, container.watchProgress, viewModelScope) { message ->
+    val library = LibraryModel(
+        container.xtreamLibrary,
+        container.watchProgress,
+        viewModelScope,
+        lowMemory = (application.getSystemService(ActivityManager::class.java)?.memoryClass ?: 0) in 1..PlayerFactory.LOW_MEMORY_HEAP_MB
+    ) { message ->
         container.diagnosticsStore.append(DiagnosticsEvent(System.currentTimeMillis(), null, "library", message))
     }
 

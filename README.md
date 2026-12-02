@@ -608,6 +608,10 @@ playlist that is an account (signed in, or a `get.php` link) has them.
   hours too, and one that adds to the words of a search that found everything there was (fewer than
   300) is looked for in what that one found, without asking the provider: typing "star", then
   "star wars", reads the catalogue once.
+- **Kept within bounds.** What is kept is counted by the films, series and episodes it holds, at
+  most 20 000 (5 000 on a box whose apps get 192 MB or less), the one used longest ago going first:
+  a few large categories no longer take tens of megabytes beside a playing film's buffer. On such a
+  box, starting a film also lets go of all but the list of categories; what is on screen stays.
 - **A film's page**: poster, year, length, rating, genre, plot, director and cast, and **Play**, or
   **Resume from 12:34** and **Play from the start** once it was watched for more than 30 s.
   **Remove from Continue watching** takes it off that list.
