@@ -1,0 +1,6 @@
+# MotionTV's test panel as a Cloudflare Worker: see README.md. The account is set as secrets,
+# never here: npx wrangler secret put XTREAM_USER, then XTREAM_PASSWORD.
+name = "motiontv-test-panel"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+workers_dev = true

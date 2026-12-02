@@ -77,21 +77,21 @@ DEFAULT_LIVE = [
 ]
 
 # The films and series the panel lists besides its channels, as a real panel's account has them: the
-# Blender Foundation's open films (CC BY), as MP4 files from Google's public sample bucket, so that a
-# player can seek in them and resume them. One is HLS behind a .mp4 address, as some panels send a
+# Blender Foundation's open films (CC BY), as MP4 files from the Internet Archive (Google's sample
+# bucket, used before, now refuses them), so that a player can seek in them and resume them. One is HLS behind a .mp4 address, as some panels send a
 # film on to wherever it is streamed from.
 FILM_SOURCE = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
-SAMPLES = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/"
+ARCHIVE = "https://archive.org/download/"
 
 # name, category, address, year, length in seconds, plot
 FILMS = [
-    ("Big Buck Bunny", "Animation", SAMPLES + "BigBuckBunny.mp4", 2008, 596,
+    ("Big Buck Bunny", "Animation", ARCHIVE + "BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4", 2008, 596,
      "A giant rabbit takes on three bullying rodents."),
-    ("Elephants Dream", "Animation", SAMPLES + "ElephantsDream.mp4", 2006, 653,
+    ("Elephants Dream", "Animation", ARCHIVE + "ElephantsDream/ed_hd.mp4", 2006, 653,
      "Two men explore a strange machine-world."),
-    ("Sintel", "Fantasy", SAMPLES + "Sintel.mp4", 2010, 888,
+    ("Sintel", "Fantasy", ARCHIVE + "Sintel/sintel-2048-stereo_512kb.mp4", 2010, 888,
      "A girl searches for the baby dragon she raised."),
-    ("Tears of Steel", "Science fiction", SAMPLES + "TearsOfSteel.mp4", 2012, 734,
+    ("Tears of Steel", "Science fiction", "https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov", 2012, 734,
      "Scientists try to save the world from robots, in Amsterdam."),
     ("Big Buck Bunny (HLS behind .mp4)", "Test cases", FILM_SOURCE, 2008, 596,
      "The same film as HLS behind a .mp4 address, as some panels send: the player has to notice."),
@@ -100,10 +100,10 @@ FILMS = [
 # name, category, year, plot, [(season, [(episode title, address, length in seconds)])]
 SERIES = [
     ("Open Movie Shorts", "Shorts", 2006, "The Blender Foundation's open films, one an episode.", [
-        (1, [("Elephants Dream", SAMPLES + "ElephantsDream.mp4", 653),
-             ("Big Buck Bunny", SAMPLES + "BigBuckBunny.mp4", 596)]),
-        (2, [("Sintel", SAMPLES + "Sintel.mp4", 888),
-             ("Tears of Steel", SAMPLES + "TearsOfSteel.mp4", 734),
+        (1, [("Elephants Dream", ARCHIVE + "ElephantsDream/ed_hd.mp4", 653),
+             ("Big Buck Bunny", ARCHIVE + "BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4", 596)]),
+        (2, [("Sintel", ARCHIVE + "Sintel/sintel-2048-stereo_512kb.mp4", 888),
+             ("Tears of Steel", "https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov", 734),
              ("Big Buck Bunny, again", FILM_SOURCE, 596)]),
     ]),
 ]

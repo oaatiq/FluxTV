@@ -21,10 +21,11 @@ Foundation's open films).
 
 You get it privately (by message or email), in one of two forms:
 
-- a **server address, user name and password**, for example server `http://203.0.113.10:8080`,
+- a **server address, user name and password**, for example server
+  `https://motiontv-test-panel.example.workers.dev`,
   user name `tester`, password `…`; or
 - one **test link** that holds all three:
-  `http://203.0.113.10:8080/get.php?username=tester&password=…&type=m3u_plus&output=ts`
+  `https://motiontv-test-panel.example.workers.dev/get.php?username=tester&password=…&type=m3u_plus&output=ts`
 
 Keep it to yourself: do not post it anywhere public, and do not put it in a review.
 
@@ -36,7 +37,8 @@ Keep it to yourself: do not post it anywhere public, and do not put it in a revi
    the ⚙ button beside the channel list.
 2. Tap **Sign in with user name and password**.
 3. Fill in:
-   - **Server address**: the server you were given, with its port (`:8080`). `http://` can be left out.
+   - **Server address**: the server exactly as you were given it (with its port, such as
+     `:8080`, if it has one).
    - **User name** and **Password**. **Show the password** lets you check it.
    - Or, with a test link: paste the **whole link** into **Server address** and leave the user name
      and password empty.
@@ -61,7 +63,7 @@ and **Send to Device**. Both must be on the same Wi-Fi.
 ### Something went wrong?
 
 MotionTV says why, for example *The provider did not accept this user name and password* or *The
-TV could not reach the provider's server*. Check the server address (with its `:8080`), the user
+TV could not reach the provider's server*. Check the server address (as you were given it), the user
 name and the password, and that the phone or TV is on the internet. Then try again.
 
 ## 4. What to try

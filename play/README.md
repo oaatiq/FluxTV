@@ -139,64 +139,23 @@ sends them there.
 #### A test account for testers (Xtream)
 
 Testers need an account to sign in with, as they would with a provider, to try live TV with its
-guide, Movies and Series. `tools/mock_xtream_server.py` is one: a pretend Xtream Codes panel holding
-only openly licensed test material (public test streams and the Blender Foundation's films). On a
-computer it is only reachable at home; for testers everywhere, run it on a server with a public
-address: any Linux machine with Python 3, such as the smallest virtual machine of a cloud provider.
-It needs nothing installed besides Python, and stores nothing.
+guide, Movies and Series. `tools/xtream-test-panel` is one: a pretend Xtream Codes panel holding
+only openly licensed test material (public test streams and the Blender Foundation's films), run as
+a free Cloudflare Worker, so it is always on, over HTTPS, with nothing to look after. Its README
+says how to put it on the internet once (a Cloudflare account, then `npx wrangler deploy`, with the
+user name and password as the Worker's secrets). Its address is then
+`https://motiontv-test-panel.SUBDOMAIN.workers.dev`.
 
-1. On the server, get the repository and start the panel with an account of your own: a user name,
-   a password you choose, no end date, and no limit on screens, so that testers sharing the account
-   do not refuse each other:
+Send each tester, **privately** (never in the repository, the listing or a public group), the test
+account: that server address, the user name and the password; with the invitation link and the
+address of the testers' guide, `https://github.com/oaatiq/FluxTV/blob/main/play/TESTING.md`.
 
-   ```bash
-   git clone https://github.com/oaatiq/FluxTV.git
-   ```
-
-   ```bash
-   cd FluxTV && python3 tools/mock_xtream_server.py --port 8080 --user tester --password CHOOSE-A-PASSWORD --no-expiry --max-connections 0
-   ```
-
-2. Let port **8080 (TCP)** through the server's firewall (the cloud provider's firewall or security
-   group, and `sudo ufw allow 8080/tcp` where ufw is on).
-3. From a phone on mobile data, open `http://SERVER:8080/` in the browser (SERVER: the server's
-   public address). It answers *Mock Xtream panel*. The panel prints the sign-in when it starts, with
-   the address it sees, which on a cloud server is often a private one (10.…, 172.…): testers use the
-   public one.
-4. Keep it running for the whole test (14 days and more), and after a restart of the server: as a
-   service, in `/etc/systemd/system/motiontv-test-panel.service` (USER: the account the repository
-   is under):
-
-   ```ini
-   [Unit]
-   Description=MotionTV test panel
-   After=network-online.target
-
-   [Service]
-   User=USER
-   WorkingDirectory=/home/USER/FluxTV
-   ExecStart=/usr/bin/python3 tools/mock_xtream_server.py --port 8080 --user tester --password CHOOSE-A-PASSWORD --no-expiry --max-connections 0
-   Restart=always
-
-   [Install]
-   WantedBy=multi-user.target
-   ```
-
-   ```bash
-   sudo systemctl enable --now motiontv-test-panel
-   ```
-
-5. Send each tester, **privately** (never in the repository, the listing or a public group), the
-   test account: server `http://SERVER:8080`, user name `tester` and the password, or the one link
-   that holds them, `http://SERVER:8080/get.php?username=tester&password=CHOOSE-A-PASSWORD&type=m3u_plus&output=ts`;
-   with the invitation link and the address of the testers' guide,
-   `https://github.com/oaatiq/FluxTV/blob/main/play/TESTING.md`.
-
-The films and the HLS channels are sent on to the public servers that publish them; only the live
-channels in MPEG-TS go through the server (a few Mbit/s for each tester watching one). Its log never
-shows the password. Testers who also have a real provider can try their own account too, which
-finds what real panels do differently; such an account is never given to Google's reviewers (see
-*App access* below).
+The Worker sends no video itself: every channel, film and episode is a redirect to the public
+servers that publish it, so the free plan is plenty. Its log never shows the password. Testers who
+also have a real provider can try their own account too, which finds what real panels do
+differently; such an account is never given to Google's reviewers (see *App access* below).
+(`tools/mock_xtream_server.py` is the same panel with the tricks real panels play, for a computer at
+home; it can also run on any Linux server with Python 3, but the Worker needs no server.)
 
 ### 4. Store listing
 
@@ -233,14 +192,15 @@ drawn by the GPU: an AVD with `hw.screen=no-touch`, `hw.lcd.width=1920`, `hw.lcd
   films and public test streams.* An IPTV player that shows reviewers nothing to play is often turned
   down for "minimum functionality", which is why this matters.
 
-  With the test panel running (see *A test account for testers* above), add a second instruction
-  so reviewers reach Movies and Series too: name *Xtream test account*, user name `tester`, the
+  With the test panel deployed (see *A test account for testers* above), add a second instruction
+  so reviewers reach Movies and Series too: name *Xtream test account*, the panel's user name and
   password, and: *MotionTV can also sign in to a provider's Xtream Codes account. Settings →
-  Playlists → Sign in with user name and password: server address http://SERVER:8080, the user name
-  and password above → Sign in and add → Back. Movies and Series: the chips at the start of the
+  Playlists → Sign in with user name and password: server address
+  https://motiontv-test-panel.SUBDOMAIN.workers.dev, the user name and password above → Sign in and
+  add → Back. Movies and Series: the chips at the start of the
   categories on a phone; on a TV, ◀ to the left edge of the channel list, then ▼. The test server
-  holds only public test streams and the Blender Foundation's openly licensed films.* Keep the panel
-  running while a review is under way. Never give reviewers a real provider's account: Google cannot
+  holds only public test streams and the Blender Foundation's openly licensed films.* Keep the Worker
+  deployed while a review is under way. Never give reviewers a real provider's account: Google cannot
   check the rights to what it holds, which is why the demo playlist exists.
 - **Content rating**: answer the questionnaire for an app that is not a game. MotionTV itself holds
   no violence, sexual content, bad language, drugs or gambling, lets users neither talk to each other
