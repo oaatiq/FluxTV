@@ -24,10 +24,11 @@ import okhttp3.OkHttpClient
  *
  * Like live TV's: the same HTTP client, FFmpeg for the sound formats the device has no decoder of its
  * own for (AC-3, E-AC-3 and DTS are common in films), the buffer capped by size on low-memory boxes,
- * the picture height Preferences allows, and a film the provider does not have or refuses is not
- * asked for again at once ([ChannelLoadErrorPolicy]). Unlike it: the player keeps its place to be
- * seeked in (10 s back, 30 s forward), quickly: the last 15 s stay in memory, and a seek lands on a
- * nearby keyframe. The sound in the device's own language comes first when a film has several.
+ * and the picture height Preferences allows. Unlike it: a provider busy with the account is asked
+ * again a few times, with pauses, before the film fails ([VodLoadErrorPolicy]), as nothing else would
+ * ask again; and the player keeps its place to be seeked in (10 s back, 30 s forward), quickly: the
+ * last 15 s stay in memory, and a seek lands on a nearby keyframe. The sound in the device's own
+ * language comes first when a film has several.
  */
 object VodPlayerFactory {
 
@@ -72,7 +73,7 @@ object VodPlayerFactory {
         // A file without an index (MPEG-TS, some MKV) can still be seeked in, by its bitrate.
         val extractors = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
         val mediaSourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http), extractors)
-            .setLoadErrorHandlingPolicy(ChannelLoadErrorPolicy())
+            .setLoadErrorHandlingPolicy(VodLoadErrorPolicy())
 
         val renderers = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)

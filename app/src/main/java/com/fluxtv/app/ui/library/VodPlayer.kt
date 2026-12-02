@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,14 +48,22 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import com.fluxtv.app.playback.ErrorMapper
+import com.fluxtv.app.playback.NetworkStatus
+import com.fluxtv.app.playback.PlaybackProblem
 import com.fluxtv.app.playback.VodPlayerFactory
+import com.fluxtv.app.playback.VodRecovery
 import com.fluxtv.app.ui.components.ButtonRow
 import com.fluxtv.app.ui.components.FluxButton
 import com.fluxtv.app.ui.theme.FluxMuted
 import com.fluxtv.app.ui.theme.FluxOnSurface
 import com.fluxtv.app.ui.theme.LocalTouchUi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 
 /** How often the place reached is saved while a film plays, besides on pause, on leaving and at the end. */
@@ -72,6 +81,10 @@ private const val SAVE_EVERY_MS = 10_000L
  *
  * A panel may send a film's .mp4 address on to an HLS stream; a film that does not read as a file is
  * opened once more as HLS before it fails.
+ *
+ * A film that stops because the connection or the provider's server failed starts again by itself
+ * where it stopped ([VodRecovery]): after a pause, at once when the network comes back, and only while
+ * FluxTV is on screen. "Reconnecting…" shows meanwhile; the error screen only once the tries are up.
  */
 @Composable
 fun VodPlayer(
@@ -80,6 +93,7 @@ fun VodPlayer(
     httpClient: () -> OkHttpClient,
     userAgent: String,
     maxVideoHeight: Int,
+    networkStatus: StateFlow<NetworkStatus>,
     onFullscreen: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -89,6 +103,11 @@ fun VodPlayer(
     }
     var index by remember(request.token) { mutableIntStateOf(request.startIndex) }
     var error by remember(request.token) { mutableStateOf<String?>(null) }
+    // Said while the player waits to start again by itself; null otherwise.
+    var reconnecting by remember(request.token) { mutableStateOf<String?>(null) }
+    val recovery = remember(request.token) { RecoveryJobs() }
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     var controlsShown by remember { mutableStateOf(true) }
     val retryFocus = remember { FocusRequester() }
     val fullscreen by rememberUpdatedState(onFullscreen)
@@ -97,6 +116,32 @@ fun VodPlayer(
     fun save(position: Long = player.currentPosition, duration: Long = player.duration) {
         val playable = request.queue.getOrNull(player.currentMediaItemIndex) ?: return
         model.recordProgress(playable, position, if (duration == C.TIME_UNSET) 0 else duration)
+    }
+
+    // Starts again where it stopped, once the pause is over or the network is back, and FluxTV is on
+    // screen: a try while it is not would open a connection to the provider for nobody.
+    fun recoverLater(playable: Playable, reason: String) {
+        recovery.retry?.cancel()
+        recovery.retry = scope.launch {
+            val offline = networkStatus.value != NetworkStatus.AVAILABLE
+            // Without a network, the tries are not used up: it waits for it.
+            val waitMs = if (offline) VodRecovery.OFFLINE_RETRY_MS else recovery.policy.nextDelayMs()
+            reconnecting = if (offline) "No network connection. The film goes on once it is back."
+            else "The connection to the provider was lost. Reconnecting…"
+            model.logPlaybackEvent(
+                playable,
+                if (offline) "lost ($reason); no network: trying again once it is back"
+                else "lost ($reason); trying again in ${waitMs / 1000} s (try ${recovery.policy.attempt} of ${VodRecovery.MAX_ATTEMPTS})"
+            )
+            val networkBack = withTimeoutOrNull(waitMs) {
+                if (!offline) networkStatus.first { it != NetworkStatus.AVAILABLE }
+                networkStatus.first { it == NetworkStatus.AVAILABLE }
+            }
+            if (networkBack != null) delay(VodRecovery.NETWORK_SETTLE_MS)
+            lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+            // Where it stopped, in the episode it stopped in.
+            player.prepare()
+        }
     }
 
     DisposableEffect(player) {
@@ -120,6 +165,11 @@ fun VodPlayer(
                 when (playbackState) {
                     Player.STATE_READY -> {
                         error = null
+                        if (reconnecting != null) {
+                            reconnecting = null
+                            request.queue.getOrNull(player.currentMediaItemIndex)
+                                ?.let { model.logPlaybackEvent(it, "playing again") }
+                        }
                         player.duration.takeIf { it != C.TIME_UNSET }?.let { lastDuration = it }
                         player.videoFormat?.frameRate?.takeIf { it > 0f }?.let(model::reportFrameRate)
                     }
@@ -142,12 +192,32 @@ fun VodPlayer(
                     return
                 }
                 save()
-                model.logPlaybackProblem(playable, ErrorMapper.technicalText(e))
+                val reason = ErrorMapper.technicalText(e)
+                if (VodRecovery.recoversFrom(e.errorCode, ErrorMapper.httpStatus(e)) &&
+                    recovery.policy.canRetry(PlaybackProblem.CONNECTION)
+                ) {
+                    recoverLater(playable, reason)
+                    return
+                }
+                reconnecting = null
+                model.logPlaybackProblem(playable, reason)
                 error = messageFor(e)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                // Playing on for a while gives back every try.
+                recovery.stable?.cancel()
+                if (isPlaying) {
+                    recovery.stable = scope.launch {
+                        delay(VodRecovery.STABLE_MS)
+                        recovery.policy.reset()
+                    }
+                }
             }
         }
         player.addListener(listener)
         onDispose {
+            recovery.cancel()
             save()
             model.reportFrameRate(0f)
             player.removeListener(listener)
@@ -164,7 +234,6 @@ fun VodPlayer(
     }
 
     // FluxTV leaving the screen (Home, standby) pauses it, saved.
-    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, player) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
@@ -251,6 +320,19 @@ fun VodPlayer(
             }
         }
 
+        reconnecting?.takeIf { error == null }?.let { message ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                BasicText(
+                    message,
+                    modifier = Modifier
+                        .widthIn(max = 640.dp)
+                        .background(Color(0xB3000000))
+                        .padding(horizontal = 24.dp, vertical = 16.dp),
+                    style = TextStyle(color = FluxOnSurface, fontSize = if (touch) 16.sp else 22.sp, textAlign = TextAlign.Center)
+                )
+            }
+        }
+
         error?.let { message ->
             Column(
                 Modifier.fillMaxSize().background(Color(0xD9000000)).padding(32.dp),
@@ -266,6 +348,8 @@ fun VodPlayer(
                     ButtonRow {
                         FluxButton("Try again", focusRequester = retryFocus) {
                             error = null
+                            recovery.cancel()
+                            recovery.policy.reset()
                             player.prepare()
                             player.play()
                         }
@@ -301,5 +385,21 @@ private fun messageFor(e: PlaybackException): String {
             e.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ->
             "This device cannot play this format."
         else -> "This could not be played. Try again in a moment."
+    }
+}
+
+/** The film player's own tries to start again ([VodRecovery]), for as long as one film or queue plays. */
+private class RecoveryJobs {
+    val policy = VodRecovery.newPolicy()
+
+    /** The pause before the next try. */
+    var retry: Job? = null
+
+    /** The wait after which playing on gives back every try. */
+    var stable: Job? = null
+
+    fun cancel() {
+        retry?.cancel()
+        stable?.cancel()
     }
 }

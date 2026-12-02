@@ -230,6 +230,9 @@ class AppViewModel(
         _state.map { it.mode == AppMode.LIBRARY }.distinctUntilChanged()
     ) { live, film, inLibrary -> if (inLibrary) film else live }
 
+    /** Whether Android reports a network, for the film player to start again once it is back. */
+    val networkStatus: StateFlow<NetworkStatus> get() = container.networkMonitor.status
+
     /** The app's HTTP client, for the film player: the same connections and timeouts as the channels. */
     val httpClient: okhttp3.OkHttpClient get() = container.httpClient
 

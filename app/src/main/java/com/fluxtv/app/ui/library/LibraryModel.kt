@@ -465,8 +465,15 @@ class LibraryModel(
 
     /** The player could not play [playable]: for the Diagnostics history, without the address. */
     fun logPlaybackProblem(playable: Playable, reason: String) {
-        log("Could not play “${playable.title}${playable.subtitle?.let { " $it" } ?: ""}”: $reason")
+        log("Could not play ${quoted(playable)}: $reason")
     }
+
+    /** What happened to [playable] as it played (lost, playing again): for the Diagnostics history. */
+    fun logPlaybackEvent(playable: Playable, message: String) {
+        log("${quoted(playable)}: $message")
+    }
+
+    private fun quoted(playable: Playable) = "“${playable.title}${playable.subtitle?.let { " $it" } ?: ""}”"
 
     // ---- helpers ----
 

@@ -620,13 +620,21 @@ playlist that is an account (signed in, or a `get.php` link) has them.
   live stream keeps its connection to the provider, and an account that allows one screen would
   then refuse the film. The channel is tuned again on the way back. The film player has its own
   player, built when a film starts and released when it is left, so the two never hold a decoder at
-  once.
+  once. A panel takes a few seconds to count a closed connection off, so a film it refuses as busy
+  (403, 429, 458, 509) is asked for again after 1.5, 3, 5 and 8 s before the player gives up, never
+  at once: the live channel just stopped, or the film's own connection before a seek, is what it
+  was still counting.
+- **When the connection drops**, the film starts again by itself where it stopped, "Reconnecting…"
+  on screen meanwhile: after 2, 4, 8 and then 15 s, six tries in all, and at once when the network
+  comes back. Without a network it waits for it, without using up its tries, and it tries only
+  while FluxTV is on screen. A server error (5xx) is tried again the same way; 30 s of playing gives
+  back every try.
 - **Where it got to** is saved every 10 s, on pause and on leaving, in a file of its own
   (`watch_progress.json`), for the last 300 films and episodes, apart for each playlist; deleting a
   playlist deletes its history. The last 5 % (at least 30 s) counts as watched: the credits.
-- **When it does not play**, the player says why in plain words (the provider does not have it,
-  refused it, the connection was lost, the device cannot play the format), with **Try again** and
-  **Back**, and Diagnostics has the details. A panel that sends a film's `.mp4` address on to an HLS
+- **When it does not play** after that, the player says why in plain words (the provider does not
+  have it, refused it, the connection was lost, the device cannot play the format), with **Try
+  again** and **Back**, and Diagnostics has the details. A panel that sends a film's `.mp4` address on to an HLS
   stream is noticed: the film is opened again as HLS.
 
 ### Adding channels from a phone
