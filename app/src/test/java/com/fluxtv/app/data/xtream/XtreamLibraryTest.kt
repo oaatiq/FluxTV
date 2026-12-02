@@ -7,11 +7,15 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 class XtreamLibraryTest {
 
@@ -168,6 +172,33 @@ class XtreamLibraryTest {
     }
 
     // ---- details ----
+
+    @Test
+    fun aSearchNoLongerWantedStopsReadingTheCatalogue() {
+        // A catalogue that would take minutes to arrive, a little at a time.
+        val film = """{"num":1,"name":"Nothing to find here","stream_id":1}"""
+        val body = "[" + List(4_000) { film }.joinToString(",") + "]"
+        answers["get_vod_streams"] = { json(body).throttleBody(2_048, 1, TimeUnit.SECONDS) }
+        val calls = CallCanceller()
+        val result = AtomicReference<LibraryResult<List<LibraryItem>>>()
+        val search = thread { result.set(library.search(login(), LibraryKind.MOVIES, "amelie", calls = calls)) }
+        // Once the provider has been asked, another search is typed.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (requests.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        Thread.sleep(300)
+        val cancelledAt = System.currentTimeMillis()
+        calls.cancelAll()
+        search.join(5_000)
+        assertFalse("the search read on after it was cancelled", search.isAlive)
+        assertTrue(System.currentTimeMillis() - cancelledAt < 3_000)
+        assertTrue(result.get() is LibraryResult.Failed)
+    }
+
+    @Test
+    fun aReadCancelledBeforeItStartsDoesNotGetAnAnswer() {
+        val calls = CallCanceller().apply { cancelAll() }
+        assertTrue(library.categories(login(), LibraryKind.MOVIES, calls = calls) is LibraryResult.Failed)
+    }
 
     @Test
     fun readsAFilmsDetails() {

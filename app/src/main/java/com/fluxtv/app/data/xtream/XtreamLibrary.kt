@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeToSequence
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -117,6 +118,9 @@ sealed class LibraryResult<out T> {
  * A search goes through the whole list the same way, keeping only what matches.
  *
  * Films and episodes the provider marks as adult are left out, as the adult live channels are.
+ *
+ * Each read takes a [CallCanceller], through which whoever asked for it stops its requests once the
+ * answer is no longer wanted.
  */
 class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
 
@@ -124,9 +128,14 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
     private val listClient by lazy { baseClient().newBuilder().callTimeout(3, TimeUnit.MINUTES).build() }
     private val detailsClient by lazy { baseClient().newBuilder().callTimeout(45, TimeUnit.SECONDS).build() }
 
-    fun categories(login: XtreamLogin, kind: LibraryKind, userAgent: String = DEFAULT_USER_AGENT): LibraryResult<List<LibraryCategory>> {
+    fun categories(
+        login: XtreamLogin,
+        kind: LibraryKind,
+        userAgent: String = DEFAULT_USER_AGENT,
+        calls: CallCanceller? = null
+    ): LibraryResult<List<LibraryCategory>> {
         val action = if (kind == LibraryKind.MOVIES) "get_vod_categories" else "get_series_categories"
-        return readWhole(detailsClient, login.api(action), userAgent, CATEGORIES_LIMIT) { root ->
+        return readWhole(detailsClient, login.api(action), userAgent, CATEGORIES_LIMIT, calls) { root ->
             val categories = ArrayList<LibraryCategory>()
             val seen = HashSet<String>()
             for (category in root.items()) {
@@ -144,11 +153,12 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         login: XtreamLogin,
         kind: LibraryKind,
         categoryId: String,
-        userAgent: String = DEFAULT_USER_AGENT
+        userAgent: String = DEFAULT_USER_AGENT,
+        calls: CallCanceller? = null
     ): LibraryResult<List<LibraryItem>> {
         val url = login.api(listAction(kind)).newBuilder().addQueryParameter("category_id", categoryId).build()
         val found = ArrayList<Numbered>()
-        return stream(url, userAgent, kind) { item, num ->
+        return stream(url, userAgent, kind, calls) { item, num ->
             found.add(Numbered(num, item))
             true
         }.map { found.sortedBy { it.num }.map { it.item } }
@@ -163,20 +173,26 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         kind: LibraryKind,
         query: String,
         limit: Int = SEARCH_LIMIT,
-        userAgent: String = DEFAULT_USER_AGENT
+        userAgent: String = DEFAULT_USER_AGENT,
+        calls: CallCanceller? = null
     ): LibraryResult<List<LibraryItem>> {
-        val wanted = fold(query.trim())
+        val wanted = searchKey(query)
         if (wanted.isEmpty()) return LibraryResult.Ok(emptyList())
         val found = ArrayList<LibraryItem>()
-        return stream(login.api(listAction(kind)), userAgent, kind) { item, _ ->
-            if (fold(item.name).contains(wanted)) found.add(item)
+        return stream(login.api(listAction(kind)), userAgent, kind, calls) { item, _ ->
+            if (matches(item, wanted)) found.add(item)
             found.size < limit
         }.map { found }
     }
 
-    fun movieDetails(login: XtreamLogin, streamId: String, userAgent: String = DEFAULT_USER_AGENT): LibraryResult<MovieDetails> {
+    fun movieDetails(
+        login: XtreamLogin,
+        streamId: String,
+        userAgent: String = DEFAULT_USER_AGENT,
+        calls: CallCanceller? = null
+    ): LibraryResult<MovieDetails> {
         val url = login.api("get_vod_info").newBuilder().addQueryParameter("vod_id", streamId).build()
-        return readWhole(detailsClient, url, userAgent, DETAILS_LIMIT) { root ->
+        return readWhole(detailsClient, url, userAgent, DETAILS_LIMIT, calls) { root ->
             val obj = root as? JsonObject
             val info = obj?.get("info") as? JsonObject
             val data = obj?.get("movie_data") as? JsonObject
@@ -199,9 +215,14 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         }
     }
 
-    fun seriesDetails(login: XtreamLogin, seriesId: String, userAgent: String = DEFAULT_USER_AGENT): LibraryResult<SeriesDetails> {
+    fun seriesDetails(
+        login: XtreamLogin,
+        seriesId: String,
+        userAgent: String = DEFAULT_USER_AGENT,
+        calls: CallCanceller? = null
+    ): LibraryResult<SeriesDetails> {
         val url = login.api("get_series_info").newBuilder().addQueryParameter("series_id", seriesId).build()
-        return readWhole(listClient, url, userAgent, SERIES_LIMIT) { root ->
+        return readWhole(listClient, url, userAgent, SERIES_LIMIT, calls) { root ->
             val obj = root as? JsonObject
                 ?: return@readWhole LibraryResult.Failed(LibraryProblem.NOT_FOUND, "no such series")
             val info = obj["info"] as? JsonObject
@@ -235,15 +256,21 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         .header("User-Agent", headerValue(userAgent).ifEmpty { DEFAULT_USER_AGENT })
         .build()
 
+    private fun call(client: OkHttpClient, url: HttpUrl, userAgent: String, calls: CallCanceller?): Call {
+        val call = client.newCall(request(url, userAgent))
+        return calls?.register(call) ?: call
+    }
+
     /** An answer of at most [limit] bytes, as JSON, handed to [read]. */
     private fun <T> readWhole(
         client: OkHttpClient,
         url: HttpUrl,
         userAgent: String,
         limit: Long,
+        calls: CallCanceller?,
         read: (JsonElement) -> LibraryResult<T>
     ): LibraryResult<T> = try {
-        client.newCall(request(url, userAgent)).execute().use { response ->
+        call(client, url, userAgent, calls).execute().use { response ->
             if (!response.isSuccessful) return failedStatus(response.code)
             val source = response.body?.source() ?: return LibraryResult.Failed(LibraryProblem.NOT_OFFERED, "empty answer")
             if (source.request(limit + 1)) return LibraryResult.Failed(LibraryProblem.NOT_OFFERED, "answer too large")
@@ -271,9 +298,10 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         url: HttpUrl,
         userAgent: String,
         kind: LibraryKind,
+        calls: CallCanceller?,
         take: (LibraryItem, Long) -> Boolean
     ): LibraryResult<Unit> = try {
-        listClient.newCall(request(url, userAgent)).execute().use { response ->
+        call(listClient, url, userAgent, calls).execute().use { response ->
             if (!response.isSuccessful) return failedStatus(response.code)
             val body = response.body ?: return LibraryResult.Failed(LibraryProblem.NOT_OFFERED, "empty answer")
             val input: BufferedInputStream = withoutByteOrderMark(body.byteStream())
@@ -331,6 +359,12 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         /** "Météo" and "meteo" alike, for search. */
         fun fold(text: String): String =
             COMBINING_MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase(Locale.ROOT)
+
+        /** What a search for [query] looks for in names: [fold]ed, without spaces around it. */
+        fun searchKey(query: String): String = fold(query.trim())
+
+        /** Whether [item] is found by a search for [key] (a [searchKey]). */
+        fun matches(item: LibraryItem, key: String): Boolean = fold(item.name).contains(key)
 
         /** The answer panels give every action for a user name and password they do not accept. */
         private fun refusesAccount(root: JsonElement): Boolean {

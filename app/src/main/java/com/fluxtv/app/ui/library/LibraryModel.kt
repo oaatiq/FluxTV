@@ -4,6 +4,7 @@ import com.fluxtv.app.AppName
 import com.fluxtv.app.data.library.WatchEntry
 import com.fluxtv.app.data.library.WatchProgressStore
 import com.fluxtv.app.data.library.WatchRules
+import com.fluxtv.app.data.xtream.CallCanceller
 import com.fluxtv.app.data.xtream.Episode
 import com.fluxtv.app.data.xtream.LibraryCategory
 import com.fluxtv.app.data.xtream.LibraryItem
@@ -15,8 +16,10 @@ import com.fluxtv.app.data.xtream.SeriesDetails
 import com.fluxtv.app.data.xtream.XtreamLibrary
 import com.fluxtv.app.data.xtream.XtreamLogin
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +34,12 @@ sealed interface Load<out T> {
     data class Done<T>(val value: T) : Load<T>
     data class Failed(val message: String) : Load<Nothing>
 }
+
+/**
+ * A search that found everything there was to find: fewer than [XtreamLibrary.SEARCH_LIMIT] films or
+ * series, so the whole catalogue was read. A search for more of the same words is in [items].
+ */
+data class CompleteSearch(val kind: LibraryKind, val key: String, val items: List<LibraryItem>)
 
 /** The category key of Continue watching, ahead of the provider's own categories. */
 const val CONTINUE_KEY = "\u0000continue"
@@ -97,6 +106,11 @@ data class LibraryUiState(
  * Movies and Series: the provider's catalogue, a film's or a series' page, and what plays. Lives as
  * long as the app's view model; the catalogue read is kept for a while, so going back and forth
  * between categories, or leaving Movies and coming back, does not ask the provider again.
+ *
+ * A read nobody wants any more (another category or search asked for, Back, Movies left) stops its
+ * requests at once ([CallCanceller]). A search that only adds to the words of one that found
+ * everything there was is looked for in what that one found, without the provider: typing a title
+ * letter by letter read the whole catalogue again at each pause.
  */
 class LibraryModel(
     private val library: XtreamLibrary,
@@ -128,6 +142,9 @@ class LibraryModel(
     private var searchJob: Job? = null
     private var detailJob: Job? = null
 
+    /** The last search that found everything there was, for narrowing it down without the provider. */
+    private var completeSearch: CompleteSearch? = null
+
     private val cache = object : LinkedHashMap<String, Cached>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Cached>?) = size > CACHE_SIZE
     }
@@ -137,6 +154,7 @@ class LibraryModel(
     fun open(login: XtreamLogin, playlistId: String, kind: LibraryKind, userAgent: String) {
         if (this.login?.let { it.sameAccount(login) && it.password == login.password } != true) {
             synchronized(cache) { cache.clear() }
+            completeSearch = null
         }
         this.login = login
         this.userAgent = userAgent
@@ -186,7 +204,7 @@ class LibraryModel(
         categoriesJob?.cancel()
         _state.update { it.copy(categories = Load.Loading, items = Load.Loading) }
         categoriesJob = scope.launch {
-            val result = cached("cat|${kind.name}") { library.categories(account, kind, userAgent) }
+            val result = cached("cat|${kind.name}") { calls -> library.categories(account, kind, userAgent, calls) }
             if (_state.value.kind != kind) return@launch
             when (result) {
                 is LibraryResult.Ok -> {
@@ -217,7 +235,7 @@ class LibraryModel(
         }
         _state.update { it.copy(categoryKey = key, items = Load.Loading) }
         itemsJob = scope.launch {
-            val result = cached("items|${kind.name}|$key") { library.items(account, kind, key, userAgent) }
+            val result = cached("items|${kind.name}|$key") { calls -> library.items(account, kind, key, userAgent, calls) }
             if (_state.value.kind != kind || _state.value.categoryKey != key) return@launch
             _state.update {
                 it.copy(
@@ -237,6 +255,7 @@ class LibraryModel(
     fun retry() {
         val st = _state.value
         synchronized(cache) { cache.clear() }
+        completeSearch = null
         when {
             st.detail != null -> st.detail.let { openItem(it.item, (it as? LibraryDetail.Series)?.focusEpisodeId) }
             st.results is Load.Failed -> {
@@ -276,7 +295,12 @@ class LibraryModel(
         val kind = _state.value.kind
         val account = login ?: return
         _state.update { it.copy(results = Load.Loading) }
-        val result = withContext(Dispatchers.IO) { library.search(account, kind, query, userAgent = userAgent) }
+        val key = XtreamLibrary.searchKey(query)
+        val result = narrowSearch(completeSearch, kind, key)?.let { LibraryResult.Ok(it) }
+            ?: cached("search|${kind.name}|$key") { calls -> library.search(account, kind, query, userAgent = userAgent, calls = calls) }
+        if (result is LibraryResult.Ok && result.value.size < XtreamLibrary.SEARCH_LIMIT) {
+            completeSearch = CompleteSearch(kind, key, result.value)
+        }
         if (_state.value.query != query || _state.value.kind != kind) return
         _state.update {
             it.copy(
@@ -301,7 +325,7 @@ class LibraryModel(
             LibraryKind.MOVIES -> {
                 _state.update { it.copy(detail = LibraryDetail.Movie(item, Load.Loading)) }
                 detailJob = scope.launch {
-                    val result = cached("movie|${item.id}") { library.movieDetails(account, item.id, userAgent) }
+                    val result = cached("movie|${item.id}") { calls -> library.movieDetails(account, item.id, userAgent, calls) }
                     _state.update { st ->
                         val shown = st.detail as? LibraryDetail.Movie
                         if (shown?.item?.id != item.id) return@update st
@@ -312,7 +336,7 @@ class LibraryModel(
             LibraryKind.SERIES -> {
                 _state.update { it.copy(detail = LibraryDetail.Series(item, Load.Loading, focusEpisodeId = focusEpisodeId)) }
                 detailJob = scope.launch {
-                    val result = cached("series|${item.id}") { library.seriesDetails(account, item.id, userAgent) }
+                    val result = cached("series|${item.id}") { calls -> library.seriesDetails(account, item.id, userAgent, calls) }
                     _state.update { st ->
                         val shown = st.detail as? LibraryDetail.Series
                         if (shown?.item?.id != item.id) return@update st
@@ -479,15 +503,36 @@ class LibraryModel(
 
     /** [read] on a background thread, or what it gave less than [CACHE_MS] ago. Failures are not kept. */
     @Suppress("UNCHECKED_CAST")
-    private suspend fun <T> cached(key: String, read: () -> LibraryResult<T>): LibraryResult<T> {
+    private suspend fun <T> cached(key: String, read: (CallCanceller) -> LibraryResult<T>): LibraryResult<T> {
         val fullKey = "${login?.serverLabel}|${login?.username}|$key"
         val now = System.currentTimeMillis()
         synchronized(cache) {
             cache[fullKey]?.takeIf { now - it.atMs < CACHE_MS }?.let { return LibraryResult.Ok(it.value as T) }
         }
-        val result = withContext(Dispatchers.IO) { read() }
+        val result = fetch(read)
         if (result is LibraryResult.Ok) synchronized(cache) { cache[fullKey] = Cached(result.value as Any, now) }
         return result
+    }
+
+    /**
+     * [read] on a background thread, its requests cancelled as soon as the coroutine that waits for
+     * it is: the read is blocking, and would otherwise go on to its end for nothing.
+     */
+    private suspend fun <T> fetch(read: (CallCanceller) -> T): T = withContext(Dispatchers.IO) {
+        val calls = CallCanceller()
+        // Started at once, so that a cancellation however early reaches its finally.
+        val watch = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                calls.cancelAll()
+            }
+        }
+        try {
+            read(calls)
+        } finally {
+            watch.cancel()
+        }
     }
 
     private fun <T> LibraryResult<T>.toLoad(kind: LibraryKind, what: String): Load<T> = when (this) {
@@ -507,6 +552,16 @@ class LibraryModel(
         private const val MAX_QUEUE = 200
 
         fun noun(kind: LibraryKind) = if (kind == LibraryKind.MOVIES) "films" else "series"
+
+        /**
+         * What a search for [key] (a [XtreamLibrary.searchKey]) finds, from [previous] alone: when it
+         * looks for more of [previous]' words in the same [kind], whatever it finds is among what
+         * [previous] found, which was everything there was. Null when the provider has to be asked.
+         */
+        fun narrowSearch(previous: CompleteSearch?, kind: LibraryKind, key: String): List<LibraryItem>? {
+            if (previous == null || previous.kind != kind || previous.key.isEmpty() || !key.contains(previous.key)) return null
+            return previous.items.filter { XtreamLibrary.matches(it, key) }
+        }
 
         fun describe(problem: LibraryProblem, kind: LibraryKind): String = when (problem) {
             LibraryProblem.UNREACHABLE ->

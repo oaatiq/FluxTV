@@ -601,6 +601,13 @@ playlist that is an account (signed in, or a `get.php` link) has them.
   at once, too slow over a weak line and too large for some TV boxes. So a category is read when it
   is opened and kept for three hours; a search reads the whole list as it arrives, keeping only what
   matches (at most 300). Films and episodes the provider marks as adult are left out.
+- **Nothing read for nothing.** A read nobody wants any more (another category, the search typed
+  on, Back, or leaving Movies) stops its download at once rather than reading on to its end, so
+  moving through categories or typing a title does not leave downloads running against a film that
+  starts next, or against a provider that limits how often it is asked. A search is kept for three
+  hours too, and one that adds to the words of a search that found everything there was (fewer than
+  300) is looked for in what that one found, without asking the provider: typing "star", then
+  "star wars", reads the catalogue once.
 - **A film's page**: poster, year, length, rating, genre, plot, director and cast, and **Play**, or
   **Resume from 12:34** and **Play from the start** once it was watched for more than 30 s.
   **Remove from Continue watching** takes it off that list.
