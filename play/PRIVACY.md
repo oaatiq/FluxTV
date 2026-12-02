@@ -1,6 +1,6 @@
 # MotionTV privacy policy
 
-_Effective 2 December 2026._
+_Effective 20 December 2026._
 
 MotionTV is an app for watching TV channels from a playlist you add yourself, on Android TVs, TV
 boxes, phones and tablets. It is made by **Oussama AATIQ** ("we"). This policy says what
