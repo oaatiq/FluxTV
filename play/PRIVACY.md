@@ -44,10 +44,11 @@ MotionTV connects only to the addresses you give it, and only to do what you ask
 - **The demo playlist**, if you choose "Use sample test playlist": it is downloaded from GitHub, and
   its films and test streams from the servers that publish them (Unified Streaming, the DASH Industry
   Forum, Mux and Akamai).
-- **Adding a playlist from your phone.** While the "Add channels using your phone" screen is open,
-  MotionTV answers on your home network at an address shown on the TV, protected by a random code
+- **Adding a playlist from your phone.** While the "Add channels using your phone" screen (on a
+  phone or tablet, "Add channels from another phone") is open, MotionTV answers on your home network
+  at an address shown on its screen, protected by a random code
   that only the QR code holds. The link, or the server address, user name and password, that you
-  send from your phone go straight to the TV over your home network. It closes when you leave that
+  send from your phone go straight to that TV, phone or tablet over your home network. It closes when you leave that
   screen, or after 15 minutes.
 
 MotionTV does not sell, share or transfer any information to us or to anyone else, and it has no

@@ -43,6 +43,10 @@ Keep it to yourself: do not post it anywhere public, and do not put it in a revi
 4. Tap **Sign in and add**. After a few seconds it says how many channels it found.
 5. Press **Back**: TV starts on the first channel.
 
+To fill it in on another phone instead (handy for a tablet): tap **Add channels from another
+phone**, scan the QR code with the other phone, tap **Sign in with them** on the page that opens,
+and **Send to Device**. Both must be on the same Wi-Fi.
+
 ### On an Android TV or Google TV
 
 1. Open MotionTV. The first time, it opens **Settings → Playlists**. Later, hold **OK** (or press
