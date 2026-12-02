@@ -884,6 +884,25 @@ tap on the picture shows, and the small player staying in the corner it was drag
 the small player: the small window. Back from it: MotionTV leaves. On a TV (or an emulator without a
 touchscreen), Back opens the channel list as before, and there is no ⌄.
 
+**An Xtream account.** A provider whose server runs an Xtream Codes panel hands out an M3U link of the
+form `http://server:port/get.php?username=…&password=…&type=m3u_plus&output=ts`, which is what
+FluxTV takes, and its guide is at `http://server:port/xmltv.php?username=…&password=…` (set it as the
+playlist's **Programme guide** when the playlist does not name it). To try one without a
+subscription, `tools/mock_xtream_server.py` pretends to be such a panel on the computer (Python,
+nothing to install) and prints the link to add; its channels are the public test streams:
+
+```bash
+python3 tools/mock_xtream_server.py
+```
+
+Its account allows one screen, as most subscriptions do: change channel quickly, and the panel may
+still count the channel just left and refuse the next one (HTTP 403) for a moment; FluxTV tries it
+again by itself, and the Diagnostics history shows the refusal. `--status Expired` refuses
+everything, as an ended subscription does. The *Test cases* category has a channel the provider does
+not have, one it refuses, one slow to start and one that stops every 30 s. Like real panels, it also
+lists films and series in the M3U, after the channels, which FluxTV shows as channels
+(`--live-only-m3u` leaves them out).
+
 ## Project structure
 
 ```
