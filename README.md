@@ -632,6 +632,11 @@ playlist that is an account (signed in, or a `get.php` link) has them.
 - **Where it got to** is saved every 10 s, on pause and on leaving, in a file of its own
   (`watch_progress.json`), for the last 300 films and episodes, apart for each playlist; deleting a
   playlist deletes its history. The last 5 % (at least 30 s) counts as watched: the credits.
+- **A film cut off before its end** is not counted as watched. A panel that sends a film without
+  saying its size, then closes the connection, makes the player see the end of the file. One that
+  ends more than 10 s short of its length (or an episode that moves on to the next one that early)
+  starts again where it stopped, as when the connection drops. If it ends at the same place again,
+  the file does end there (a length worked out from the bitrate can be wrong), and it is left be.
 - **When it does not play** after that, the player says why in plain words (the provider does not
   have it, refused it, the connection was lost, the device cannot play the format), with **Try
   again** and **Back**, and Diagnostics has the details. A panel that sends a film's `.mp4` address on to an HLS

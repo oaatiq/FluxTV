@@ -57,4 +57,34 @@ class VodRecoveryTest {
         policy.reset()
         assertTrue(policy.canRetry(PlaybackProblem.CONNECTION))
     }
+
+    @Test
+    fun aFilmCutOffWellBeforeItsLengthEndedEarly() {
+        val length = 6_000_000L // 1 h 40 min
+        assertTrue(VodRecovery.endedEarly(positionMs = 2_400_000L, durationMs = length, previousEndMs = null))
+        // Even in the credits: what is left is still there to watch.
+        assertTrue(VodRecovery.endedEarly(positionMs = length - 120_000L, durationMs = length, previousEndMs = null))
+    }
+
+    @Test
+    fun aFilmThatEndsAtItsLengthCameToItsEnd() {
+        val length = 6_000_000L
+        assertFalse(VodRecovery.endedEarly(positionMs = length, durationMs = length, previousEndMs = null))
+        // A length a few seconds off, as a container often gives it.
+        assertFalse(VodRecovery.endedEarly(positionMs = length - 4_000L, durationMs = length, previousEndMs = null))
+    }
+
+    @Test
+    fun withoutALengthAnEndIsAnEnd() {
+        assertFalse(VodRecovery.endedEarly(positionMs = 60_000L, durationMs = 0L, previousEndMs = null))
+    }
+
+    @Test
+    fun endingAgainWhereItEndedBeforeIsItsEnd() {
+        // A length worked out from the bitrate, longer than the file: started again once, then let be.
+        val length = 6_000_000L
+        assertFalse(VodRecovery.endedEarly(positionMs = 5_400_500L, durationMs = length, previousEndMs = 5_400_000L))
+        // Further on than the last time: the connection was cut off again, after playing on.
+        assertTrue(VodRecovery.endedEarly(positionMs = 5_700_000L, durationMs = length, previousEndMs = 5_400_000L))
+    }
 }

@@ -44,6 +44,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
@@ -65,9 +66,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import java.util.Locale
 
 /** How often the place reached is saved while a film plays, besides on pause, on leaving and at the end. */
 private const val SAVE_EVERY_MS = 10_000L
+
+/** How often where it has got to is noted, to tell an end from one cut off ([VodRecovery.endedEarly]). */
+private const val REACHED_EVERY_MS = 500L
 
 /**
  * Plays a film, or episodes one after the other, with Media3's own controls: play and pause, the
@@ -76,8 +81,10 @@ private const val SAVE_EVERY_MS = 10_000L
  * alike. Back leaves, back to the film's or series' page.
  *
  * The place reached is saved every few seconds, on pause and on leaving, for Resume and Continue
- * watching; an episode played to its end counts as watched, and the next one starts. FluxTV leaving
- * the screen pauses it. On a phone, the screen turns sideways while it plays.
+ * watching; an episode played to its end counts as watched, and the next one starts. One that stops
+ * well before its length was cut off by the provider ([VodRecovery.endedEarly]): it is not counted as
+ * watched, and starts again where it stopped, as after a lost connection. FluxTV leaving the screen
+ * pauses it. On a phone, the screen turns sideways while it plays.
  *
  * A panel may send a film's .mp4 address on to an HLS stream; a film that does not read as a file is
  * opened once more as HLS before it fails.
@@ -121,6 +128,8 @@ fun VodPlayer(
     // Starts again where it stopped, once the pause is over or the network is back, and FluxTV is on
     // screen: a try while it is not would open a connection to the provider for nobody.
     fun recoverLater(playable: Playable, reason: String) {
+        // Where to start again; null for where the player stopped (after an error, it keeps its place).
+        val resumeAt = recovery.resumeAt
         recovery.retry?.cancel()
         recovery.retry = scope.launch {
             val offline = networkStatus.value != NetworkStatus.AVAILABLE
@@ -140,43 +149,84 @@ fun VodPlayer(
             if (networkBack != null) delay(VodRecovery.NETWORK_SETTLE_MS)
             lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
             // Where it stopped, in the episode it stopped in.
+            resumeAt?.let { (i, at) -> player.seekTo(i, at) }
             player.prepare()
         }
     }
 
     DisposableEffect(player) {
         val triedAsHls = HashSet<String>()
-        var lastDuration = 0L
+
+        // Item [i]'s length as the player knows it, or 0.
+        fun durationOf(i: Int): Long {
+            val timeline = player.currentTimeline
+            if (i !in 0 until timeline.windowCount) return 0
+            return timeline.getWindow(i, Timeline.Window()).durationMs.takeIf { it != C.TIME_UNSET } ?: 0
+        }
+
+        // Item [i] came to its end, at [reportedMs] as the player says: watched, or cut off and started
+        // again from where it stopped. [last]: the end of the whole queue, which leaves the player when
+        // it is a true end.
+        fun ended(i: Int, reportedMs: Long, last: Boolean) {
+            val playable = request.queue.getOrNull(i) ?: return
+            val duration = durationOf(i)
+            // Moving on to the next episode, Media3 gives the one before as played to its length,
+            // wherever it stopped: where it was last seen playing says.
+            val positionMs = recovery.reached[i]?.let { minOf(reportedMs, it + REACHED_EVERY_MS * 2) } ?: reportedMs
+            if (!VodRecovery.endedEarly(positionMs, duration, recovery.earlyEnds[i])) {
+                recovery.earlyEnds.remove(i)
+                if (duration > 0) model.recordProgress(playable, duration, duration)
+                if (last) model.closePlayer()
+                return
+            }
+            recovery.earlyEnds[i] = positionMs
+            // Not the next episode, nor any connection, while it waits to start again; back on the one
+            // cut off, where it stopped (a seek while stopped loads nothing), for saving and the title.
+            player.stop()
+            player.seekTo(i, positionMs)
+            model.recordProgress(playable, positionMs, duration)
+            recovery.resumeAt = i to positionMs
+            val reason = "the provider stopped sending it at ${clock(positionMs)} of ${clock(duration)}"
+            if (recovery.policy.canRetry(PlaybackProblem.CONNECTION)) {
+                recoverLater(playable, reason)
+            } else {
+                reconnecting = null
+                model.logPlaybackProblem(playable, reason)
+                error = "The provider stopped sending this before its end. Try again in a moment."
+            }
+        }
         player.setMediaItems(request.queue.map { mediaItemOf(it, asHls = false) }, request.startIndex, request.startPositionMs)
         player.prepare()
         player.playWhenReady = true
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val previous = request.queue.getOrNull(index)
-                // The episode before played to its end: watched.
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && previous != null && lastDuration > 0) {
-                    model.recordProgress(previous, lastDuration, lastDuration)
-                }
                 index = player.currentMediaItemIndex
-                lastDuration = 0
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                // The episode before came to its end, and the next one starts.
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                    ended(oldPosition.mediaItemIndex, oldPosition.positionMs, last = false)
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_READY -> {
                         error = null
+                        recovery.resumeAt = null
                         if (reconnecting != null) {
                             reconnecting = null
                             request.queue.getOrNull(player.currentMediaItemIndex)
                                 ?.let { model.logPlaybackEvent(it, "playing again") }
                         }
-                        player.duration.takeIf { it != C.TIME_UNSET }?.let { lastDuration = it }
                         player.videoFormat?.frameRate?.takeIf { it > 0f }?.let(model::reportFrameRate)
                     }
-                    Player.STATE_ENDED -> {
-                        if (lastDuration > 0) save(lastDuration, lastDuration)
-                        model.closePlayer()
-                    }
+                    Player.STATE_ENDED -> ended(player.currentMediaItemIndex, player.currentPosition, last = true)
                     else -> Unit
                 }
             }
@@ -222,6 +272,17 @@ fun VodPlayer(
             model.reportFrameRate(0f)
             player.removeListener(listener)
             player.release()
+        }
+    }
+
+    // Where each item has got to, for telling an end from a cut-off one (see ended above).
+    LaunchedEffect(player) {
+        while (isActive) {
+            val state = player.playbackState
+            if (state == Player.STATE_READY || state == Player.STATE_BUFFERING) {
+                recovery.reached[player.currentMediaItemIndex] = player.currentPosition
+            }
+            delay(REACHED_EVERY_MS)
         }
     }
 
@@ -350,6 +411,7 @@ fun VodPlayer(
                             error = null
                             recovery.cancel()
                             recovery.policy.reset()
+                            recovery.resumeAt?.let { (i, at) -> player.seekTo(i, at) }
                             player.prepare()
                             player.play()
                         }
@@ -359,6 +421,13 @@ fun VodPlayer(
             }
         }
     }
+}
+
+/** "1:02:03", or "4:05" under an hour. */
+private fun clock(ms: Long): String {
+    val s = ms.coerceAtLeast(0) / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(Locale.ROOT, s / 3600, s / 60 % 60, s % 60)
+    else "%d:%02d".format(Locale.ROOT, s / 60, s % 60)
 }
 
 private fun mediaItemOf(playable: Playable, asHls: Boolean): MediaItem = MediaItem.Builder()
@@ -397,6 +466,15 @@ private class RecoveryJobs {
 
     /** The wait after which playing on gives back every try. */
     var stable: Job? = null
+
+    /** Where to start again (item, position) after one was cut off; null after an error. */
+    var resumeAt: Pair<Int, Long>? = null
+
+    /** Where each item (by its place in the queue) was last cut off. */
+    val earlyEnds = HashMap<Int, Long>()
+
+    /** Where each item was last seen playing. */
+    val reached = HashMap<Int, Long>()
 
     fun cancel() {
         retry?.cancel()
