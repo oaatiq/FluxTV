@@ -507,7 +507,10 @@ panel (**▶**). Sections:
   a certificate the TV does not trust or a server name that does not resolve. *recovery* lines show
   the healing behind the error screen: each background try (with a new player and connections),
   each playlist reload it asked for, and *playing again after N background tries* once it worked.
-  The version of FluxTV running is at the top.
+  Addresses in the history have the account's password hidden: a channel's reads
+  `http://server:8080/live/user/***/123.ts`, and any other, such as one an error quotes, is hidden
+  the same way (`…&password=***`, `user:***@server`); a history saved by an earlier version is
+  cleaned the first time it is read. The version of FluxTV running is at the top.
 - **Updates** — the version running and the newest one, what the updater is doing, **Check for
   updates** and **Install now**, how updates install on this TV and what it still needs for that
   (with the button to allow it), **Update FluxTV automatically** (on by default), and the update
@@ -771,6 +774,12 @@ quiet one and a negative gain on the loud one.
 restart FluxTV (or the TV). TV comes back on the second playlist's channels, on its last channel,
 with no playlist prompt or choice anywhere outside Settings.
 
+**No password in the history.** Add the playlist link of an Xtream account
+(`http://server:port/get.php?username=…&password=…`), play a few channels and change between them,
+then open **Settings → Diagnostics → History**: each `[startup] Preparing …` line shows the channel's
+address with `***` in place of the password (`/live/user/***/123.ts`, or `/user/***/123` for the
+older form), and the password appears nowhere in the history.
+
 **Every streaming problem on screen.** While a channel plays, unplug the TV's network cable (or switch
 off the Wi-Fi router): within a few seconds *No network connection* shows at the top right while the
 picture plays on, then the dots and *No network connection.* in the middle once the buffer runs out,
@@ -824,8 +833,8 @@ remote regardless. Case 1 ends in "look at the TV", because no adb command can s
 
 So that both cases can be followed from outside the app — they happen while nobody can open
 Settings — the `[boot]`, `[wake]` and `[standby]` history lines are also written to logcat under the
-tag `FluxTV` (`adb logcat -s FluxTV:I`). Playback lines are not: those carry the channel URL, and a
-playlist URL can carry credentials.
+tag `FluxTV` (`adb logcat -s FluxTV:I`). Playback lines are not: those carry the channel's address,
+which, its password hidden, still names the provider's server and the account's user name.
 
 Devices: Xiaomi MiTV (MStar, Android 9) and MINIX NEO U8K-ULTRA (Amlogic S928X-K, Android 11 AOSP —
 the Android version that needs the permission above).

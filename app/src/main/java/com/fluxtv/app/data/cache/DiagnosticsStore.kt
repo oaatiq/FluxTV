@@ -52,13 +52,17 @@ class DiagnosticsStore(context: Context) {
         scope.launch { load() }
     }
 
-    /** Adds [event] without waiting for the disk: cheap enough for the main thread. */
+    /**
+     * Adds [event] without waiting for the disk: cheap enough for the main thread. Whoever wrote it,
+     * the password of any address in it is hidden first, for the file, the screen and logcat alike.
+     */
     fun append(event: DiagnosticsEvent) {
-        if (event.category in LOGCAT_CATEGORIES) Log.i(LOG_TAG, "[${event.category}] ${event.message}")
+        val safe = event.withPasswordsHidden()
+        if (safe.category in LOGCAT_CATEGORIES) Log.i(LOG_TAG, "[${safe.category}] ${safe.message}")
         scope.launch {
-            _events.value = (_events.value + event).takeLast(MAX)
+            _events.value = (_events.value + safe).takeLast(MAX)
             try {
-                FileOutputStream(file.baseFile, true).use { it.write((json.encodeToString(event) + "\n").toByteArray()) }
+                FileOutputStream(file.baseFile, true).use { it.write((json.encodeToString(safe) + "\n").toByteArray()) }
                 if (++linesOnDisk >= 2 * MAX) rewrite()
             } catch (_: Exception) {
             }
@@ -109,6 +113,15 @@ class DiagnosticsStore(context: Context) {
             }
             clean = false
         }
+        // A history saved before passwords were hidden is rewritten without them, the first time it
+        // is read. All of it is looked at, not only what is kept: the rewrite drops the rest.
+        for (i in saved.indices) {
+            val safe = saved[i].withPasswordsHidden()
+            if (safe != saved[i]) {
+                saved[i] = safe
+                clean = false
+            }
+        }
         _events.value = saved.takeLast(MAX)
         if (!clean && rewrite()) legacyFile.delete()
     }
@@ -151,7 +164,8 @@ class DiagnosticsStore(context: Context) {
          * from outside the app — they happen while nobody can open Settings — so these categories
          * are mirrored to logcat (`adb logcat -s FluxTV:I`), as are updates, which mostly happen
          * then too (their lines never carry an address). The rest stay in the file only: a
-         * playback line carries the channel's URL, and a playlist URL can carry credentials.
+         * playback line carries the channel's address, which, its password hidden, still names
+         * the provider's server and the account's user name.
          */
         val LOGCAT_CATEGORIES = setOf("boot", "wake", "standby", "update")
     }

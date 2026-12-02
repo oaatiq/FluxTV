@@ -24,6 +24,7 @@ import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.data.model.DiagnosticsEvent
 import com.fluxtv.app.data.model.DiagnosticsSnapshot
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
+import com.fluxtv.app.util.hidePassword
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -270,11 +271,15 @@ class FluxPlayerController(
         stabilityJob?.cancel()
         prepareStartMs = SystemClock.elapsedRealtime()
 
+        // An Xtream provider's addresses hold the account's password: the history and the Diagnostics
+        // screen get the address without it (see DiagnosticsSnapshot.channelUrl).
+        val address = hidePassword(channel.url)
+
         // Reported before the player is handed the channel, so that a channel it cannot open at all
         // ends on the failure that load() reports rather than on "preparing".
         _diagnostics.value = DiagnosticsSnapshot(
             channelName = channel.name,
-            channelUrl = channel.url,
+            channelUrl = address,
             // The codec is usually reused across channels, so no "decoder initialized" event follows;
             // keep showing it until a new decoder replaces it.
             videoDecoder = lastVideoDecoder,
@@ -282,7 +287,7 @@ class FluxPlayerController(
             playbackState = "PREPARING"
         )
         updateStatus(PlaybackPhase.PREPARING, message = null, prompt = false)
-        logEvent("startup", "Preparing ${channel.name} (${channel.url})")
+        logEvent("startup", "Preparing ${channel.name} ($address)")
 
         bundle!!.channelSwitch.pending = true
         if (load(p, channel)) startBufferingWatchdog(START_TIMEOUT_MS)
@@ -1048,7 +1053,7 @@ class FluxPlayerController(
         val p = bundle?.player ?: return
         _diagnostics.value = _diagnostics.value.copy(
             channelName = currentChannel?.name,
-            channelUrl = currentChannel?.url,
+            channelUrl = currentChannel?.url?.let(::hidePassword),
             bufferedMs = p.totalBufferedDuration,
             bandwidthBps = bundle?.bandwidthMeter?.bitrateEstimate ?: 0L,
             bufferingEvents = bufferingEvents,

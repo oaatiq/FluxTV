@@ -497,7 +497,11 @@ implementation.
 - **REQ-UPD-001..003** — DataStore + JSON cache survive updates; stable IDs absorb playlist changes.
   FluxTV now also updates itself: see *Automatic updates* above.
 - **REQ-SEC-001..005** — credentials never shown to the Viewer, nor written to the diagnostics
-  history; the phone setup page answers only during a setup session and only under its random code;
+  history: `DiagnosticsStore.append` hides the password of every address a line holds, whatever
+  wrote it (`util/Passwords.kt`: Xtream's `/live|movie|series|timeshift/USER/PASS/…` and older
+  `/USER/PASS/123` paths, `password=` and `pass=` values, `user:pass@`), as does
+  `DiagnosticsSnapshot.channelUrl`, and a history saved by an earlier version is cleaned when it is
+  read; the phone setup page answers only during a setup session and only under its random code;
   minimal permissions (INTERNET,
   ACCESS_NETWORK_STATE, WAKE_LOCK, RECEIVE_BOOT_COMPLETED, and SYSTEM_ALERT_WINDOW purely as the
   platform's exemption for opening itself when the TV turns on — never used to draw an overlay, and
