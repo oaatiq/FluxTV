@@ -780,6 +780,12 @@ then open **Settings → Diagnostics → History**: each `[startup] Preparing �
 address with `***` in place of the password (`/live/user/***/123.ts`, or `/user/***/123` for the
 older form), and the password appears nowhere in the history.
 
+**No password in a channel's name.** Use a playlist of Xtream channels' addresses without titles
+(each after a bare `#EXTINF:-1,` line, or with no `#EXTINF` line at all): the channel list, the banner,
+search and the notification name each channel after its address, with `***` in place of the password.
+Installed over a version that showed the password there, FluxTV shows `***` from its first start, and
+the channels keep their numbers, favorites and last channel.
+
 **Every streaming problem on screen.** While a channel plays, unplug the TV's network cable (or switch
 off the Wi-Fi router): within a few seconds *No network connection* shows at the top right while the
 picture plays on, then the dots and *No network connection.* in the middle once the buffer runs out,

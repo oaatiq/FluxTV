@@ -3,6 +3,7 @@ package com.fluxtv.app.data.repository
 import com.fluxtv.app.data.cache.CachedPlaylist
 import com.fluxtv.app.data.cache.PlaylistCache
 import com.fluxtv.app.data.m3u.M3uEntry
+import com.fluxtv.app.data.m3u.M3uParser
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
 import com.fluxtv.app.data.remote.FetchResult
@@ -111,13 +112,16 @@ class ChannelRepository(
      * The cache is read back with a copy of every value on every channel, while the parser has
      * channels share one copy of a repeated group title, logo, tvg-id, user agent or referer. Shared
      * here too, the list FluxTV starts from, and keeps until the next refresh, is as small as a
-     * refreshed one.
+     * refreshed one. Names are given as the parser gives them, too: a channel saved before the
+     * password was hidden from the name of an entry without a title would show it until a refresh
+     * succeeds, which an expired account or a provider that is down puts off indefinitely.
      */
     private fun sharingRepeats(channels: List<Channel>): List<Channel> {
         val seen = HashMap<String, String>()
         fun shared(s: String?): String? = if (s == null) null else seen.getOrPut(s) { s }
         return channels.map {
             it.copy(
+                name = M3uParser.shownName(it.name, it.url),
                 logoUrl = shared(it.logoUrl),
                 group = shared(it.group),
                 userAgent = shared(it.userAgent),

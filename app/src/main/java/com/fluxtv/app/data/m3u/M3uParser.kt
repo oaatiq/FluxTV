@@ -1,5 +1,7 @@
 package com.fluxtv.app.data.m3u
 
+import com.fluxtv.app.util.hidePassword
+import com.fluxtv.app.util.hidePasswordsIn
 import java.io.BufferedReader
 
 /** One parsed playlist entry before it is assigned a stable identity and channel number. */
@@ -15,7 +17,9 @@ data class M3uEntry(
     /**
      * The name the entry's identity is worked out from, when it differs from [name]. Names used to be
      * cut at their last comma ("Sport 1, HD" came out as "HD"); identities still use the cut form, so
-     * the favorites, numbers and last channel stored under them stay where they were.
+     * the favorites, numbers and last channel stored under them stay where they were. Likewise, an
+     * entry named after its address is known by the address as it is, password and all, while its
+     * [name] has the password hidden (see [M3uParser.shownName]).
      */
     val idName: String? = null,
     /** The entry's tvg-name, when it differs from [name]: another name to find it in the guide by. */
@@ -139,14 +143,16 @@ object M3uParser {
 
                     else -> {
                         val url = line
-                        val entryName = name?.takeIf { it.isNotBlank() } ?: url
+                        val title = name?.takeIf { it.isNotBlank() }
+                        val entryName = shownName(title, url)
+                        // The identity comes from the title or address as the playlist has it.
                         val entryIdName = idName?.takeIf { it.isNotBlank() } ?: url
                         out.add(
                             M3uEntry(
                                 entryName, url, shared(logo), shared(group), shared(tvgId), tvgChno,
                                 shared(userAgent), shared(referer),
                                 idName = entryIdName.takeIf { it != entryName },
-                                tvgName = shared(tvgName?.takeIf { it != entryName }),
+                                tvgName = shared(tvgName?.takeIf { it != title }),
                                 guideShiftMin = shift ?: playlistShift
                             )
                         )
@@ -176,6 +182,18 @@ object M3uParser {
         }
         return line.lastIndexOf(',')
     }
+
+    /**
+     * The name the channel at [url] is shown by, the playlist titling it [title] (null for no
+     * title): in the channel list, the banner, search and the notification. An entry without a
+     * title is named after its address, as players do, and an Xtream provider's addresses carry the
+     * account's password (/live/USER/PASS/123.ts), which the Viewer is never shown (REQ-SEC): it is
+     * hidden, as it is in a title that holds an address. Given a name it gave, it gives the same
+     * one back, so it can be run on saved channels too, those saved before the password was hidden
+     * included.
+     */
+    fun shownName(title: String?, url: String): String =
+        if (title == null || title == url) hidePassword(url) else hidePasswordsIn(title)
 
     /** The title that starts after the comma at [comma], or null if there is none. */
     private fun titleAt(line: String, comma: Int): String? =

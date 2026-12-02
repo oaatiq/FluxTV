@@ -59,13 +59,13 @@ private const val CLOSERS = ")]}>\"'"
  * The server, the port, the user name, the stream's number and its extension stay: they tell one
  * account and channel from another, which is what troubleshooting needs. An empty password stays
  * empty, which is worth seeing. A path is only read as Xtream's in an address on the network, not in
- * a file: or content: one. An address with no password in it comes back as it is, and one hidden
- * once comes back the same.
+ * a file: or content: one. An address with no password in it comes back as it is (the very string,
+ * so that a channel named after it takes no more memory), and one hidden once comes back the same.
  *
  * Never throws: should the address be beyond reading, all of it is hidden instead.
  */
 fun hidePassword(address: String): String = try {
-    hideIn(address)
+    hideIn(address).let { if (it == address) address else it }
 } catch (_: RuntimeException) {
     HIDDEN
 }
@@ -77,13 +77,20 @@ fun hidePassword(address: String): String = try {
  * ("http://") and ends at the next space, or, when a bracket or quote opened just before it, at the
  * one that closes it, so that "Preparing BBC One (http://…)." keeps its ")." Text cannot say where
  * an address with a space in it ends: it is taken to end at the space.
+ *
+ * Never throws either, as it runs when the saved channels are read at start-up: should the text be
+ * beyond reading, all of it is hidden instead.
  */
 fun hidePasswordsIn(text: String): String {
     if ("://" !in text) return text
-    return ADDRESS_IN_TEXT.replace(text) { found ->
-        val run = found.value
-        val end = addressEnd(run, text.getOrNull(found.range.first - 1))
-        hidePassword(run.substring(0, end)) + run.substring(end)
+    return try {
+        ADDRESS_IN_TEXT.replace(text) { found ->
+            val run = found.value
+            val end = addressEnd(run, text.getOrNull(found.range.first - 1))
+            hidePassword(run.substring(0, end)) + run.substring(end)
+        }
+    } catch (_: RuntimeException) {
+        HIDDEN
     }
 }
 
