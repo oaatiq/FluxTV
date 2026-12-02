@@ -13,6 +13,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fluxtv.app.ui.admin.AdminScreen
 import com.fluxtv.app.ui.easymode.EasyModeScreen
 import com.fluxtv.app.ui.easymode.TouchEasyModeScreen
+import com.fluxtv.app.ui.library.LibraryScreen
 import com.fluxtv.app.ui.startup.StartingScreen
 import com.fluxtv.app.ui.startup.UpdatingScreen
 import com.fluxtv.app.ui.theme.FluxTheme
@@ -56,6 +57,7 @@ fun FluxApp(
                         else EasyModeScreen(state, vm, onExit)
                     }
                     AppMode.ADMIN -> AdminScreen(state, vm, onExit)
+                    AppMode.LIBRARY -> ScaledText(textScale) { LibraryScreen(state, vm, onFullscreen) }
                 }
             }
         }

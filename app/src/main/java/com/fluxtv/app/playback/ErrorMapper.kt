@@ -189,7 +189,7 @@ object ErrorMapper {
     }
 
     /** The status a server answered with, when that is what failed. */
-    private fun httpStatus(error: PlaybackException): Int? =
+    fun httpStatus(error: PlaybackException): Int? =
         causes(error).filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
 
     private fun causeDetail(error: PlaybackException): String? {

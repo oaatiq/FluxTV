@@ -355,6 +355,17 @@ class FluxPlayerController(
     }
 
     /**
+     * Live TV makes way for a film or an episode ([what]) that FluxTV plays with a player of its own
+     * (Movies, Series). Stopped as off screen ([onStop]), not paused: a paused live stream keeps its
+     * connection to the provider open, and an account that allows one screen would then refuse the
+     * film. The caller tunes the channel again on the way back, as after Settings.
+     */
+    fun stopForOtherPlayback(what: String) {
+        val playing = _status.value.phase != PlaybackPhase.IDLE
+        if (stopPlayback() && currentChannel != null && playing) logEvent("library", "Live TV stopped for $what")
+    }
+
+    /**
      * The Viewer stopped the channel: the × of the phone's small player (MotionTV). It stops as off
      * screen ([onStop]), and the status then says that nothing plays ([PlaybackPhase.IDLE]), so the
      * screen shows no wait or problem for it, nothing retries it, and a network coming back does not

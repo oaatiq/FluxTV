@@ -7,19 +7,15 @@ import com.fluxtv.app.data.remote.headerValue
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.DecodeSequenceMode
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeToSequence
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
@@ -248,7 +244,7 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
 
     /** [text] as JSON, or null when it is not JSON (an error page, say). */
     private fun parse(text: String): JsonElement? = try {
-        json.parseToJsonElement(text)
+        xtreamJson.parseToJsonElement(text)
     } catch (_: SerializationException) {
         null
     } catch (_: IllegalArgumentException) {
@@ -261,12 +257,7 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
      */
     private fun categoryNames(element: JsonElement): Map<String, String> {
         val names = HashMap<String, String>()
-        val all = when (element) {
-            is JsonArray -> element
-            is JsonObject -> element.values
-            else -> return names
-        }
-        for (category in all) {
+        for (category in element.items()) {
             val obj = category as? JsonObject ?: continue
             val id = obj["category_id"].id() ?: continue
             val name = obj["category_name"].raw() ?: continue
@@ -293,7 +284,7 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
 
         val found = ArrayList<Numbered>()
         var listed = 0
-        for (element in json.decodeToSequence(input, JsonElement.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)) {
+        for (element in xtreamJson.decodeToSequence(input, JsonElement.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)) {
             val stream = element as? JsonObject ?: continue
             listed++
             if (stream["is_adult"].flag()) continue
@@ -320,8 +311,6 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
     private class Numbered(val num: Long, val entry: M3uEntry)
 
     internal companion object {
-        private val json = Json { isLenient = true; ignoreUnknownKeys = true }
-
         /** The words panels use for an account the provider has stopped. */
         private val STOPPED_STATUSES = setOf("banned", "disabled", "inactive", "suspended", "blocked")
 
@@ -374,52 +363,6 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
                 if ((segments[i] == "movie" || segments[i] == "series") && segments[i + 1] == username) return true
             }
             return false
-        }
-
-        /** Skips a UTF-8 byte order mark, which some panels' PHP puts before their JSON. */
-        private fun withoutByteOrderMark(input: InputStream): InputStream {
-            val buffered = BufferedInputStream(input)
-            buffered.mark(3)
-            val bom = ByteArray(3)
-            var read = 0
-            while (read < 3) {
-                val n = buffered.read(bom, read, 3 - read)
-                if (n < 0) break
-                read += n
-            }
-            if (read == 3 && bom[0] == 0xEF.toByte() && bom[1] == 0xBB.toByte() && bom[2] == 0xBF.toByte()) return buffered
-            buffered.reset()
-            return buffered
-        }
-
-        // ---- lenient values: "1", 1, 1.0, true, null and "" all read the way a panel means them ----
-
-        /** The value as it is, or null for null and blank. */
-        private fun JsonElement?.raw(): String? {
-            val primitive = this as? JsonPrimitive ?: return null
-            if (primitive is JsonNull) return null
-            return primitive.content.takeIf { it.isNotBlank() }
-        }
-
-        private fun JsonElement?.text(): String? = raw()?.trim()
-
-        /** A whole number, from a number or from text; null for anything else. */
-        private fun JsonElement?.number(): Long? {
-            val text = text() ?: return null
-            return text.toLongOrNull() ?: text.toDoubleOrNull()?.takeIf { !it.isNaN() && !it.isInfinite() }?.toLong()
-        }
-
-        /** An id: 12, "12" and 12.0 are all "12"; one that is not a number is kept as it is. */
-        private fun JsonElement?.id(): String? {
-            val text = text() ?: return null
-            return text.toLongOrNull()?.toString()
-                ?: text.toDoubleOrNull()?.takeIf { it % 1.0 == 0.0 && it in -9.0E15..9.0E15 }?.toLong()?.toString()
-                ?: text
-        }
-
-        private fun JsonElement?.flag(): Boolean = when (text()?.lowercase()) {
-            "1", "true", "yes" -> true
-            else -> false
         }
     }
 }

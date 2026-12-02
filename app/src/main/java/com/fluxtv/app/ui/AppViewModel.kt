@@ -23,6 +23,7 @@ import com.fluxtv.app.data.settings.FluxSettings
 import com.fluxtv.app.data.settings.SavedPlaylist
 import com.fluxtv.app.data.settings.newPlaylistId
 import com.fluxtv.app.data.xtream.AccountProblem
+import com.fluxtv.app.data.xtream.LibraryKind
 import com.fluxtv.app.data.xtream.SignIn
 import com.fluxtv.app.data.xtream.XtreamClient
 import com.fluxtv.app.data.xtream.XtreamLogin
@@ -31,6 +32,7 @@ import com.fluxtv.app.playback.NetworkStatus
 import com.fluxtv.app.playback.PlaybackPhase
 import com.fluxtv.app.playback.PlaybackStatus
 import com.fluxtv.app.playback.streamRequestFor
+import com.fluxtv.app.ui.library.LibraryModel
 import com.fluxtv.app.setup.AddStatus
 import com.fluxtv.app.setup.PhoneSetupServer
 import com.fluxtv.app.setup.localNetworkAddress
@@ -43,6 +45,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -63,7 +66,8 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-enum class AppMode { STARTING, EASY, ADMIN }
+/** [LIBRARY]: Movies or Series, a provider account's films and series, with live TV stopped meanwhile. */
+enum class AppMode { STARTING, EASY, ADMIN, LIBRARY }
 enum class EasyOverlay { NONE, CHANNEL_LIST, NUMBER_ENTRY }
 /**
  * Which column of the channel list has the D-pad focus: the channels, their categories, or the
@@ -156,6 +160,16 @@ data class UiState(
      */
     val playerClosed: Boolean = false
 ) {
+    /**
+     * The account the playlist in use signs in to, when it is one with a provider (an Xtream Codes
+     * panel): Movies and Series are offered for it. Null for any other playlist.
+     */
+    val libraryLogin: XtreamLogin? by lazy {
+        settings.activePlaylist?.takeIf { it.type != "file" }?.let { XtreamLogin.fromLink(it.url) }
+    }
+
+    val libraryAvailable: Boolean get() = libraryLogin != null
+
     /** Channels the Viewer may reach in Easy Mode (favorites-only aware), ordered by number. */
     val lineup: List<Channel>
         get() = lineupOf(channels, favorites, favoritesOnly)
@@ -200,6 +214,24 @@ class AppViewModel(
 
     /** The programme guides the playlist in use names, for Settings to say whether it names any. */
     val playlistGuideUrls: StateFlow<List<String>> get() = container.channelRepository.guideUrls
+
+    /** Movies and Series (AppMode.LIBRARY). */
+    val library = LibraryModel(container.xtreamLibrary, container.watchProgress, viewModelScope) { message ->
+        container.diagnosticsStore.append(DiagnosticsEvent(System.currentTimeMillis(), null, "library", message))
+    }
+
+    /**
+     * The frame rate of what is on screen, for the TV's refresh-rate matching: a film's while Movies
+     * or Series plays one, else the channel's. Nothing (0) leaves the TV's mode as it is.
+     */
+    val videoFrameRate: Flow<Float> = combine(
+        container.playerController.videoFrameRate,
+        library.videoFrameRate,
+        _state.map { it.mode == AppMode.LIBRARY }.distinctUntilChanged()
+    ) { live, film, inLibrary -> if (inLibrary) film else live }
+
+    /** The app's HTTP client, for the film player: the same connections and timeouts as the channels. */
+    val httpClient: okhttp3.OkHttpClient get() = container.httpClient
 
     /** FluxTV's own updates, for Settings → Updates and the "Updating FluxTV…" screen. */
     val updates: StateFlow<UpdateStatus> get() = container.updateManager.status
@@ -780,6 +812,41 @@ class AppViewModel(
 
     // ---------- admin ----------
 
+    // ---------- Movies and Series ----------
+
+    /**
+     * Opens Movies or Series for the account in use. Live TV is stopped, not paused, so that its
+     * connection to the provider is closed before a film opens one (an account may allow one screen),
+     * and it is tuned again on the way back, as after Settings.
+     */
+    fun openLibrary(kind: LibraryKind) {
+        val st = _state.value
+        val login = st.libraryLogin ?: return
+        val playlist = st.settings.activePlaylist ?: return
+        numberJob?.cancel()
+        if (st.currentChannel != null && !st.playerClosed) retuneWhenOnScreen = true
+        container.playerController.stopForOtherPlayback(if (kind == LibraryKind.MOVIES) "Movies" else "Series")
+        _state.update { it.copy(mode = AppMode.LIBRARY, overlay = EasyOverlay.NONE, numberEntry = "") }
+        library.open(login, playlist.id, kind, st.settings.effectiveUserAgent)
+    }
+
+    /** Back in Movies or Series: one step back there, or back to live TV from its grid. */
+    fun libraryBack() {
+        if (!library.back()) closeLibrary()
+    }
+
+    fun closeLibrary() {
+        if (_state.value.mode != AppMode.LIBRARY) return
+        library.close()
+        _state.update { it.copy(mode = AppMode.EASY) }
+        // The channel comes back once the picture's new surface is in place (retuneIfReturning).
+        if (retuneIfReturning()) return
+        if (_state.value.currentChannel == null) {
+            val lineup = _state.value.lineup
+            if (lineup.isNotEmpty()) tuneTo(lineup.first())
+        }
+    }
+
     fun requestAdmin() {
         numberJob?.cancel()
         _state.update { it.copy(mode = AppMode.ADMIN, overlay = EasyOverlay.NONE) }
@@ -1042,6 +1109,8 @@ class AppViewModel(
         viewModelScope.launch {
             val name = container.settingsRepository.settings.first().playlists.firstOrNull { it.id == id }?.name
             if (container.settingsRepository.deletePlaylist(id)) {
+                // What was watched of its films and series goes with it.
+                container.watchProgress.forgetPlaylist(id)
                 log("Deleted “$name”")
                 _state.update { it.copy(lastRefreshMessage = "Deleted “$name”.") }
             }

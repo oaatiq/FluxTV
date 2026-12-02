@@ -113,7 +113,8 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
                     onToggleFavorite = vm::toggleFavorite,
                     onOpenSettings = vm::requestAdmin,
                     guide = guide.takeIf { state.settings.programmeInList },
-                    connection = connection
+                    connection = connection,
+                    onOpenLibrary = if (state.libraryAvailable) vm::openLibrary else null
                 )
             }
         }

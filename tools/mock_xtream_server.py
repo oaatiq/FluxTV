@@ -76,9 +76,37 @@ DEFAULT_LIVE = [
      "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8"),
 ]
 
-# The film and the episode the panel lists besides its channels (Big Buck Bunny, Blender Foundation,
-# CC BY 3.0), as a real panel's account has films and series.
+# The films and series the panel lists besides its channels, as a real panel's account has them: the
+# Blender Foundation's open films (CC BY), as MP4 files from Google's public sample bucket, so that a
+# player can seek in them and resume them. One is HLS behind a .mp4 address, as some panels send a
+# film on to wherever it is streamed from.
 FILM_SOURCE = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+SAMPLES = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/"
+
+# name, category, address, year, length in seconds, plot
+FILMS = [
+    ("Big Buck Bunny", "Animation", SAMPLES + "BigBuckBunny.mp4", 2008, 596,
+     "A giant rabbit takes on three bullying rodents."),
+    ("Elephants Dream", "Animation", SAMPLES + "ElephantsDream.mp4", 2006, 653,
+     "Two men explore a strange machine-world."),
+    ("Sintel", "Fantasy", SAMPLES + "Sintel.mp4", 2010, 888,
+     "A girl searches for the baby dragon she raised."),
+    ("Tears of Steel", "Science fiction", SAMPLES + "TearsOfSteel.mp4", 2012, 734,
+     "Scientists try to save the world from robots, in Amsterdam."),
+    ("Big Buck Bunny (HLS behind .mp4)", "Test cases", FILM_SOURCE, 2008, 596,
+     "The same film as HLS behind a .mp4 address, as some panels send: the player has to notice."),
+]
+
+# name, category, year, plot, [(season, [(episode title, address, length in seconds)])]
+SERIES = [
+    ("Open Movie Shorts", "Shorts", 2006, "The Blender Foundation's open films, one an episode.", [
+        (1, [("Elephants Dream", SAMPLES + "ElephantsDream.mp4", 653),
+             ("Big Buck Bunny", SAMPLES + "BigBuckBunny.mp4", 596)]),
+        (2, [("Sintel", SAMPLES + "Sintel.mp4", 888),
+             ("Tears of Steel", SAMPLES + "TearsOfSteel.mp4", 734),
+             ("Big Buck Bunny, again", FILM_SOURCE, 596)]),
+    ]),
+]
 
 SLOW_START_S = 6
 DROP_AFTER_S = 30
@@ -105,7 +133,8 @@ PASSWORD_IN_PATH = re.compile(r"^((?:/(?:live|movie|series))?/[^/?]+/)[^/?]+(/\d
 class Item:
     """A live channel, a film or an episode, as the panel lists it."""
 
-    def __init__(self, stream_id, name, category, kind, source, guide_id="", logo="", behaviour=None):
+    def __init__(self, stream_id, name, category, kind, source, guide_id="", logo="", behaviour=None, info=None):
+        self.info = info or {}      # a film's year, length and plot; an episode's series, season, number
         self.stream_id = stream_id
         self.name = name
         self.category = category
@@ -149,8 +178,15 @@ class Panel:
             add("live", "Refused channel (403)", "Test cases", source, behaviour="refused")
             add("live", "Slow to start (%d s)" % SLOW_START_S, "Test cases", source, behaviour="slow")
             add("live", "Stops every %d s" % DROP_AFTER_S, "Test cases", source, behaviour="drops")
-        add("movie", "Big Buck Bunny", "Movies", FILM_SOURCE)
-        add("series", "Test Series S01 E01", "Series", FILM_SOURCE)
+        for name, category, source, year, seconds, plot in FILMS:
+            add("movie", name, category, source, info={"year": year, "seconds": seconds, "plot": plot})
+        # A series is listed by its episodes, as get.php lists them; player_api.php groups them.
+        for number, (title, category, year, plot, seasons) in enumerate(SERIES, start=1):
+            for season, episodes in seasons:
+                for episode, (episode_title, source, seconds) in enumerate(episodes, start=1):
+                    add("series", "%s S%02d E%02d" % (title, season, episode), category, source,
+                        info={"series": number, "season": season, "episode": episode,
+                              "title": episode_title, "seconds": seconds})
 
     # ---- the account ----
 
@@ -202,9 +238,14 @@ class Panel:
         if action == "get_vod_streams":
             return [self.film_json(item, num, base) for num, item in self.numbered("movie", wanted)]
         if action == "get_series":
-            return [self.series_json(base)] if self.order["series"] and wanted in ("", str(self.series_category())) else []
+            return [self.series_json(number, base) for number in range(1, len(SERIES) + 1)
+                    if wanted in ("", str(self.category_id("series", SERIES[number - 1][1])))]
         if action == "get_series_info":
-            return self.series_info(base) if params.get("series_id") == "1" else []
+            try:
+                number = int(params.get("series_id", ""))
+            except ValueError:
+                return []
+            return self.series_info(number, base) if 1 <= number <= len(SERIES) else []
         if action == "get_vod_info":
             item = self.item(params.get("vod_id"), "movie")
             return self.film_info(item, base) if item else []
@@ -288,6 +329,7 @@ class Panel:
             "stream_icon": self.logo(item, base),
             "rating": "6.4",
             "rating_5based": 3.2,
+            "year": str(item.info.get("year", "")),
             "added": str(self.created),
             "is_adult": "0",
             "category_id": str(category),
@@ -302,11 +344,15 @@ class Panel:
             "info": {
                 "name": item.name,
                 "movie_image": self.logo(item, base),
-                "plot": "An openly licensed short film (Blender Foundation, CC BY 3.0).",
-                "duration_secs": 596,
-                "duration": "00:09:56",
-                "releasedate": "2008-05-30",
+                "plot": item.info.get("plot", ""),
+                "genre": item.category,
+                "director": "Blender Foundation",
+                "cast": "",
+                "duration_secs": item.info.get("seconds", 0),
+                "duration": duration_text(item.info.get("seconds", 0)),
+                "releasedate": "%s-01-01" % item.info.get("year", 2008),
                 "rating": "6.4",
+                "backdrop_path": [],
             },
             "movie_data": {
                 "stream_id": item.stream_id,
@@ -319,48 +365,56 @@ class Panel:
             },
         }
 
-    def series_category(self):
-        return self.category_id("series", self.order["series"][0].category)
+    def episodes_of(self, number):
+        return [item for item in self.order["series"] if item.info.get("series") == number]
 
-    def series_json(self, base):
-        episode = self.order["series"][0]
+    def series_json(self, number, base):
+        title, category, year, plot, _ = SERIES[number - 1]
+        first = self.episodes_of(number)[0]
+        category_id = self.category_id("series", category)
         return {
-            "num": 1,
-            "name": "Test Series",
-            "series_id": 1,
-            "cover": self.logo(episode, base),
-            "plot": "A pretend series with one episode.",
+            "num": number,
+            "name": title,
+            "series_id": number,
+            "cover": self.logo(first, base),
+            "plot": plot,
             "cast": "",
-            "director": "",
-            "genre": "Animation",
-            "releaseDate": "2008-05-30",
+            "director": "Blender Foundation",
+            "genre": category,
+            "releaseDate": "%d-01-01" % year,
             "last_modified": str(self.created),
-            "rating": "6",
-            "rating_5based": 3,
+            "rating": "7",
+            "rating_5based": 3.5,
             "backdrop_path": [],
             "youtube_trailer": "",
             "episode_run_time": "10",
-            "category_id": str(self.series_category()),
-            "category_ids": [self.series_category()],
+            "category_id": str(category_id),
+            "category_ids": [category_id],
         }
 
-    def series_info(self, base):
-        episode = self.order["series"][0]
+    def series_info(self, number, base):
+        episodes = self.episodes_of(number)
+        seasons = sorted({item.info["season"] for item in episodes})
         return {
-            "seasons": [{"season_number": 1, "name": "Season 1", "episode_count": "1"}],
-            "info": self.series_json(base),
+            "seasons": [{"season_number": season, "name": "Season %d" % season,
+                         "episode_count": str(sum(1 for e in episodes if e.info["season"] == season))}
+                        for season in seasons],
+            "info": self.series_json(number, base),
+            # As most panels send them: an object of seasons, each a list of its episodes.
             "episodes": {
-                "1": [{
-                    "id": str(episode.stream_id),
-                    "episode_num": 1,
-                    "title": episode.name,
+                str(season): [{
+                    "id": str(item.stream_id),
+                    "episode_num": item.info["episode"],
+                    "title": item.info["title"],
                     "container_extension": "mp4",
-                    "info": {"duration_secs": 596, "duration": "00:09:56"},
+                    "info": {"duration_secs": item.info["seconds"], "duration": duration_text(item.info["seconds"]),
+                             "movie_image": self.logo(item, base)},
                     "custom_sid": "",
                     "added": str(self.created),
-                    "season": 1,
+                    "season": season,
                     "direct_source": "",
-                }]
+                } for item in episodes if item.info["season"] == season]
+                for season in seasons
             },
         }
 
@@ -456,6 +510,10 @@ def programmes(item, now):
         start = first + timedelta(hours=h)
         title = PROGRAMME_TITLES[(start.hour + item.stream_id) % len(PROGRAMME_TITLES)]
         yield start, start + timedelta(hours=1), title, "%s on %s, from the mock panel." % (title, item.name)
+
+
+def duration_text(seconds):
+    return "%02d:%02d:%02d" % (seconds // 3600, seconds % 3600 // 60, seconds % 60)
 
 
 def xmltv_time(t):

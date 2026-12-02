@@ -87,6 +87,34 @@ class MockPanelTest {
         assertNotEquals(live.map { it.url }, native.map { it.url })
     }
 
+    @Test
+    fun readsTheFilmsAndTheSeries() {
+        val login = panel("XTREAM_MOCK_URL")
+        val library = XtreamLibrary { http }
+        fun <T> ok(result: LibraryResult<T>): T = (result as LibraryResult.Ok).value
+
+        val animation = ok(library.categories(login, LibraryKind.MOVIES)).first { it.name == "Animation" }
+        val films = ok(library.items(login, LibraryKind.MOVIES, animation.id))
+        assertEquals(listOf("Big Buck Bunny", "Elephants Dream"), films.map { it.name })
+        assertEquals(2008, films[0].year)
+        val film = ok(library.movieDetails(login, films[0].id))
+        assertEquals(596, film.durationSec)
+        assertEquals("mp4", film.extension)
+        assertEquals(listOf("Sintel"), ok(library.search(login, LibraryKind.MOVIES, "sint")).map { it.name })
+
+        val shorts = ok(library.categories(login, LibraryKind.SERIES)).single()
+        val series = ok(library.items(login, LibraryKind.SERIES, shorts.id)).single()
+        val details = ok(library.seriesDetails(login, series.id))
+        assertEquals(listOf(1, 2), details.seasons.map { it.number })
+        assertEquals(listOf("Sintel", "Tears of Steel", "Big Buck Bunny, again"), details.seasons[1].episodes.map { it.title })
+
+        // A film's and an episode's addresses are the panel's: it sends them on to the file.
+        val noRedirects = http.newBuilder().followRedirects(false).build()
+        for (url in listOf(login.movieUrl(films[0].id, film.extension), login.episodeUrl(details.seasons[0].episodes[0].id, "mp4"))) {
+            noRedirects.newCall(Request.Builder().url(url).build()).execute().use { assertEquals(url, 302, it.code) }
+        }
+    }
+
     /** What PlaylistFetcher does with a link that is not an account's. */
     private fun download(url: String): FetchResult =
         http.newCall(Request.Builder().url(url).build()).execute().use { response ->

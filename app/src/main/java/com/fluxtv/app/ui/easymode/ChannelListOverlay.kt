@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,17 +43,22 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fluxtv.app.R
 import com.fluxtv.app.data.guide.Guide
+import com.fluxtv.app.data.xtream.LibraryKind
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.ui.BROWSE_ALL
 import com.fluxtv.app.ui.BROWSE_FAVORITES
@@ -116,7 +122,8 @@ private const val PREVIEW_DELAY_MS = 140L
  * At the far left, ◀ from the categories reaches a Settings button ([onOpenSettings]): Settings with
  * nothing but the arrows and OK, for the remotes that send no MENU key and no long press of OK (a
  * TV's own remote through HDMI-CEC, an LG or Samsung one among them). It is the same Settings as
- * hold OK and MENU, behind the same PIN.
+ * hold OK and MENU, behind the same PIN. Under it, for a playlist that is an account with a provider,
+ * Movies and Series ([onOpenLibrary]): its films and series. ▲ ▼ go from one rail button to another.
  *
  * [guide]: when given, each channel that has it shows what is on now after its name (EPG-06); null
  * when Preferences turns that off. Only the rows on screen look it up, once a minute.
@@ -137,7 +144,8 @@ fun ChannelListOverlay(
     onToggleFavorite: (Channel) -> Unit,
     onOpenSettings: () -> Unit,
     guide: Guide? = null,
-    connection: ConnectionNotice? = null
+    connection: ConnectionNotice? = null,
+    onOpenLibrary: ((LibraryKind) -> Unit)? = null
 ) {
     // byGroup: the real categories in first-appearance order, grouped by the view model when the
     // playlist changes rather than here, on the main thread, every time the list opens.
@@ -176,13 +184,16 @@ fun ChannelListOverlay(
     }
     val categoryFocus = remember { FocusRequester() }
     val channelFocus = remember { FocusRequester() }
-    val settingsFocus = remember { FocusRequester() }
+    // The rail's buttons: Settings, then Movies and Series for an account with a provider.
+    val railFocus = remember { List(3) { FocusRequester() } }
+    val railCount = if (onOpenLibrary != null) 3 else 1
+    var railIndex by remember { mutableStateOf(0) }
 
     LaunchedEffect(pane) {
         when (pane) {
             BrowsePane.SETTINGS -> {
                 delay(60)
-                runCatching { settingsFocus.requestFocus() }
+                runCatching { railFocus[railIndex.coerceIn(0, railCount - 1)].requestFocus() }
             }
             BrowsePane.CATEGORIES -> {
                 categoryState.scrollToItem(entries.indexOfFirst { it.key == shownKey }.coerceAtLeast(0))
@@ -240,8 +251,16 @@ fun ChannelListOverlay(
                                 }
                                 true
                             }
-                            // The rail holds one button: ▲ ▼ there must not wander into the categories.
-                            Key.DirectionUp, Key.DirectionDown -> pane == BrowsePane.SETTINGS
+                            // ▲ ▼ go from button to button of the rail, and never wander into the categories.
+                            Key.DirectionUp, Key.DirectionDown -> {
+                                if (pane != BrowsePane.SETTINGS) return@onPreviewKeyEvent false
+                                val next = (railIndex + if (event.key == Key.DirectionUp) -1 else 1).coerceIn(0, railCount - 1)
+                                if (next != railIndex) {
+                                    railIndex = next
+                                    runCatching { railFocus[next].requestFocus() }
+                                }
+                                true
+                            }
                             else -> false
                         }
                     } else {
@@ -273,11 +292,31 @@ fun ChannelListOverlay(
             }
             Spacer(Modifier.height(16.dp))
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                SettingsRailButton(
-                    modifier = Modifier.width(railWidth),
-                    focusRequester = settingsFocus,
-                    onClick = onOpenSettings
-                )
+                Column(Modifier.width(railWidth), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    RailButton(
+                        painter = rememberVectorPainter(Icons.Filled.Settings),
+                        label = "Settings",
+                        focusRequester = railFocus[0],
+                        onFocused = { railIndex = 0 },
+                        onClick = onOpenSettings
+                    )
+                    if (onOpenLibrary != null) {
+                        RailButton(
+                            painter = painterResource(R.drawable.ic_movies),
+                            label = "Movies",
+                            focusRequester = railFocus[1],
+                            onFocused = { railIndex = 1 },
+                            onClick = { onOpenLibrary(LibraryKind.MOVIES) }
+                        )
+                        RailButton(
+                            painter = painterResource(R.drawable.ic_series),
+                            label = "Series",
+                            focusRequester = railFocus[2],
+                            onFocused = { railIndex = 2 },
+                            onClick = { onOpenLibrary(LibraryKind.SERIES) }
+                        )
+                    }
+                }
                 Spacer(Modifier.width(RAIL_GAP))
                 LazyColumn(state = categoryState, modifier = Modifier.width(categoryWidth).fillMaxHeight()) {
                     itemsIndexed(entries, key = { _, entry -> entry.key }) { _, entry ->
@@ -326,7 +365,9 @@ fun ChannelListOverlay(
                 when (pane) {
                     BrowsePane.CHANNELS -> "OK: watch   •   Hold OK: favorite   •   ◀: categories   •   Back: exit"
                     BrowsePane.CATEGORIES -> "OK / ▶: open   •   ◀: Settings   •   Back: exit"
-                    BrowsePane.SETTINGS -> "OK: open Settings   •   ▶: categories   •   Back: exit"
+                    BrowsePane.SETTINGS ->
+                        if (onOpenLibrary != null) "OK: open   •   ▲ ▼: Settings, Movies, Series   •   ▶: categories   •   Back: exit"
+                        else "OK: open Settings   •   ▶: categories   •   Back: exit"
                 },
                 style = TextStyle(color = FluxMuted, fontSize = 16.sp)
             )
@@ -338,20 +379,29 @@ fun ChannelListOverlay(
 private val RAIL_GAP = 14.dp
 
 /**
- * The Settings button at the far left of the channel list, with its name under it so it reads as
- * Settings to whoever sets up the TV. Muted until the D-pad reaches it, then the accent fill and white
- * border of every focused control (REQ-SEN-015).
+ * A button of the rail at the far left of the channel list (Settings, Movies, Series), with its name
+ * under it so it reads as what it is to whoever sets up the TV. Muted until the D-pad reaches it, then
+ * the accent fill and white border of every focused control (REQ-SEN-015).
  */
 @Composable
-private fun SettingsRailButton(modifier: Modifier, focusRequester: FocusRequester, onClick: () -> Unit) {
+private fun RailButton(
+    painter: Painter,
+    label: String,
+    focusRequester: FocusRequester,
+    onFocused: () -> Unit,
+    onClick: () -> Unit
+) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
-    Column(modifier.padding(top = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
                 .size(50.dp)
                 .focusRequester(focusRequester)
-                .onFocusChanged { focused = it.isFocused }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.isFocused) onFocused()
+                }
                 .clip(shape)
                 .clickable(role = Role.Button, onClick = onClick)
                 .background(if (focused) FluxAccent else FluxSurfaceVariant)
@@ -359,15 +409,15 @@ private fun SettingsRailButton(modifier: Modifier, focusRequester: FocusRequeste
             contentAlignment = Alignment.Center
         ) {
             Image(
-                Icons.Filled.Settings,
-                contentDescription = "Settings",
+                painter,
+                contentDescription = label,
                 modifier = Modifier.size(26.dp),
                 colorFilter = ColorFilter.tint(if (focused) OnAccent else FluxMuted)
             )
         }
         Spacer(Modifier.height(6.dp))
         BasicText(
-            "Settings",
+            label,
             maxLines = 1,
             softWrap = false,
             style = TextStyle(

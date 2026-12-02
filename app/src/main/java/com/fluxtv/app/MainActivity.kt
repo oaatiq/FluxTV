@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
         // matched one until FluxTV closed); switching it on matches the channel already playing.
         lifecycleScope.launch {
             combine(
-                viewModel.controller.videoFrameRate,
+                viewModel.videoFrameRate,
                 viewModel.uiState.map { it.settings.frameRateMatching }.distinctUntilChanged()
             ) { fps, matching -> fps to matching }
                 .collectLatest { (fps, matching) ->

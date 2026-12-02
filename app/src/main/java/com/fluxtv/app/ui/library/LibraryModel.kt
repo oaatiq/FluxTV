@@ -1,0 +1,515 @@
+package com.fluxtv.app.ui.library
+
+import com.fluxtv.app.AppName
+import com.fluxtv.app.data.library.WatchEntry
+import com.fluxtv.app.data.library.WatchProgressStore
+import com.fluxtv.app.data.library.WatchRules
+import com.fluxtv.app.data.xtream.Episode
+import com.fluxtv.app.data.xtream.LibraryCategory
+import com.fluxtv.app.data.xtream.LibraryItem
+import com.fluxtv.app.data.xtream.LibraryKind
+import com.fluxtv.app.data.xtream.LibraryProblem
+import com.fluxtv.app.data.xtream.LibraryResult
+import com.fluxtv.app.data.xtream.MovieDetails
+import com.fluxtv.app.data.xtream.SeriesDetails
+import com.fluxtv.app.data.xtream.XtreamLibrary
+import com.fluxtv.app.data.xtream.XtreamLogin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Something read from the provider: still on its way, there, or not to be had, with why. */
+sealed interface Load<out T> {
+    data object Loading : Load<Nothing>
+    data class Done<T>(val value: T) : Load<T>
+    data class Failed(val message: String) : Load<Nothing>
+}
+
+/** The category key of Continue watching, ahead of the provider's own categories. */
+const val CONTINUE_KEY = "\u0000continue"
+
+/** The page of a film or a series, over the grid. */
+sealed interface LibraryDetail {
+    val item: LibraryItem
+
+    data class Movie(override val item: LibraryItem, val details: Load<MovieDetails>) : LibraryDetail
+
+    /**
+     * [season]: the season shown. [focusEpisodeId]: the episode to put the focus on, the one to watch
+     * next when the series was opened from Continue watching.
+     */
+    data class Series(
+        override val item: LibraryItem,
+        val details: Load<SeriesDetails>,
+        val season: Int? = null,
+        val focusEpisodeId: String? = null
+    ) : LibraryDetail
+}
+
+/**
+ * One film or episode to play: its address and what the player and Continue watching say about it.
+ * An episode knows its series, for Continue watching to open the series on it.
+ */
+data class Playable(
+    val kind: String,
+    val id: String,
+    val url: String,
+    val title: String,
+    /** Under the title: "S1 E2 · The episode", or nothing for a film. */
+    val subtitle: String?,
+    val posterUrl: String?,
+    val extension: String?,
+    val seriesId: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val episodeTitle: String? = null
+)
+
+/** What the player plays: [queue] from [startIndex], the first at [startPositionMs]. */
+data class PlayRequest(val queue: List<Playable>, val startIndex: Int, val startPositionMs: Long) {
+    /** Told apart from the same queue asked for again, so the player starts over. */
+    val token: Long = System.nanoTime()
+}
+
+data class LibraryUiState(
+    val kind: LibraryKind = LibraryKind.MOVIES,
+    val playlistId: String? = null,
+    val categories: Load<List<LibraryCategory>> = Load.Loading,
+    /** The category shown: [CONTINUE_KEY] or one of [categories]' ids. */
+    val categoryKey: String? = null,
+    val items: Load<List<LibraryItem>> = Load.Loading,
+    /** What is typed in the search field. */
+    val query: String = "",
+    /** What a search found: null while nothing is searched for. */
+    val results: Load<List<LibraryItem>>? = null,
+    val detail: LibraryDetail? = null,
+    val playing: PlayRequest? = null
+)
+
+/**
+ * Movies and Series: the provider's catalogue, a film's or a series' page, and what plays. Lives as
+ * long as the app's view model; the catalogue read is kept for a while, so going back and forth
+ * between categories, or leaving Movies and coming back, does not ask the provider again.
+ */
+class LibraryModel(
+    private val library: XtreamLibrary,
+    private val progress: WatchProgressStore,
+    private val scope: CoroutineScope,
+    private val log: (String) -> Unit
+) {
+    private val _state = MutableStateFlow(LibraryUiState())
+    val state: StateFlow<LibraryUiState> = _state.asStateFlow()
+
+    /**
+     * The frame rate of the film playing (0 while none plays), for the TV's refresh-rate matching, as
+     * live TV's: a 24 fps film on a TV left at 50 or 60 Hz judders.
+     */
+    private val _videoFrameRate = MutableStateFlow(0f)
+    val videoFrameRate: StateFlow<Float> = _videoFrameRate.asStateFlow()
+
+    fun reportFrameRate(fps: Float) {
+        _videoFrameRate.value = fps
+    }
+
+    /** How far each film and episode was watched, for the bars, Resume and Continue watching. */
+    val watched: StateFlow<List<WatchEntry>> get() = progress.entries
+
+    private var login: XtreamLogin? = null
+    private var userAgent: String = ""
+    private var categoriesJob: Job? = null
+    private var itemsJob: Job? = null
+    private var searchJob: Job? = null
+    private var detailJob: Job? = null
+
+    private val cache = object : LinkedHashMap<String, Cached>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Cached>?) = size > CACHE_SIZE
+    }
+
+    private class Cached(val value: Any, val atMs: Long)
+
+    fun open(login: XtreamLogin, playlistId: String, kind: LibraryKind, userAgent: String) {
+        if (this.login?.let { it.sameAccount(login) && it.password == login.password } != true) {
+            synchronized(cache) { cache.clear() }
+        }
+        this.login = login
+        this.userAgent = userAgent
+        _state.value = LibraryUiState(kind = kind, playlistId = playlistId)
+        scope.launch(Dispatchers.IO) { progress.load() }
+        loadCategories()
+    }
+
+    /** Leaving Movies or Series: nothing goes on loading. */
+    fun close() {
+        listOf(categoriesJob, itemsJob, searchJob, detailJob).forEach { it?.cancel() }
+        _state.update { it.copy(playing = null, detail = null) }
+    }
+
+    fun switchKind(kind: LibraryKind) {
+        val st = _state.value
+        if (st.kind == kind) return
+        detailJob?.cancel()
+        searchJob?.cancel()
+        _state.value = LibraryUiState(kind = kind, playlistId = st.playlistId)
+        loadCategories()
+    }
+
+    /**
+     * Back, one step: from the player to the page, from the page or a search to the grid. False when
+     * there is no step left: Movies or Series is to close.
+     */
+    fun back(): Boolean {
+        val st = _state.value
+        when {
+            st.playing != null -> closePlayer()
+            st.detail != null -> {
+                detailJob?.cancel()
+                _state.update { it.copy(detail = null) }
+            }
+            st.query.isNotEmpty() || st.results != null -> setQuery("")
+            else -> return false
+        }
+        return true
+    }
+
+    // ---- the grid ----
+
+    private fun loadCategories() {
+        val kind = _state.value.kind
+        val account = login ?: return
+        categoriesJob?.cancel()
+        _state.update { it.copy(categories = Load.Loading, items = Load.Loading) }
+        categoriesJob = scope.launch {
+            val result = cached("cat|${kind.name}") { library.categories(account, kind, userAgent) }
+            if (_state.value.kind != kind) return@launch
+            when (result) {
+                is LibraryResult.Ok -> {
+                    _state.update { it.copy(categories = Load.Done(result.value)) }
+                    // Continue watching first when there is something in it, else the first category.
+                    withContext(Dispatchers.IO) { progress.load() }
+                    val st = _state.value
+                    val resume = WatchRules.continueWatching(progress.entries.value, st.playlistId.orEmpty(), kind).isNotEmpty()
+                    selectCategory(if (resume) CONTINUE_KEY else result.value.firstOrNull()?.id ?: CONTINUE_KEY)
+                }
+                is LibraryResult.Failed -> {
+                    log("Could not read the ${noun(kind)} categories: ${result.reason}")
+                    val message = describe(result.problem, kind)
+                    _state.update { it.copy(categories = Load.Failed(message), items = Load.Failed(message)) }
+                }
+            }
+        }
+    }
+
+    fun selectCategory(key: String) {
+        val kind = _state.value.kind
+        val account = login ?: return
+        itemsJob?.cancel()
+        if (key == CONTINUE_KEY) {
+            // Continue watching comes from what was watched here, not from the provider.
+            _state.update { it.copy(categoryKey = key, items = Load.Done(emptyList())) }
+            return
+        }
+        _state.update { it.copy(categoryKey = key, items = Load.Loading) }
+        itemsJob = scope.launch {
+            val result = cached("items|${kind.name}|$key") { library.items(account, kind, key, userAgent) }
+            if (_state.value.kind != kind || _state.value.categoryKey != key) return@launch
+            _state.update {
+                it.copy(
+                    items = when (result) {
+                        is LibraryResult.Ok -> Load.Done(result.value)
+                        is LibraryResult.Failed -> {
+                            log("Could not read a ${noun(kind)} category: ${result.reason}")
+                            Load.Failed(describe(result.problem, kind))
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    /** Reloads what failed: the categories, the category shown, the search, or the page. */
+    fun retry() {
+        val st = _state.value
+        synchronized(cache) { cache.clear() }
+        when {
+            st.detail != null -> st.detail.let { openItem(it.item, (it as? LibraryDetail.Series)?.focusEpisodeId) }
+            st.results is Load.Failed -> {
+                searchJob?.cancel()
+                searchJob = scope.launch { runSearch(st.query) }
+            }
+            st.categories is Load.Failed -> loadCategories()
+            else -> st.categoryKey?.let(::selectCategory)
+        }
+    }
+
+    // ---- search ----
+
+    /** What is typed: searched for once typing pauses. */
+    fun setQuery(query: String) {
+        _state.update { it.copy(query = query) }
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _state.update { it.copy(results = null) }
+            return
+        }
+        searchJob = scope.launch {
+            delay(SEARCH_PAUSE_MS)
+            runSearch(query)
+        }
+    }
+
+    /** Searches at once (the keyboard's Search key). */
+    fun submitQuery() {
+        val query = _state.value.query
+        if (query.isBlank()) return
+        searchJob?.cancel()
+        searchJob = scope.launch { runSearch(query) }
+    }
+
+    private suspend fun runSearch(query: String) {
+        val kind = _state.value.kind
+        val account = login ?: return
+        _state.update { it.copy(results = Load.Loading) }
+        val result = withContext(Dispatchers.IO) { library.search(account, kind, query, userAgent = userAgent) }
+        if (_state.value.query != query || _state.value.kind != kind) return
+        _state.update {
+            it.copy(
+                results = when (result) {
+                    is LibraryResult.Ok -> Load.Done(result.value)
+                    is LibraryResult.Failed -> {
+                        log("Could not search the ${noun(kind)}: ${result.reason}")
+                        Load.Failed(describe(result.problem, kind))
+                    }
+                }
+            )
+        }
+    }
+
+    // ---- a film's or a series' page ----
+
+    /** Opens [item]'s page; a series on the season of [focusEpisodeId] when given. */
+    fun openItem(item: LibraryItem, focusEpisodeId: String? = null) {
+        val account = login ?: return
+        detailJob?.cancel()
+        when (item.kind) {
+            LibraryKind.MOVIES -> {
+                _state.update { it.copy(detail = LibraryDetail.Movie(item, Load.Loading)) }
+                detailJob = scope.launch {
+                    val result = cached("movie|${item.id}") { library.movieDetails(account, item.id, userAgent) }
+                    _state.update { st ->
+                        val shown = st.detail as? LibraryDetail.Movie
+                        if (shown?.item?.id != item.id) return@update st
+                        st.copy(detail = shown.copy(details = result.toLoad(LibraryKind.MOVIES, "film")))
+                    }
+                }
+            }
+            LibraryKind.SERIES -> {
+                _state.update { it.copy(detail = LibraryDetail.Series(item, Load.Loading, focusEpisodeId = focusEpisodeId)) }
+                detailJob = scope.launch {
+                    val result = cached("series|${item.id}") { library.seriesDetails(account, item.id, userAgent) }
+                    _state.update { st ->
+                        val shown = st.detail as? LibraryDetail.Series
+                        if (shown?.item?.id != item.id) return@update st
+                        val details = result.toLoad(LibraryKind.SERIES, "series")
+                        val seasons = (details as? Load.Done)?.value?.seasons.orEmpty()
+                        val next = (details as? Load.Done)?.value?.let { nextEpisode(item.id, it, focusEpisodeId) }
+                        st.copy(
+                            detail = shown.copy(
+                                details = details,
+                                season = next?.season ?: seasons.firstOrNull()?.number,
+                                focusEpisodeId = next?.id
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Opens what a Continue watching card stands for: the film's page, or the series on its next episode. */
+    fun openWatched(entry: WatchEntry) {
+        if (entry.isEpisode) {
+            openItem(LibraryItem(LibraryKind.SERIES, entry.seriesId ?: return, entry.title, entry.posterUrl, null, null, null, null, 0), entry.id)
+        } else {
+            openItem(LibraryItem(LibraryKind.MOVIES, entry.id, entry.title, entry.posterUrl, null, null, null, entry.extension, 0))
+        }
+    }
+
+    fun selectSeason(number: Int) {
+        _state.update { st ->
+            val shown = st.detail as? LibraryDetail.Series ?: return@update st
+            st.copy(detail = shown.copy(season = number))
+        }
+    }
+
+    /**
+     * The episode to offer first: the one watched last if it is not finished, the one after it if it
+     * is, else the first.
+     */
+    private fun nextEpisode(seriesId: String, details: SeriesDetails, focusEpisodeId: String?): Episode? {
+        val all = details.seasons.flatMap { it.episodes }
+        if (all.isEmpty()) return null
+        val playlistId = _state.value.playlistId.orEmpty()
+        val last = progress.entries.value
+            .filter { it.playlistId == playlistId && it.isEpisode && it.seriesId == seriesId }
+            .maxByOrNull { it.updatedAtMs }
+        val anchorId = last?.id ?: focusEpisodeId ?: return all.first()
+        val index = all.indexOfFirst { it.id == anchorId }.takeIf { it >= 0 } ?: return all.first()
+        val anchor = progress.entry(playlistId, WatchEntry.KIND_EPISODE, anchorId)
+        return if (anchor?.finished == true) all.getOrNull(index + 1) ?: all[index] else all[index]
+    }
+
+    // ---- playing ----
+
+    fun playMovie(item: LibraryItem, details: MovieDetails?, fromStart: Boolean) {
+        val account = login ?: return
+        val extension = details?.extension ?: item.extension
+        val playable = Playable(
+            kind = WatchEntry.KIND_MOVIE,
+            id = item.id,
+            url = account.movieUrl(item.id, extension),
+            title = details?.name?.takeIf { it.isNotBlank() } ?: item.name,
+            subtitle = null,
+            posterUrl = item.posterUrl ?: details?.posterUrl,
+            extension = extension
+        )
+        val start = if (fromStart) 0 else WatchRules.resumeAtMs(watchedEntry(playable))
+        _state.update { it.copy(playing = PlayRequest(listOf(playable), 0, start)) }
+    }
+
+    /**
+     * Plays [episode] of [series], then the episodes after it, into the next seasons, as a series is
+     * watched.
+     */
+    fun playEpisode(series: LibraryItem, details: SeriesDetails, episode: Episode, fromStart: Boolean = false) {
+        val account = login ?: return
+        val name = details.name.takeIf { it.isNotBlank() } ?: series.name
+        val all = details.seasons.flatMap { it.episodes }
+        val startIndex = all.indexOfFirst { it.id == episode.id }.coerceAtLeast(0)
+        val queue = all.drop(startIndex).take(MAX_QUEUE).map { e ->
+            Playable(
+                kind = WatchEntry.KIND_EPISODE,
+                id = e.id,
+                url = account.episodeUrl(e.id, e.extension),
+                title = name,
+                subtitle = "S${e.season} E${e.number} · ${e.title}",
+                posterUrl = series.posterUrl ?: details.posterUrl,
+                extension = e.extension,
+                seriesId = series.id,
+                season = e.season,
+                episode = e.number,
+                episodeTitle = e.title
+            )
+        }
+        if (queue.isEmpty()) return
+        val start = if (fromStart) 0 else WatchRules.resumeAtMs(watchedEntry(queue.first()))
+        _state.update { it.copy(playing = PlayRequest(queue, 0, start)) }
+    }
+
+    /**
+     * Back from the player. A series' page then has the focus on the episode just watched, or on the
+     * next one when that one was finished, rather than where the page first opened.
+     */
+    fun closePlayer() {
+        val played = lastPlayed
+        _state.update { st ->
+            val series = st.detail as? LibraryDetail.Series
+            val details = (series?.details as? Load.Done)?.value
+            if (series == null || details == null || played?.seriesId != series.item.id) return@update st.copy(playing = null)
+            val next = nextEpisode(series.item.id, details, played.id)
+            st.copy(
+                playing = null,
+                detail = series.copy(season = next?.season ?: series.season, focusEpisodeId = next?.id ?: series.focusEpisodeId)
+            )
+        }
+    }
+
+    /** What played last, for [closePlayer]. */
+    private var lastPlayed: Playable? = null
+
+    /** The player says how far [playable] has got. */
+    fun recordProgress(playable: Playable, positionMs: Long, durationMs: Long) {
+        val playlistId = _state.value.playlistId ?: return
+        if (positionMs <= 0) return
+        lastPlayed = playable
+        progress.record(
+            WatchEntry(
+                playlistId = playlistId,
+                kind = playable.kind,
+                id = playable.id,
+                title = playable.title,
+                posterUrl = playable.posterUrl,
+                extension = playable.extension,
+                seriesId = playable.seriesId,
+                season = playable.season,
+                episode = playable.episode,
+                episodeTitle = playable.episodeTitle,
+                positionMs = positionMs,
+                durationMs = durationMs.coerceAtLeast(0),
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    /** Takes a film or a series off Continue watching. */
+    fun forget(entry: WatchEntry) = progress.forget(entry.playlistId, entry.kind, entry.id)
+
+    fun watchedEntry(playable: Playable): WatchEntry? =
+        progress.entry(_state.value.playlistId.orEmpty(), playable.kind, playable.id)
+
+    /** The player could not play [playable]: for the Diagnostics history, without the address. */
+    fun logPlaybackProblem(playable: Playable, reason: String) {
+        log("Could not play “${playable.title}${playable.subtitle?.let { " $it" } ?: ""}”: $reason")
+    }
+
+    // ---- helpers ----
+
+    /** [read] on a background thread, or what it gave less than [CACHE_MS] ago. Failures are not kept. */
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T> cached(key: String, read: () -> LibraryResult<T>): LibraryResult<T> {
+        val fullKey = "${login?.serverLabel}|${login?.username}|$key"
+        val now = System.currentTimeMillis()
+        synchronized(cache) {
+            cache[fullKey]?.takeIf { now - it.atMs < CACHE_MS }?.let { return LibraryResult.Ok(it.value as T) }
+        }
+        val result = withContext(Dispatchers.IO) { read() }
+        if (result is LibraryResult.Ok) synchronized(cache) { cache[fullKey] = Cached(result.value as Any, now) }
+        return result
+    }
+
+    private fun <T> LibraryResult<T>.toLoad(kind: LibraryKind, what: String): Load<T> = when (this) {
+        is LibraryResult.Ok -> Load.Done(value)
+        is LibraryResult.Failed -> {
+            log("Could not read a $what's details: $reason")
+            Load.Failed(if (problem == LibraryProblem.NOT_FOUND) "The provider no longer has this $what." else describe(problem, kind))
+        }
+    }
+
+    companion object {
+        private const val CACHE_SIZE = 40
+        private const val CACHE_MS = 3 * 60 * 60 * 1000L
+        private const val SEARCH_PAUSE_MS = 600L
+
+        /** Enough for any season and a few after it, without a soap's thousands of episodes at once. */
+        private const val MAX_QUEUE = 200
+
+        fun noun(kind: LibraryKind) = if (kind == LibraryKind.MOVIES) "films" else "series"
+
+        fun describe(problem: LibraryProblem, kind: LibraryKind): String = when (problem) {
+            LibraryProblem.UNREACHABLE ->
+                "The provider's server could not be reached. Check the connection, then try again."
+            LibraryProblem.NOT_OFFERED ->
+                "This provider does not offer ${noun(kind)} to apps such as $AppName."
+            LibraryProblem.REFUSED ->
+                "The provider did not accept the user name and password. Check them in Settings → Playlists."
+            LibraryProblem.NOT_FOUND ->
+                "The provider no longer has this."
+        }
+    }
+}

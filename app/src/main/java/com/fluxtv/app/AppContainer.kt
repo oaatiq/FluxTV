@@ -8,7 +8,9 @@ import com.fluxtv.app.data.remote.PlaylistFetcher
 import com.fluxtv.app.data.remote.newHttpClient
 import com.fluxtv.app.data.repository.ChannelRepository
 import com.fluxtv.app.data.settings.SettingsRepository
+import com.fluxtv.app.data.library.WatchProgressStore
 import com.fluxtv.app.data.xtream.XtreamClient
+import com.fluxtv.app.data.xtream.XtreamLibrary
 import com.fluxtv.app.playback.FluxPlayerController
 import com.fluxtv.app.playback.NetworkMonitor
 import com.fluxtv.app.update.UpdateManager
@@ -34,6 +36,10 @@ class AppContainer(context: Context) {
 
     /** Provider accounts (server, user name and password): their channels, and how the account stands. */
     val xtreamClient = XtreamClient { httpClient }
+
+    /** A provider account's films and series (Movies, Series), and how far each was watched. */
+    val xtreamLibrary = XtreamLibrary { httpClient }
+    val watchProgress = WatchProgressStore(appContext)
 
     private val playlistFetcher = PlaylistFetcher(appContext, { httpClient }, xtreamClient)
     val channelRepository = ChannelRepository(playlistCache, playlistFetcher)

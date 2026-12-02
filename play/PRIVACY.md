@@ -13,6 +13,8 @@ MotionTV keeps these on your device, in its own private storage, so that it can 
 
 - the playlists you add (their names and addresses, which may include the user name and password
   your TV provider gave you), and the channels, favorites and last channel of each;
+- for a provider's films and series, how far you watched each one (for Resume and Continue
+  watching), which is deleted with its playlist;
 - the programme guide it downloads for those channels;
 - your settings, including the optional Settings PIN;
 - a diagnostics history (when channels started, stopped or recovered, and why), which never holds
@@ -30,7 +32,9 @@ handled by Google under your Google account, not by us, and we cannot see it.
 MotionTV connects only to the addresses you give it, and only to do what you asked:
 
 - **Your TV provider.** MotionTV downloads the playlist, the channels' video and sound, the
-  programme guide and the channel logos from the addresses in the playlist you added. If you signed
+  programme guide and the channel logos from the addresses in the playlist you added, and, for a
+  provider's films and series, their lists, details and posters from the addresses your provider
+  gives. If you signed
   in with a server address, user name and password from your provider, MotionTV sends them to that
   server only, to get your channels and guide, and asks it how your subscription stands, to show
   that in Settings. Like any app or browser that opens an address, this tells those servers your

@@ -111,6 +111,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -133,8 +134,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.fluxtv.app.AppName
 import com.fluxtv.app.BuildConfig
+import com.fluxtv.app.R
 import com.fluxtv.app.data.guide.Guide
 import com.fluxtv.app.data.model.Channel
+import com.fluxtv.app.data.xtream.LibraryKind
 import com.fluxtv.app.playback.PlaybackProblem
 import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.BROWSE_ALL
@@ -493,7 +496,8 @@ fun TouchEasyModeScreen(
                             onClose = {
                                 focusManager.clearFocus()
                                 vm.closeOverlay()
-                            }
+                            },
+                            onLibrary = if (state.libraryAvailable) vm::openLibrary else null
                         )
                     }
 
@@ -903,7 +907,8 @@ private fun ChannelPanel(
                 onToggleFavorite,
                 Modifier.weight(1f).fillMaxWidth(),
                 endSpace = playerSpace,
-                onSettings = if (compact) vm::requestAdmin else null
+                onSettings = if (compact) vm::requestAdmin else null,
+                onLibrary = if (state.libraryAvailable) vm::openLibrary else null
             )
         }
     }
@@ -934,7 +939,8 @@ private fun LandscapeChannelPanel(
     browse: BrowseState,
     onSelect: (Channel) -> Unit,
     onToggleFavorite: (Channel) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onLibrary: ((LibraryKind) -> Unit)? = null
 ) {
     val focusManager = LocalFocusManager.current
     // Wider with larger text, so names keep their length; the picture always keeps a strip to tap.
@@ -967,7 +973,7 @@ private fun LandscapeChannelPanel(
                 RoundButton("Close", onClick = onClose, size = 44.dp) { Glyph(Icons.Filled.Close, FluxOnSurface, 24.dp) }
             }
             Spacer(Modifier.height(8.dp))
-            ChannelBrowser(state, guide, browse, onSelect, onToggleFavorite, Modifier.weight(1f).fillMaxWidth())
+            ChannelBrowser(state, guide, browse, onSelect, onToggleFavorite, Modifier.weight(1f).fillMaxWidth(), onLibrary = onLibrary)
         }
     }
 }
@@ -988,7 +994,8 @@ private fun ChannelBrowser(
     onToggleFavorite: (Channel) -> Unit,
     modifier: Modifier,
     endSpace: Dp = 0.dp,
-    onSettings: (() -> Unit)? = null
+    onSettings: (() -> Unit)? = null,
+    onLibrary: ((LibraryKind) -> Unit)? = null
 ) {
     val all = state.channels
     val favorites = state.favorites
@@ -1032,7 +1039,7 @@ private fun ChannelBrowser(
                     modifier = Modifier.weight(0.4f)
                 )
                 if (query.isEmpty()) {
-                    CategoryChips(entries, key, onPick = { browse.key = it }, Modifier.weight(0.6f))
+                    CategoryChips(entries, key, onPick = { browse.key = it }, Modifier.weight(0.6f), onLibrary)
                 } else {
                     FoundCount(shown.size, Modifier.weight(0.6f).padding(horizontal = 16.dp))
                 }
@@ -1048,7 +1055,7 @@ private fun ChannelBrowser(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             )
             if (query.isEmpty()) {
-                CategoryChips(entries, key, onPick = { browse.key = it }, Modifier.fillMaxWidth().padding(vertical = 10.dp))
+                CategoryChips(entries, key, onPick = { browse.key = it }, Modifier.fillMaxWidth().padding(vertical = 10.dp), onLibrary)
             } else {
                 FoundCount(shown.size, Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
             }
@@ -1242,9 +1249,16 @@ private fun TouchChannelRow(
 }
 
 @Composable
-private fun CategoryChips(entries: List<CategoryEntry>, selected: String, onPick: (String) -> Unit, modifier: Modifier) {
-    // Opens with the category shown in sight.
-    val start = remember { entries.indexOfFirst { it.key == selected }.coerceAtLeast(0) }
+private fun CategoryChips(
+    entries: List<CategoryEntry>,
+    selected: String,
+    onPick: (String) -> Unit,
+    modifier: Modifier,
+    onLibrary: ((LibraryKind) -> Unit)? = null
+) {
+    // Opens with the category shown in sight (past Movies and Series, when they lead the row).
+    val leading = if (onLibrary != null) 2 else 0
+    val start = remember { entries.indexOfFirst { it.key == selected }.coerceAtLeast(0) + leading }
     val rowState = rememberLazyListState(initialFirstVisibleItemIndex = (start - 1).coerceAtLeast(0))
     LazyRow(
         modifier = modifier,
@@ -1252,6 +1266,11 @@ private fun CategoryChips(entries: List<CategoryEntry>, selected: String, onPick
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // An account with a provider: its films and series, first in the row, with their icons.
+        if (onLibrary != null) {
+            item(key = "\u0000movies") { LibraryChip("Movies", R.drawable.ic_movies) { onLibrary(LibraryKind.MOVIES) } }
+            item(key = "\u0000series") { LibraryChip("Series", R.drawable.ic_series) { onLibrary(LibraryKind.SERIES) } }
+        }
         items(entries, key = { it.key }) { entry ->
             val isSelected = entry.key == selected
             Row(
@@ -1281,6 +1300,24 @@ private fun CategoryChips(entries: List<CategoryEntry>, selected: String, onPick
                 )
             }
         }
+    }
+}
+
+/** Movies or Series at the start of the category row: outlined in the accent colour, with its icon. */
+@Composable
+private fun LibraryChip(label: String, icon: Int, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .border(2.dp, FluxAccent, RoundedCornerShape(20.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp), colorFilter = ColorFilter.tint(FluxAccent))
+        Spacer(Modifier.width(6.dp))
+        BasicText(label, style = TextStyle(color = FluxOnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
     }
 }
 

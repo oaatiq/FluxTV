@@ -498,6 +498,15 @@ implementation.
 - **REQ-REL-001..008** — exceptions swallowed in data/cache layers; single reused ExoPlayer; config
   in DataStore/JSON survives crashes & updates; an unreadable settings file is replaced with defaults
   instead of crashing every start.
+- **REQ-VOD-001..008** — An account with a provider (Xtream Codes) has its films and series in
+  Movies and Series (`LibraryScreen`), reached from the TV channel list's rail and the phone's
+  category row. The catalogue is read one category at a time and kept 3 h; search streams the whole
+  list and keeps the matches (`XtreamLibrary`). Live TV is stopped (its connection closed) while it
+  is open and tuned again after. Films and episodes play in a player of their own (`VodPlayer`,
+  `VodPlayerFactory`): Media3 controls for remote and touch, 1 s to start or seek, 15 s kept behind,
+  keyframe seeks within 2 s, the device's language first, refresh rate matched on a TV. Progress is
+  saved every 10 s, on pause and on leaving (`WatchProgressStore`), for Resume, Continue watching and
+  the series' next episode; episodes play on into the next.
 - **REQ-REC-001..005** — Detect→Recover→Inform; bounded backoff; success returns silently; once
   exhausted, a calm *Reconnecting…* screen made to be understood without reading
   (`ReconnectingScreen`): the channel's logo and number, slowly moving dots, one word, and nothing

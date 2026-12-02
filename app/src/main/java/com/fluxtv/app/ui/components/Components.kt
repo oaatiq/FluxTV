@@ -461,11 +461,14 @@ fun ChannelRow(
     }
 }
 
-/** One category in the channel list's left column: its name and channel count; [selected] marks the one shown. */
+/**
+ * One category in the channel list's left column: its name and channel count (none when not known,
+ * as for a provider's film categories); [selected] marks the one shown.
+ */
 @Composable
 fun CategoryRow(
     name: String,
-    count: Int,
+    count: Int?,
     selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -499,11 +502,13 @@ fun CategoryRow(
                 fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Normal
             )
         )
-        Spacer(Modifier.width(10.dp))
-        BasicText(
-            count.toString(),
-            style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = 17.sp)
-        )
+        if (count != null) {
+            Spacer(Modifier.width(10.dp))
+            BasicText(
+                count.toString(),
+                style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = 17.sp)
+            )
+        }
     }
 }
 

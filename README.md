@@ -559,7 +559,7 @@ is assumed, and a whole `get.php` link pasted there signs in on its own. The acc
 playlist link (`http://server:port/get.php?username=…&password=…&type=m3u_plus&output=ts`), so from
 then on it is a playlist like any other: it can be put in use, refreshed, renamed or deleted.
 
-- **Live channels only.** The channels are read through the panel's player interface
+- **Live channels in the channel list.** The channels are read through the panel's player interface
   (`player_api.php`), which lists the live channels apart from the films and series. The panel's M3U
   playlist lists every film and every episode as a channel too, which makes a large account's
   playlist many times the size, too much for some TV boxes, and fills the channel list with things
@@ -585,6 +585,49 @@ then on it is a playlist like any other: it can be put in use, refreshed, rename
   subscription ended on a date, the provider stopped the account (*Banned*, *Disabled*), the server
   could not be reached, there is no TV service at that address (often a missing `:8080`), or the
   account has no live channels. A refresh that fails this way keeps the channels there are.
+
+### Films and series (Movies, Series)
+
+An account with a provider also has its films and series. They are not channels, and they get a
+place of their own: **Movies** and **Series**, under Settings in the rail at the left of the TV's
+channel list (◀ from the categories, then ▼), and first in the phone's row of categories. Only a
+playlist that is an account (signed in, or a `get.php` link) has them.
+
+- **Browse.** The provider's categories at the left (a row of chips on a phone), the films or
+  series of the one picked as posters, and **Continue watching** first once something has been
+  started. The search field goes through the whole catalogue, ignoring case and accents. Movies and
+  Series switch with one press at the top; Back returns to live TV.
+- **One category at a time.** A large account lists tens of thousands of films, tens of megabytes
+  at once, too slow over a weak line and too large for some TV boxes. So a category is read when it
+  is opened and kept for three hours; a search reads the whole list as it arrives, keeping only what
+  matches (at most 300). Films and episodes the provider marks as adult are left out.
+- **A film's page**: poster, year, length, rating, genre, plot, director and cast, and **Play**, or
+  **Resume from 12:34** and **Play from the start** once it was watched for more than 30 s.
+  **Remove from Continue watching** takes it off that list.
+- **A series' page**: its seasons, and each season's episodes, with how much of each was watched.
+  It opens on the episode to watch next: the one stopped in, or the one after the last finished.
+  An episode plays on into the next, across seasons.
+- **The player** has Media3's own controls, for the remote and for touch: any arrow or OK shows
+  them; play and pause, the time bar (◀ ▶ on it move 10 s), 10 s back and 30 s forward, previous
+  and next episode, and the choice of sound and subtitles. Back leaves the film. On a phone it turns
+  the screen sideways.
+- **Quick to start and to seek.** A film starts once 1 s is in, as a seek does; the last 15 s stay
+  in memory, so 10 s back is instant; a seek lands on a keyframe within 2 s, with no decoding up to
+  the exact frame; files without an index (MPEG-TS) can be seeked in by their bitrate. Its sound in
+  the device's own language comes first. The TV's refresh rate follows the film's frame rate, as for
+  channels (Preferences): a 24 fps film on a TV left at 60 Hz judders.
+- **One screen at a time.** Live TV is stopped, not paused, when Movies or Series opens: a paused
+  live stream keeps its connection to the provider, and an account that allows one screen would
+  then refuse the film. The channel is tuned again on the way back. The film player has its own
+  player, built when a film starts and released when it is left, so the two never hold a decoder at
+  once.
+- **Where it got to** is saved every 10 s, on pause and on leaving, in a file of its own
+  (`watch_progress.json`), for the last 300 films and episodes, apart for each playlist; deleting a
+  playlist deletes its history. The last 5 % (at least 30 s) counts as watched: the credits.
+- **When it does not play**, the player says why in plain words (the provider does not have it,
+  refused it, the connection was lost, the device cannot play the format), with **Try again** and
+  **Back**, and Diagnostics has the details. A panel that sends a film's `.mp4` address on to an HLS
+  stream is noticed: the film is opened again as HLS.
 
 ### Adding channels from a phone
 
@@ -944,7 +987,11 @@ python3 tools/mock_xtream_server.py
 
 Sign in with **Sign in with user name and password**: the playlist's screen says *Subscription
 active until …* with one screen at a time, TV has the live channels without the panel's films and
-series, and the guide loads with nothing to set. A wrong password is refused, in those words, and
+series, and the guide loads with nothing to set. **Movies** has the Blender Foundation's open films
+in three categories, as MP4 files to seek in, and under *Test cases* one sent on to HLS from its
+`.mp4` address; **Series** has *Open Movie Shorts*, two seasons of them. Watch a film for a minute,
+go Back: *Resume from …* and Continue watching; play an episode to its end: the next starts, and the
+series opens on it next time. A wrong password is refused, in those words, and
 nothing is saved. The account allows one screen, as most subscriptions do: change channel quickly,
 and the panel may still count the channel just left and refuse the next one (HTTP 403) for a moment;
 FluxTV tries it again by itself, and the Diagnostics history shows the refusal. `--expires-in-days -1`
@@ -973,7 +1020,8 @@ XTREAM_MOCK_URL=http://127.0.0.1:18080 XTREAM_MOCK_EXPIRED_URL=http://127.0.0.1:
 ```
 app/src/main/java/com/fluxtv/app/
 ├─ data/            M3U parsing, settings (DataStore), JSON cache, repository, programme guide (XMLTV),
-│                   and xtream/: signing in to a provider's Xtream Codes panel, its live channels
+│                   and xtream/: signing in to a provider's Xtream Codes panel, its live channels,
+│                   films and series; library/: how far each film and episode was watched
 ├─ playback/        ExoPlayer setup, recovery, error mapping, network & frame-rate, volume levelling,
 │                   diagnostics
 ├─ setup/           the phone page behind the QR code (a small web server, during setup only)
@@ -983,6 +1031,7 @@ app/src/main/java/com/fluxtv/app/
 │  │                tablet layout
 │  ├─ admin/        PIN gate + playlists (QR code, saved list) / channels / preferences / diagnostics /
 │  │                updates
+│  ├─ library/      Movies and Series: the poster grid, a film's and a series' page, the film player
 │  ├─ components/   large-type, high-contrast, focusable TV widgets
 │  └─ AppViewModel  the Easy Mode state machine (STARTING → WATCHING ⇄ CHANNEL LIST)
 ├─ update/          FluxTV's own updates: release description, download, checks, when and how to

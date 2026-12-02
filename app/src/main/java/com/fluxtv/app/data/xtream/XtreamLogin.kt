@@ -52,13 +52,26 @@ class XtreamLogin private constructor(
      * A live channel's address, as the panel's own get.php writes it: /live/user/password/id.ext. The
      * user name and password go in as they are; only characters an address cannot carry are encoded.
      */
-    fun liveUrl(streamId: String, extension: String): String = server.newBuilder()
-        .addPathSegment("live")
+    fun liveUrl(streamId: String, extension: String): String = streamUrl("live", streamId, extension)
+
+    /** A film's address: /movie/user/password/id.ext, [extension] being its file type ("mp4", "mkv"). */
+    fun movieUrl(streamId: String, extension: String?): String = streamUrl("movie", streamId, fileType(extension))
+
+    /** An episode's address: /series/user/password/id.ext. */
+    fun episodeUrl(episodeId: String, extension: String?): String = streamUrl("series", episodeId, fileType(extension))
+
+    private fun streamUrl(kind: String, id: String, extension: String): String = server.newBuilder()
+        .addPathSegment(kind)
         .addPathSegment(username)
         .addPathSegment(password)
-        .addPathSegment("$streamId.$extension")
+        .addPathSegment("$id.$extension")
         .build()
         .toString()
+
+    /** A file type as a panel gives it, or "mp4" when it gives none or something that is not one. */
+    private fun fileType(extension: String?): String =
+        extension?.trim()?.removePrefix(".")?.lowercase()?.takeIf { it.isNotEmpty() && it.length <= 8 && it.all(Char::isLetterOrDigit) }
+            ?: "mp4"
 
     /** The server as Settings shows it: "http://provider.example:8080", without the account. */
     val serverLabel: String get() = server.toString().removeSuffix("/")
