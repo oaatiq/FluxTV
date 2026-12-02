@@ -44,6 +44,8 @@ import kotlin.concurrent.thread
  */
 class PhoneSetupServer(
     private val tvName: String,
+    /** What the page calls the device it sends to: "TV", or "device" for a phone or tablet. */
+    private val device: String = "TV",
     private val status: () -> AddStatus?,
     private val submit: (link: String, name: String) -> Boolean,
     private val signInProblem: (server: String, username: String, password: String) -> String
@@ -126,7 +128,7 @@ class PhoneSetupServer(
             client.soTimeout = READ_TIMEOUT_MS
             val input = client.getInputStream().buffered()
             val response = when (val request = read(input)) {
-                null -> Response(400, page(null, "<p>The TV did not understand the phone's request.</p>"))
+                null -> Response(400, page(null, "<p>The $device did not understand the phone's request.</p>"))
                 else -> route(request)
             }
             write(client.getOutputStream(), response)
@@ -179,7 +181,7 @@ class PhoneSetupServer(
 
     private fun route(request: Request): Response {
         val segments = request.path.trim('/').split('/')
-        if (!sameToken(segments[0])) return Response(404, page(null, EXPIRED, showTv = false))
+        if (!sameToken(segments[0])) return Response(404, page(null, expired(), showTv = false))
         val home = "/$token"
         return when (segments.getOrNull(1).orEmpty()) {
             "" -> Response(200, page(null, form()))
@@ -229,8 +231,8 @@ class PhoneSetupServer(
             page(
                 box(
                     "Checking the playlist…",
-                    if (lastSignIn != null) "The TV is signing in and loading the channels. A large account can take a minute or two."
-                    else "The TV is opening the link to see that it works. A large playlist can take a minute or two.",
+                    if (lastSignIn != null) "The $device is signing in and loading the channels. A large account can take a minute or two."
+                    else "The $device is opening the link to see that it works. A large playlist can take a minute or two.",
                     style = ""
                 ),
                 "",
@@ -243,8 +245,8 @@ class PhoneSetupServer(
                 page(
                     box(
                         "Done",
-                        "The TV now shows ${channels(s.count)} from “${esc(s.name)}”. " +
-                            "You can put your phone away: the TV works without it.",
+                        "The $device now shows ${channels(s.count)} from “${esc(s.name)}”. " +
+                            "You can put your phone away: the $device works without it.",
                         style = "ok"
                     ),
                     ANOTHER
@@ -252,9 +254,9 @@ class PhoneSetupServer(
             } else {
                 page(
                     box(
-                        "Saved on the TV",
-                        "“${esc(s.name)}” (${channels(s.count)}) is saved on the TV, but not in use yet. " +
-                            "To watch it, choose <strong>Use this playlist</strong> on the TV.",
+                        "Saved on the $device",
+                        "“${esc(s.name)}” (${channels(s.count)}) is saved on the $device, but not in use yet. " +
+                            "To watch it, choose <strong>Use this playlist</strong> on the $device.",
                         style = "ok"
                     ),
                     ANOTHER
@@ -263,7 +265,7 @@ class PhoneSetupServer(
         )
         is AddStatus.AlreadySaved -> Response(
             200,
-            page(box("Already on the TV", "This TV already has this playlist, saved as “${esc(s.name)}”.", "ok"), ANOTHER)
+            page(box("Already on the $device", "This $device already has this playlist, saved as “${esc(s.name)}”.", "ok"), ANOTHER)
         )
         is AddStatus.Failed -> Response(200, page(failed(s.message), lastSignIn?.let { signInForm(it) } ?: form(lastLink, lastName)))
     }
@@ -309,7 +311,7 @@ class PhoneSetupServer(
     """
 
     private fun tvBlock() = "<p class=\"tv\">Sending to <strong>${esc(tvName)}</strong><br>" +
-        "TV code <strong>$tvCode</strong>: the TV screen shows the same code.</p>"
+        "${device.replaceFirstChar { it.uppercase() }} code <strong>$tvCode</strong>: the $device's screen shows the same code.</p>"
 
     private fun form(link: String = "", name: String = ""): String = """
         <form method="post" action="/$token/send" accept-charset="utf-8">
@@ -318,8 +320,8 @@ class PhoneSetupServer(
         <p class="hint">Paste the M3U link from your TV provider.</p>
         <label for="name">Name <span class="opt">(optional)</span></label>
         <input id="name" name="name" maxlength="$MAX_NAME_LENGTH" autocomplete="off" placeholder="For example: Sports package" value="${esc(name)}">
-        <p class="hint">Shown only in the TV's Settings, to tell playlists apart.</p>
-        <button type="submit">Send to TV</button>
+        <p class="hint">Shown only in the ${device}'s Settings, to tell playlists apart.</p>
+        <button type="submit">Send to ${device.replaceFirstChar { it.uppercase() }}</button>
         </form>
         <p class="switch">Did your provider give you a server address, user name and password instead?
         <a href="/$token/signin">Sign in with them</a></p>
@@ -336,15 +338,19 @@ class PhoneSetupServer(
         <input id="password" name="password" type="password" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" required value="${esc(sent?.password.orEmpty())}">
         <label for="name">Name <span class="opt">(optional)</span></label>
         <input id="name" name="name" maxlength="$MAX_NAME_LENGTH" autocomplete="off" placeholder="For example: Sports package" value="${esc(sent?.name.orEmpty())}">
-        <p class="hint">Shown only in the TV's Settings, to tell playlists apart.</p>
-        <button type="submit">Send to TV</button>
+        <p class="hint">Shown only in the ${device}'s Settings, to tell playlists apart.</p>
+        <button type="submit">Send to ${device.replaceFirstChar { it.uppercase() }}</button>
         </form>
-        <p class="hint">These are the details a provider gives for apps, sometimes called an Xtream Codes login. The TV loads the live channels and their programme guide.</p>
+        <p class="hint">These are the details a provider gives for apps, sometimes called an Xtream Codes login. The $device loads the live channels and their programme guide.</p>
         <p class="switch">Got a playlist link instead? <a href="/$token">Paste the link</a></p>
     """.trimIndent()
 
+    private fun expired() = "<div class=\"status bad\"><h2>This link no longer works</h2>" +
+        "<p>Phone setup ends when the $device leaves its screen. On the $device, choose " +
+        "<strong>Add channels using ${if (device == "TV") "your phone" else "another phone"}</strong> again and scan the new code.</p></div>"
+
     private fun failed(message: String) =
-        box("Not added", "${esc(message)} Nothing on the TV was changed.", style = "bad")
+        box("Not added", "${esc(message)} Nothing on the $device was changed.", style = "bad")
 
     private fun box(title: String, html: String, style: String) =
         "<div class=\"status $style\"><h2>$title</h2><p>$html</p></div>"
@@ -363,10 +369,6 @@ class PhoneSetupServer(
         /** A playlist link with its user name and password runs to a few hundred characters. */
         const val MAX_BODY_BYTES = 16 * 1024
         const val MAX_NAME_LENGTH = 60
-
-        const val EXPIRED = "<div class=\"status bad\"><h2>This link no longer works</h2>" +
-            "<p>Phone setup ends when the TV leaves its screen. On the TV, choose " +
-            "<strong>Add channels using your phone</strong> again and scan the new code.</p></div>"
 
         const val ANOTHER = "<p><a href=\"./\">Add another playlist</a></p>"
 

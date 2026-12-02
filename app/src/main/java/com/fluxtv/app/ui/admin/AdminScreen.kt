@@ -7,7 +7,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -123,7 +126,8 @@ internal enum class AdminSection {
  *
  * On a phone, the same screens are worked by touch: buttons wrap onto more lines where the screen is
  * narrow, each screen has a Back button at the top, and what only a TV does (starting when it turns
- * on, refresh-rate matching, adding channels from another phone) is left out.
+ * on, refresh-rate matching) is left out. Another phone can still send a playlist link or a sign-in to
+ * this one by its QR code, as it does to a TV.
  */
 @Composable
 fun AdminScreen(state: UiState, vm: AppViewModel, onExitApp: () -> Unit) {
@@ -472,10 +476,12 @@ private fun PlaylistsSection(
             style = TextStyle(color = FluxMuted, fontSize = 18.sp)
         )
         if (touch) {
-            // This is the phone: the link is pasted here, with no QR code to scan.
+            // This is the phone: the link is pasted or the sign-in typed here, or sent from another
+            // phone (to a tablet, say) by the QR code, as on a TV.
             ButtonRow {
                 FluxButton("Add a playlist link") { onAddByTyping() }
                 FluxButton(SIGN_IN_TITLE) { onSignIn() }
+                FluxButton("Add channels from another phone") { onAddByPhone() }
             }
         } else {
             ButtonRow {
@@ -912,8 +918,10 @@ private fun AddByTypingSection(state: UiState, vm: AppViewModel) {
 }
 
 /**
- * The QR code a phone scans to send a playlist link to the TV. The phone page answers only while this
- * screen is open (and for 15 minutes at most): leaving it ends the setup session.
+ * The QR code a phone scans to send a playlist link or a sign-in to this device: a TV, or a phone or
+ * tablet that another phone sends it to. The phone page answers only while this screen is open (and
+ * for 15 minutes at most): leaving it ends the setup session. On a TV the code stands beside the
+ * steps; on a touch screen above them, which fits a narrow screen.
  */
 @Composable
 private fun PhoneSetupSection(state: UiState, vm: AppViewModel, onDone: () -> Unit) {
@@ -921,15 +929,18 @@ private fun PhoneSetupSection(state: UiState, vm: AppViewModel, onDone: () -> Un
         vm.startPhoneSetup()
         onDispose { vm.stopPhoneSetup() }
     }
+    val touch = LocalTouchUi.current
+    val device = if (touch) "device" else "TV"
     val done = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { done.requestFocus() } }
+    LaunchedEffect(Unit) { if (!touch) runCatching { done.requestFocus() } }
     val setup = state.phoneSetup
     val address = setup?.address?.takeIf { !setup.ended }
     val muted = TextStyle(color = FluxMuted, fontSize = 18.sp)
+    val restart: () -> Unit = { vm.startPhoneSetup(); if (!touch) runCatching { done.requestFocus() } }
 
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+    val code: @Composable (Modifier) -> Unit = { modifier ->
         Box(
-            Modifier.size(300.dp).clip(RoundedCornerShape(12.dp)).background(if (address != null) Color.White else FluxSurface),
+            modifier.clip(RoundedCornerShape(12.dp)).background(if (address != null) Color.White else FluxSurface),
             contentAlignment = Alignment.Center
         ) {
             if (address != null) {
@@ -946,49 +957,66 @@ private fun PhoneSetupSection(state: UiState, vm: AppViewModel, onDone: () -> Un
                 )
             }
         }
+    }
+    val steps: @Composable ColumnScope.() -> Unit = {
+        SectionTitle(if (touch) "Add channels from another phone" else "Add channels using your phone")
+        when {
+            setup == null || setup.starting -> BasicText("Preparing the code…", style = muted)
+            setup.ended -> {
+                BasicText("Phone setup has ended. Start again for a new code.", style = muted)
+                FluxButton("Start again", onClick = restart)
+            }
+            address == null -> {
+                BasicText(
+                    "This $device is not connected to a network, so a phone cannot reach it. " +
+                        if (touch) "Connect it to your Wi-Fi, then try again."
+                        else "Connect the TV to your Wi-Fi or network cable, then try again.",
+                    style = muted
+                )
+                FluxButton("Try again", onClick = restart)
+            }
+            else -> {
+                BasicText(
+                    if (touch) "Scan with the other phone to add channels." else "Scan with your phone to add channels.",
+                    style = TextStyle(color = FluxOnSurface, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                )
+                BasicText(
+                    "1. Point the phone's camera at the code and open the page it finds.\n" +
+                        "2. Paste the playlist link, or sign in with your provider's server, user name and password, " +
+                        "and press Send to ${device.replaceFirstChar { it.uppercase() }}.",
+                    style = TextStyle(color = FluxOnSurface, fontSize = 20.sp)
+                )
+                BasicText("The phone must be on the same Wi-Fi network as this $device.", style = muted)
+                BasicText(
+                    "This $device: ${setup.tvName}   •   code ${setup.tvCode}",
+                    style = TextStyle(color = FluxOnSurface, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                )
+                if (state.addStatus == null) BasicText("Waiting for the phone…", style = TextStyle(color = FluxAccent, fontSize = 20.sp))
+            }
+        }
+        AddStatusCard(state, vm)
+        FluxButton("Done", focusRequester = done) { onDone() }
+        if (address != null) {
+            BasicText("No camera? Type this address in the phone's browser: $address", style = TextStyle(color = FluxMuted, fontSize = 15.sp))
+        }
+    }
+
+    if (touch) {
         Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            SectionTitle("Add channels using your phone")
-            when {
-                setup == null || setup.starting -> BasicText("Preparing the code…", style = muted)
-                setup.ended -> {
-                    BasicText("Phone setup has ended. Start again for a new code.", style = muted)
-                    FluxButton("Start again") { vm.startPhoneSetup(); runCatching { done.requestFocus() } }
-                }
-                address == null -> {
-                    BasicText(
-                        "This TV is not connected to a network, so a phone cannot reach it. " +
-                            "Connect the TV to your Wi-Fi or network cable, then try again.",
-                        style = muted
-                    )
-                    FluxButton("Try again") { vm.startPhoneSetup(); runCatching { done.requestFocus() } }
-                }
-                else -> {
-                    BasicText(
-                        "Scan with your phone to add channels.",
-                        style = TextStyle(color = FluxOnSurface, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    )
-                    BasicText(
-                        "1. Point your phone's camera at the code and open the page it finds.\n" +
-                            "2. Paste the playlist link, or sign in with your provider's user name and password, " +
-                            "and press Send to TV.",
-                        style = TextStyle(color = FluxOnSurface, fontSize = 20.sp)
-                    )
-                    BasicText("The phone must be on the same Wi-Fi network as this TV.", style = muted)
-                    BasicText(
-                        "This TV: ${setup.tvName}   •   code ${setup.tvCode}",
-                        style = TextStyle(color = FluxOnSurface, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                    )
-                    if (state.addStatus == null) BasicText("Waiting for your phone…", style = TextStyle(color = FluxAccent, fontSize = 20.sp))
-                }
-            }
-            AddStatusCard(state, vm)
-            FluxButton("Done", focusRequester = done) { onDone() }
-            if (address != null) {
-                BasicText("No camera? Type this address in the phone's browser: $address", style = TextStyle(color = FluxMuted, fontSize = 15.sp))
-            }
+            code(Modifier.widthIn(max = 300.dp).fillMaxWidth().aspectRatio(1f).align(Alignment.CenterHorizontally))
+            steps()
+        }
+    } else {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+            code(Modifier.size(300.dp))
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                content = steps
+            )
         }
     }
 }

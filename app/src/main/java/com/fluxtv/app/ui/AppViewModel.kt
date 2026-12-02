@@ -1152,6 +1152,7 @@ class AppViewModel(
         val tvName = tvDisplayName(app)
         val server = PhoneSetupServer(
             tvName = tvName,
+            device = if (container.isTelevision) "TV" else "device",
             status = { _state.value.addStatus },
             submit = { link, name -> startAdd(link, name, "url", fromPhone = true) },
             signInProblem = { server, username, password -> signInFormProblem(server, username, password) }
