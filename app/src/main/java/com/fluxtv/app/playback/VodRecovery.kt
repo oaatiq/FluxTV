@@ -13,6 +13,16 @@ import kotlin.math.abs
  * A film the provider does not have or will not give, or one this device cannot play, is not tried
  * again: the error screen says so.
  *
+ * Once those tries are used up, the error screen shows, and the film goes on trying in the background,
+ * once every [HEAL_ROUND_MS] and at once when the network is back, for as long as it is on screen
+ * ([healsFrom]), as live TV's channels do: a router that lost the internet for a few minutes left the
+ * film on its error screen for good, and so did a provider still counting the connection the Wi-Fi
+ * had dropped, which refuses a one-screen account the film's new one until it lets the old one go.
+ *
+ * A film that stops to load says why after [STALL_NOTICE_MS], rather than a spinner with no words for
+ * as long as the loads take to fail, which can be minutes without the internet; one that has filled
+ * no further for [STALL_RECONNECT_MS] is reconnected, as a try ([stuckAfter]).
+ *
  * A film that comes to its end well before its length ([endedEarly]) was cut off: a panel that sends
  * it without saying its size, then closes the connection, makes the player see the end of the file.
  * It is started again where it stopped, the same way, rather than counted as watched and left.
@@ -37,6 +47,26 @@ object VodRecovery {
     /** A film that ends again within this of where it ended before ends there: its length is wrong. */
     const val SAME_END_MS = 3_000L
 
+    /** The pause between background tries once the error screen shows, as live TV's healing rounds. */
+    const val HEAL_ROUND_MS = 30_000L
+
+    /**
+     * The pause between background tries for a provider that refuses the account for now: each try
+     * costs the film's request and the ones [VodLoadErrorPolicy] adds to it, and a panel counting
+     * connections takes many in a row for one more screen.
+     */
+    const val REFUSED_HEAL_ROUND_MS = 60_000L
+
+    /** Stopped to load this long, on screen, the film says why. */
+    const val STALL_NOTICE_MS = 8_000L
+
+    /** How often a stall is looked at after that, and how much fuller it must be to count as filling. */
+    const val STALL_CHECK_MS = 10_000L
+    const val STALL_REFILL_MIN_MS = 500L
+
+    /** Stopped to load this long without filling up, the film is reconnected (a try). */
+    const val STALL_RECONNECT_MS = 28_000L
+
     /** 2, 4, 8, 15, 15 and 15 s. */
     fun newPolicy() = RecoveryPolicy(maxAttempts = MAX_ATTEMPTS, baseDelayMs = 2_000L, maxDelayMs = 15_000L)
 
@@ -55,6 +85,30 @@ object VodRecovery {
             httpStatus == 408 || (httpStatus != null && httpStatus >= 500 && httpStatus !in ErrorMapper.REFUSED_STATUSES)
         else -> false
     }
+
+    /**
+     * Whether a film that failed with [errorCode] (and HTTP [httpStatus]) once the quick tries are
+     * used up, or at once for a refusal, is tried again in the background: what passes by itself.
+     * The connection or the server failing ([recoversFrom]), and a provider busy with the account
+     * ([VodLoadErrorPolicy.BUSY_STATUSES]: one screen still counted, too many requests). Not a film
+     * the provider does not have (404, 410), an account it will not serve (401, 402), nor anything
+     * this device cannot play.
+     */
+    fun healsFrom(errorCode: Int, httpStatus: Int?): Boolean =
+        recoversFrom(errorCode, httpStatus) ||
+            (errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && httpStatus in VodLoadErrorPolicy.BUSY_STATUSES)
+
+    /** The pause before the next background try after HTTP [httpStatus] (null: none). */
+    fun healRoundMs(httpStatus: Int?): Long =
+        if (httpStatus in VodLoadErrorPolicy.BUSY_STATUSES) REFUSED_HEAL_ROUND_MS else HEAL_ROUND_MS
+
+    /**
+     * How long a stall has gone without filling up, at a look [windowMs] after the one before, in which
+     * the buffer grew by [filledMs]; [stuckBeforeMs] at that one. Back to 0 while it fills: the line is
+     * only slow, and the film is waited for. At [STALL_RECONNECT_MS] it is reconnected.
+     */
+    fun stuckAfter(stuckBeforeMs: Long, filledMs: Long, windowMs: Long): Long =
+        if (filledMs >= STALL_REFILL_MIN_MS) 0L else stuckBeforeMs + windowMs
 
     /**
      * Whether a film or an episode that came to its end at [positionMs] stopped before it: more than

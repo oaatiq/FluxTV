@@ -30,9 +30,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.fluxtv.app.data.guide.Guide
 import com.fluxtv.app.data.model.Channel
+import com.fluxtv.app.ui.components.NetworkImage
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
@@ -144,7 +144,7 @@ fun ChannelInfoBanner(channel: Channel, guide: Guide) {
             )
             Spacer(Modifier.width(20.dp))
             if (!logoUrl.isNullOrBlank()) {
-                AsyncImage(model = logoUrl, contentDescription = null, modifier = Modifier.size(64.dp))
+                NetworkImage(model = logoUrl, modifier = Modifier.size(64.dp))
                 Spacer(Modifier.width(20.dp))
             }
             // As wide as its widest line, so the progress bar can span the lines above it.

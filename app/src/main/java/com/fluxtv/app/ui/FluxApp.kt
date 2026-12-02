@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fluxtv.app.ui.admin.AdminScreen
+import com.fluxtv.app.ui.components.LocalNetworkReturns
 import com.fluxtv.app.ui.easymode.EasyModeScreen
 import com.fluxtv.app.ui.easymode.TouchEasyModeScreen
 import com.fluxtv.app.ui.library.LibraryScreen
@@ -42,7 +43,8 @@ fun FluxApp(
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val updates by vm.updates.collectAsStateWithLifecycle()
-    CompositionLocalProvider(LocalTouchUi provides touchUi) {
+    val networkReturns by vm.networkReturns.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalTouchUi provides touchUi, LocalNetworkReturns provides networkReturns) {
         FluxTheme {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 val textScale = state.settings.textSizePercent / 100f

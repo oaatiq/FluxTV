@@ -87,4 +87,61 @@ class VodRecoveryTest {
         // Further on than the last time: the connection was cut off again, after playing on.
         assertTrue(VodRecovery.endedEarly(positionMs = 5_700_000L, durationMs = length, previousEndMs = 5_400_000L))
     }
+
+    @Test
+    fun whatPassesByItselfGoesOnBeingTriedInTheBackground() {
+        for (code in listOf(
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_TIMEOUT
+        )) {
+            assertTrue("$code", VodRecovery.healsFrom(code, null))
+        }
+        // The server failing, and a provider still counting the screen the Wi-Fi dropped.
+        for (status in listOf(408, 500, 503, 403, 429, 458, 509)) {
+            assertTrue("HTTP $status", VodRecovery.healsFrom(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, status))
+        }
+    }
+
+    @Test
+    fun aMissingFilmOrAnAccountNotServedIsNotTriedInTheBackground() {
+        for (status in listOf(401, 402, 404, 410)) {
+            assertFalse("HTTP $status", VodRecovery.healsFrom(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, status))
+        }
+        for (code in listOf(
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND
+        )) {
+            assertFalse("$code", VodRecovery.healsFrom(code, null))
+        }
+    }
+
+    @Test
+    fun aProviderRefusingTheAccountIsAskedLessOften() {
+        assertEquals(VodRecovery.HEAL_ROUND_MS, VodRecovery.healRoundMs(null))
+        assertEquals(VodRecovery.HEAL_ROUND_MS, VodRecovery.healRoundMs(503))
+        for (status in listOf(403, 429, 458, 509)) {
+            assertEquals("HTTP $status", VodRecovery.REFUSED_HEAL_ROUND_MS, VodRecovery.healRoundMs(status))
+        }
+    }
+
+    @Test
+    fun aStallThatFillsUpIsWaitedForAndOneThatDoesNotIsReconnected() {
+        // Stuck from the start: said at 8 s, reconnected at the look 28 s in.
+        var stuck = VodRecovery.stuckAfter(0, filledMs = 0, windowMs = VodRecovery.STALL_NOTICE_MS)
+        assertEquals(8_000L, stuck)
+        stuck = VodRecovery.stuckAfter(stuck, filledMs = 100, windowMs = VodRecovery.STALL_CHECK_MS)
+        assertTrue(stuck < VodRecovery.STALL_RECONNECT_MS)
+        stuck = VodRecovery.stuckAfter(stuck, filledMs = 0, windowMs = VodRecovery.STALL_CHECK_MS)
+        assertTrue(stuck >= VodRecovery.STALL_RECONNECT_MS)
+        // A slow line that fills a little at each look is never reconnected.
+        var slow = 0L
+        repeat(20) {
+            slow = VodRecovery.stuckAfter(slow, filledMs = 600, windowMs = VodRecovery.STALL_CHECK_MS)
+            assertEquals(0L, slow)
+        }
+    }
 }

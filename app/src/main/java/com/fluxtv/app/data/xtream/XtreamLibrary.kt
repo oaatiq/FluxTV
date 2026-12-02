@@ -90,6 +90,12 @@ enum class LibraryProblem {
     /** No connection to the server, or no answer in time. */
     UNREACHABLE,
 
+    /**
+     * The server answered that it cannot serve for now: an error of its own (5xx), too many requests
+     * (429), or no answer in time on its side (408). It passes, unlike [NOT_OFFERED].
+     */
+    BUSY,
+
     /** The server does not offer films or series to apps: an error, or an answer that is not a panel's. */
     NOT_OFFERED,
 
@@ -335,10 +341,7 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         LibraryResult.Failed(LibraryProblem.NOT_OFFERED, "list is not JSON")
     }
 
-    private fun <T> failedStatus(code: Int): LibraryResult<T> = LibraryResult.Failed(
-        if (code == 401 || code == 403) LibraryProblem.REFUSED else LibraryProblem.NOT_OFFERED,
-        "HTTP $code"
-    )
+    private fun <T> failedStatus(code: Int): LibraryResult<T> = LibraryResult.Failed(problemOf(code), "HTTP $code")
 
     private fun <T, R> LibraryResult<T>.map(f: (T) -> R): LibraryResult<R> = when (this) {
         is LibraryResult.Ok -> LibraryResult.Ok(f(value))
@@ -362,6 +365,17 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
 
         /** What a search for [query] looks for in names: [fold]ed, without spaces around it. */
         fun searchKey(query: String): String = fold(query.trim())
+
+        /**
+         * Why an HTTP [code] keeps the catalogue from being read. A server failing for a moment (a
+         * provider's overloaded server, the 52x of the service in front of it) used to read as one
+         * that offers no films at all, and was never asked again.
+         */
+        fun problemOf(code: Int): LibraryProblem = when {
+            code == 401 || code == 403 -> LibraryProblem.REFUSED
+            code == 408 || code == 429 || code == 458 || code >= 500 -> LibraryProblem.BUSY
+            else -> LibraryProblem.NOT_OFFERED
+        }
 
         /** Whether [item] is found by a search for [key] (a [searchKey]). */
         fun matches(item: LibraryItem, key: String): Boolean = fold(item.name).contains(key)

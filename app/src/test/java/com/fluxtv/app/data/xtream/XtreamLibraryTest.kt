@@ -92,6 +92,21 @@ class XtreamLibraryTest {
         assertEquals(LibraryProblem.UNREACHABLE, problem(library.categories(gone, LibraryKind.MOVIES)))
     }
 
+    @Test
+    fun aServerFailingForAMomentIsBusyNotOfferingNothing() {
+        answers["get_vod_categories"] = { MockResponse().setResponseCode(503) }
+        assertEquals(LibraryProblem.BUSY, problem(library.categories(login(), LibraryKind.MOVIES)))
+        answers["get_vod_streams"] = { MockResponse().setResponseCode(502) }
+        assertEquals(LibraryProblem.BUSY, problem(library.items(login(), LibraryKind.MOVIES, "1")))
+        for (code in listOf(408, 429, 458, 500, 504, 509, 520, 522)) {
+            assertEquals("HTTP $code", LibraryProblem.BUSY, XtreamLibrary.problemOf(code))
+        }
+        assertEquals(LibraryProblem.REFUSED, XtreamLibrary.problemOf(401))
+        assertEquals(LibraryProblem.REFUSED, XtreamLibrary.problemOf(403))
+        assertEquals(LibraryProblem.NOT_OFFERED, XtreamLibrary.problemOf(404))
+        assertEquals(LibraryProblem.NOT_OFFERED, XtreamLibrary.problemOf(400))
+    }
+
     // ---- lists ----
 
     @Test

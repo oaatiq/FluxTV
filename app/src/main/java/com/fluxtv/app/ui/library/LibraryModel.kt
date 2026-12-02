@@ -15,6 +15,7 @@ import com.fluxtv.app.data.xtream.MovieDetails
 import com.fluxtv.app.data.xtream.SeriesDetails
 import com.fluxtv.app.data.xtream.XtreamLibrary
 import com.fluxtv.app.data.xtream.XtreamLogin
+import com.fluxtv.app.playback.NetworkStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -24,15 +25,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Something read from the provider: still on its way, there, or not to be had, with why. */
 sealed interface Load<out T> {
     data object Loading : Load<Nothing>
     data class Done<T>(val value: T) : Load<T>
-    data class Failed(val message: String) : Load<Nothing>
+    /**
+     * [healing]: what failed passes by itself (no connection, the provider's server busy), and it is
+     * being tried again without anyone pressing anything; it shows the moment it comes.
+     */
+    data class Failed(val message: String, val healing: Boolean = false) : Load<Nothing>
 }
 
 /**
@@ -111,6 +118,11 @@ data class LibraryUiState(
  * requests at once ([CallCanceller]). A search that only adds to the words of one that found
  * everything there was is looked for in what that one found, without the provider: typing a title
  * letter by letter read the whole catalogue again at each pause.
+ *
+ * A read that fails for a reason that passes (no connection, the Wi-Fi gone for a moment, the
+ * provider's server busy) is tried again by itself, as live TV's channels are ([healing]): a Wi-Fi
+ * that dropped used to leave "could not be reached" on screen, and a series' page with no episodes
+ * and nothing to press, until someone went back and in again.
  */
 class LibraryModel(
     private val library: XtreamLibrary,
@@ -118,6 +130,12 @@ class LibraryModel(
     private val scope: CoroutineScope,
     /** Apps get 192 MB of heap or less here: the catalogue kept is smaller, and let go as a film starts. */
     private val lowMemory: Boolean = false,
+    /** Whether Android reports a network ([com.fluxtv.app.playback.NetworkMonitor.status]). */
+    private val network: StateFlow<NetworkStatus>,
+    /** Goes up each time the network comes back ([com.fluxtv.app.playback.NetworkMonitor.returns]). */
+    private val networkReturns: StateFlow<Int>,
+    /** Whether FluxTV is on screen: a read that failed is only tried again while it is. */
+    private val onScreen: StateFlow<Boolean>,
     private val log: (String) -> Unit
 ) {
     private val _state = MutableStateFlow(LibraryUiState())
@@ -176,6 +194,7 @@ class LibraryModel(
         if (st.kind == kind) return
         detailJob?.cancel()
         searchJob?.cancel()
+        itemsJob?.cancel()
         _state.value = LibraryUiState(kind = kind, playlistId = st.playlistId)
         loadCategories()
     }
@@ -204,9 +223,15 @@ class LibraryModel(
         val kind = _state.value.kind
         val account = login ?: return
         categoriesJob?.cancel()
+        itemsJob?.cancel()
         _state.update { it.copy(categories = Load.Loading, items = Load.Loading) }
         categoriesJob = scope.launch {
-            val result = cached("cat|${kind.name}", keep = true) { calls -> library.categories(account, kind, userAgent, calls) }
+            val result = healing(
+                "the ${noun(kind)} categories",
+                failing = { failed ->
+                    if (_state.value.kind == kind) _state.update { it.copy(categories = failed, items = failed) }
+                }
+            ) { cached("cat|${kind.name}", keep = true) { calls -> library.categories(account, kind, userAgent, calls) } }
             if (_state.value.kind != kind) return@launch
             when (result) {
                 is LibraryResult.Ok -> {
@@ -237,7 +262,12 @@ class LibraryModel(
         }
         _state.update { it.copy(categoryKey = key, items = Load.Loading) }
         itemsJob = scope.launch {
-            val result = cached("items|${kind.name}|$key") { calls -> library.items(account, kind, key, userAgent, calls) }
+            val result = healing(
+                "a ${noun(kind)} category",
+                failing = { failed ->
+                    if (_state.value.kind == kind && _state.value.categoryKey == key) _state.update { it.copy(items = failed) }
+                }
+            ) { cached("items|${kind.name}|$key") { calls -> library.items(account, kind, key, userAgent, calls) } }
             if (_state.value.kind != kind || _state.value.categoryKey != key) return@launch
             _state.update {
                 it.copy(
@@ -299,7 +329,12 @@ class LibraryModel(
         _state.update { it.copy(results = Load.Loading) }
         val key = XtreamLibrary.searchKey(query)
         val result = narrowSearch(completeSearch, kind, key)?.let { LibraryResult.Ok(it) }
-            ?: cached("search|${kind.name}|$key") { calls -> library.search(account, kind, query, userAgent = userAgent, calls = calls) }
+            ?: healing(
+                "a search of the ${noun(kind)}",
+                failing = { failed ->
+                    if (_state.value.query == query && _state.value.kind == kind) _state.update { it.copy(results = failed) }
+                }
+            ) { cached("search|${kind.name}|$key") { calls -> library.search(account, kind, query, userAgent = userAgent, calls = calls) } }
         if (result is LibraryResult.Ok && result.value.size < XtreamLibrary.SEARCH_LIMIT) {
             completeSearch = CompleteSearch(kind, key, result.value)
         }
@@ -327,7 +362,15 @@ class LibraryModel(
             LibraryKind.MOVIES -> {
                 _state.update { it.copy(detail = LibraryDetail.Movie(item, Load.Loading)) }
                 detailJob = scope.launch {
-                    val result = cached("movie|${item.id}") { calls -> library.movieDetails(account, item.id, userAgent, calls) }
+                    val result = healing(
+                        "a film's details",
+                        failing = { failed ->
+                            _state.update { st ->
+                                val shown = st.detail as? LibraryDetail.Movie
+                                if (shown?.item?.id != item.id) st else st.copy(detail = shown.copy(details = failed))
+                            }
+                        }
+                    ) { cached("movie|${item.id}") { calls -> library.movieDetails(account, item.id, userAgent, calls) } }
                     _state.update { st ->
                         val shown = st.detail as? LibraryDetail.Movie
                         if (shown?.item?.id != item.id) return@update st
@@ -338,7 +381,15 @@ class LibraryModel(
             LibraryKind.SERIES -> {
                 _state.update { it.copy(detail = LibraryDetail.Series(item, Load.Loading, focusEpisodeId = focusEpisodeId)) }
                 detailJob = scope.launch {
-                    val result = cached("series|${item.id}") { calls -> library.seriesDetails(account, item.id, userAgent, calls) }
+                    val result = healing(
+                        "a series' episodes",
+                        failing = { failed ->
+                            _state.update { st ->
+                                val shown = st.detail as? LibraryDetail.Series
+                                if (shown?.item?.id != item.id) st else st.copy(detail = shown.copy(details = failed))
+                            }
+                        }
+                    ) { cached("series|${item.id}") { calls -> library.seriesDetails(account, item.id, userAgent, calls) } }
                     _state.update { st ->
                         val shown = st.detail as? LibraryDetail.Series
                         if (shown?.item?.id != item.id) return@update st
@@ -515,6 +566,46 @@ class LibraryModel(
     // ---- helpers ----
 
     /**
+     * [read], tried again by itself for as long as it fails for a reason that passes ([heals]), as
+     * live TV's channels are: [QUICK_RETRY_MS] apart at first, unseen (a Wi-Fi that drops for a moment
+     * shows nothing but "Loading…"), then once every [HEAL_ROUND_MS], and as soon as the network is
+     * back. Only while FluxTV is on screen; cancelling the job that waits for it ends it.
+     *
+     * [failing] gets each failure the screen is to show: the ones after the quick tries, or every one
+     * while Android reports no network, which is said at once, with why. Anything else [read] gives
+     * (what was read, or a failure no retry helps) is returned. [what] is for the history, which says
+     * once that it failed and once that it was read after all, not at every try.
+     */
+    private suspend fun <T> healing(
+        what: String,
+        failing: (Load.Failed) -> Unit,
+        read: suspend () -> LibraryResult<T>
+    ): LibraryResult<T> {
+        var failures = 0
+        while (true) {
+            // Taken before the read, so that a network back while it was failing counts.
+            val returnsBefore = networkReturns.value
+            val result = read()
+            if (result !is LibraryResult.Failed || !heals(result.problem)) {
+                if (failures > 0 && result is LibraryResult.Ok) {
+                    log("Read $what after ${if (failures == 1) "1 failed try" else "$failures failed tries"}")
+                }
+                return result
+            }
+            failures++
+            val offline = network.value != NetworkStatus.AVAILABLE
+            if (failures == 1) log("Could not read $what: ${result.reason}; trying again by itself")
+            if (offline || failures > QUICK_RETRY_MS.size) {
+                failing(Load.Failed(healingMessage(result.problem, offline), healing = true))
+            }
+            val back = withTimeoutOrNull(retryDelayMs(failures)) { networkReturns.first { it != returnsBefore } }
+            // A network that has only just connected can need a moment more before addresses resolve.
+            if (back != null) delay(NETWORK_SETTLE_MS)
+            onScreen.first { it }
+        }
+    }
+
+    /**
      * [read] on a background thread, or what it gave less than [CACHE_MS] ago. Failures are not kept.
      * [keep]: kept as a film starts on a low-memory box (the categories, which are few).
      */
@@ -581,9 +672,30 @@ class LibraryModel(
             return previous.items.filter { XtreamLibrary.matches(it, key) }
         }
 
+        /** Failures that pass by themselves, which [healing] keeps trying. */
+        fun heals(problem: LibraryProblem): Boolean =
+            problem == LibraryProblem.UNREACHABLE || problem == LibraryProblem.BUSY
+
+        /** The unseen quick tries, then [HEAL_ROUND_MS] between tries, as live TV's background ones. */
+        val QUICK_RETRY_MS = listOf(2_000L, 5_000L)
+        const val HEAL_ROUND_MS = 30_000L
+        private const val NETWORK_SETTLE_MS = 2_000L
+
+        /** The pause before the try after the [failures]th failure in a row (1 for the first). */
+        fun retryDelayMs(failures: Int): Long = QUICK_RETRY_MS.getOrNull(failures - 1) ?: HEAL_ROUND_MS
+
+        /** What the screen says while [healing] keeps trying after [problem]; [offline]: Android reports no network. */
+        fun healingMessage(problem: LibraryProblem, offline: Boolean): String = when {
+            offline -> "No network connection. $AppName carries on by itself once it is back."
+            problem == LibraryProblem.BUSY -> "The provider's server is not answering right now. $AppName keeps trying by itself."
+            else -> "The provider's server could not be reached. $AppName keeps trying by itself."
+        }
+
         fun describe(problem: LibraryProblem, kind: LibraryKind): String = when (problem) {
             LibraryProblem.UNREACHABLE ->
                 "The provider's server could not be reached. Check the connection, then try again."
+            LibraryProblem.BUSY ->
+                "The provider's server is not answering right now. Try again in a moment."
             LibraryProblem.NOT_OFFERED ->
                 "This provider does not offer ${noun(kind)} to apps such as $AppName."
             LibraryProblem.REFUSED ->

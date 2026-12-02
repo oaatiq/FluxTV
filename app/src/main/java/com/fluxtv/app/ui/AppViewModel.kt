@@ -217,12 +217,21 @@ class AppViewModel(
     /** The programme guides the playlist in use names, for Settings to say whether it names any. */
     val playlistGuideUrls: StateFlow<List<String>> get() = container.channelRepository.guideUrls
 
+    /**
+     * Whether FluxTV is on screen: from the activity's resume to its stop (standby, Home, another app).
+     * What heals by itself in the background (Movies and Series' reads) only tries while it is.
+     */
+    private val onScreen = MutableStateFlow(false)
+
     /** Movies and Series (AppMode.LIBRARY). */
     val library = LibraryModel(
         container.xtreamLibrary,
         container.watchProgress,
         viewModelScope,
-        lowMemory = (application.getSystemService(ActivityManager::class.java)?.memoryClass ?: 0) in 1..PlayerFactory.LOW_MEMORY_HEAP_MB
+        lowMemory = (application.getSystemService(ActivityManager::class.java)?.memoryClass ?: 0) in 1..PlayerFactory.LOW_MEMORY_HEAP_MB,
+        network = container.networkMonitor.status,
+        networkReturns = container.networkMonitor.returns,
+        onScreen = onScreen
     ) { message ->
         container.diagnosticsStore.append(DiagnosticsEvent(System.currentTimeMillis(), null, "library", message))
     }
@@ -239,6 +248,12 @@ class AppViewModel(
 
     /** Whether Android reports a network, for the film player to start again once it is back. */
     val networkStatus: StateFlow<NetworkStatus> get() = container.networkMonitor.status
+
+    /**
+     * Goes up each time the network comes back, or another takes over: posters and logos that could
+     * not be loaded meanwhile are asked for again, and the film player reconnects a stall at once.
+     */
+    val networkReturns: StateFlow<Int> get() = container.networkMonitor.returns
 
     /** The app's HTTP client, for the film player: the same connections and timeouts as the channels. */
     val httpClient: okhttp3.OkHttpClient get() = container.httpClient
@@ -443,12 +458,15 @@ class AppViewModel(
             _state.update { it.copy(firstLoadFailed = true) }
             val retries = launch {
                 var waitMs = FIRST_LOAD_RETRY_MS
+                var returnsBefore = container.networkMonitor.returns.value
                 while (true) {
-                    awaitRetry(waitMs)
+                    awaitRetry(waitMs, returnsBefore)
                     waitMs = (waitMs * 2).coerceAtMost(FIRST_LOAD_RETRY_MAX_MS)
                     // The playlist in use, then: never another one in its place (REQ-NET, Easy Mode
                     // protection), however long this lasts.
                     val s = container.settingsRepository.settings.first()
+                    // Taken before the try, so that a network back while it was failing counts.
+                    returnsBefore = container.networkMonitor.returns.value
                     if (s.isConfigured) s.activePlaylist?.let { container.channelRepository.refresh(it, s.effectiveUserAgent) }
                 }
             }
@@ -469,13 +487,12 @@ class AppViewModel(
         }
     }
 
-    /** Waits [ms] before the next try, or less if the network comes back meanwhile. */
-    private suspend fun awaitRetry(ms: Long) {
-        val network = container.networkMonitor.status
-        val cameBack = withTimeoutOrNull(ms) {
-            network.first { it == NetworkStatus.UNAVAILABLE }
-            network.first { it == NetworkStatus.AVAILABLE }
-        }
+    /**
+     * Waits [ms] before the next try, or less if the network comes back meanwhile, or another takes
+     * over: since [returnsBefore], the count of returns when the last try started.
+     */
+    private suspend fun awaitRetry(ms: Long, returnsBefore: Int) {
+        val cameBack = withTimeoutOrNull(ms) { container.networkMonitor.returns.first { it != returnsBefore } }
         // A network that has only just connected can need a moment more before addresses resolve.
         if (cameBack != null) delay(NETWORK_SETTLE_MS)
     }
@@ -551,27 +568,39 @@ class AppViewModel(
                 .collectLatest { request ->
                     delay(GUIDE_SETTLE_MS)
                     while (true) {
-                        updateGuide(request)
-                        delay(GUIDE_CHECK_MS)
+                        // Taken before the download, so that a network back while it was failing counts.
+                        val returnsBefore = container.networkMonitor.returns.value
+                        if (updateGuide(request)) {
+                            delay(GUIDE_CHECK_MS)
+                        } else {
+                            // One that failed is tried again at the hourly look, or as soon as the
+                            // network is back: a TV that started before its Wi-Fi, or lost it for a
+                            // moment, had no Now / Next for up to an hour after it came back.
+                            val back = withTimeoutOrNull(GUIDE_CHECK_MS) {
+                                container.networkMonitor.returns.first { it != returnsBefore }
+                            }
+                            if (back != null) delay(NETWORK_SETTLE_MS)
+                        }
                     }
                 }
         }
     }
 
-    private suspend fun updateGuide(request: GuideRequest) {
+    /** False when the guide was to be downloaded and could not be. */
+    private suspend fun updateGuide(request: GuideRequest): Boolean {
         val guides = container.guideRepository
         if (request.sources.isEmpty()) {
             if (guides.guide.value.updatedAtMs != 0L) guides.clear()
-            return
+            return true
         }
         val channels = request.channels
-        if (channels.isEmpty()) return
+        if (channels.isEmpty()) return true
         if (guides.isCurrent(request.sources, request.playlistId, GuideRepository.MAX_AGE_MS)) {
             // Channels the playlist gained since the guide was fetched have no programmes in it. A
             // guide fetched within the hour is left as it is, so that a playlist that keeps changing
             // does not have the guide fetched over and over; the hourly look comes back to it.
             val age = System.currentTimeMillis() - guides.guide.value.updatedAtMs
-            if (age < GUIDE_CHECK_MS || guides.covers(channels)) return
+            if (age < GUIDE_CHECK_MS || guides.covers(channels)) return true
         }
         val outcome = guides.refresh(request.sources, request.playlistId, channels, _state.value.settings.effectiveUserAgent)
         // Links are not logged: a guide's link can carry the provider's user name and password.
@@ -582,6 +611,7 @@ class AppViewModel(
             is GuideOutcome.Failed -> "Could not load the programme guide: ${outcome.reason}"
         }
         container.diagnosticsStore.append(DiagnosticsEvent(System.currentTimeMillis(), null, "guide", message))
+        return outcome is GuideOutcome.Loaded
     }
 
     // ---------- tuning ----------
@@ -1348,6 +1378,7 @@ class AppViewModel(
 
     fun onActivityResume() {
         resumed = true
+        onScreen.value = true
         if (retuneIfReturning()) return
         if (retuneWhenOnScreen && !videoSurfaceReady && _state.value.mode == AppMode.EASY) watchForSurface()
         if (_state.value.mode == AppMode.EASY) container.playerController.onResume()
@@ -1384,6 +1415,7 @@ class AppViewModel(
      */
     fun onActivityStop() {
         resumed = false
+        onScreen.value = false
         surfaceWatchJob?.cancel()
         // A setup session lasts only while its screen is on the TV.
         endPhoneSetup()

@@ -494,7 +494,9 @@ implementation.
 ## 15–17. Network, reliability, recovery
 - **REQ-NET-001..006** — `NetworkMonitor` classifies connectivity; auto-reconnect without restart;
   per-channel failures isolated. Recovery only plays while FluxTV is on screen. A lost network is
-  said on screen while it lasts, before the buffer runs out (`watchNetwork`).
+  said on screen while it lasts, before the buffer runs out (`watchNetwork`). A network that comes
+  back, or a new one (Wi-Fi to mobile data), closes the idle connections kept from before
+  (`onNetworkChanged`), and a guide that could not be read is read again as soon as it is back.
 - **REQ-REL-001..008** — exceptions swallowed in data/cache layers; single reused ExoPlayer; config
   in DataStore/JSON survives crashes & updates; an unreadable settings file is replaced with defaults
   instead of crashing every start.
@@ -506,7 +508,16 @@ implementation.
   `VodPlayerFactory`): Media3 controls for remote and touch, 1 s to start or seek, 15 s kept behind,
   keyframe seeks within 2 s, the device's language first, refresh rate matched on a TV. Progress is
   saved every 10 s, on pause and on leaving (`WatchProgressStore`), for Resume, Continue watching and
-  the series' next episode; episodes play on into the next.
+  the series' next episode; episodes play on into the next. What fails for the network or a server
+  failing (`LibraryProblem.UNREACHABLE`, `BUSY`: 408, 429, 458, 5xx) heals on its own
+  (`LibraryModel.healing`): two unseen tries after 2 and 5 s, then the reason beside moving dots and
+  a try every 30 s and at once when the network returns (`NetworkMonitor.returns`), only while on
+  screen; a refusal or a missing item is said and not retried. Posters and logos load again when the
+  network returns (`NetworkImage`). The film player's six tries (`VodRecovery`) are followed by
+  healing behind its error screen, every 30 s (60 s for 403/429/458/509) and on the network's
+  return, for as long as it is on screen (`healsFrom`, `healRoundMs`); a stall says why after 8 s
+  and is reconnected once it has filled no further for 28 s (`stuckAfter`); a lost network is said
+  at the top right while the buffer plays.
 - **REQ-REC-001..005** — Detect→Recover→Inform; bounded backoff; success returns silently; once
   exhausted, a calm *Reconnecting…* screen made to be understood without reading
   (`ReconnectingScreen`): the channel's logo and number, slowly moving dots, one word, and nothing

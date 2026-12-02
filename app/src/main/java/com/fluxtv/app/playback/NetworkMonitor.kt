@@ -7,12 +7,18 @@ import android.net.NetworkCapabilities
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 enum class NetworkStatus { AVAILABLE, UNAVAILABLE }
 
 /**
  * Tracks default-network availability so FluxTV can distinguish "no connectivity" from a failing
  * individual channel (REQ-NET-002) and retry automatically when the network returns (REQ-NET-004).
+ *
+ * [returns] counts the times a network came back, or another one took over (a phone's Wi-Fi gone and
+ * its mobile data in its place): whatever failed meanwhile (the films' catalogue, a poster, the guide)
+ * tries again when it goes up, rather than at its next scheduled look. [onNetworkChanged] is told at
+ * the same moment, for the connections kept open on the network that is gone to be let go.
  */
 class NetworkMonitor(context: Context) {
 
@@ -21,18 +27,42 @@ class NetworkMonitor(context: Context) {
     private val _status = MutableStateFlow(currentStatus())
     val status: StateFlow<NetworkStatus> = _status.asStateFlow()
 
+    private val _returns = MutableStateFlow(0)
+    val returns: StateFlow<Int> = _returns.asStateFlow()
+
+    /** Called on Android's network thread when a network comes back or another takes over. */
+    @Volatile
+    var onNetworkChanged: (() -> Unit)? = null
+
+    /** The default network Android last gave, null while it gives none. */
+    @Volatile
+    private var defaultNetwork: Network? = null
+
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            val wasAvailable = _status.value == NetworkStatus.AVAILABLE
+            val previous = defaultNetwork
+            defaultNetwork = network
             _status.value = NetworkStatus.AVAILABLE
+            // The first network given on registering is the one FluxTV started with, not a return.
+            if (!wasAvailable || (previous != null && previous != network)) {
+                onNetworkChanged?.let { runCatching(it) }
+                _returns.update { it + 1 }
+            }
         }
 
         override fun onLost(network: Network) {
-            _status.value = currentStatus()
+            if (network == defaultNetwork) defaultNetwork = null
+            // Asked straight after the loss, some devices still give the lost network as the active
+            // one, with its capabilities, for a moment: the loss then went unsaid, and the network
+            // coming back was no change to act on. A replacement already in place is another network.
+            val active = cm?.activeNetwork
+            _status.value = if (active == null || active == network) NetworkStatus.UNAVAILABLE else currentStatus()
         }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                _status.value = NetworkStatus.AVAILABLE
+            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && _status.value != NetworkStatus.AVAILABLE) {
+                onAvailable(network)
             }
         }
     }

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -24,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
@@ -48,19 +51,28 @@ import androidx.media3.common.Timeline
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
+import com.fluxtv.app.AppName
 import com.fluxtv.app.playback.ErrorMapper
 import com.fluxtv.app.playback.NetworkStatus
 import com.fluxtv.app.playback.PlaybackProblem
+import com.fluxtv.app.playback.VodLoadErrorPolicy
 import com.fluxtv.app.playback.VodPlayerFactory
 import com.fluxtv.app.playback.VodRecovery
 import com.fluxtv.app.ui.components.ButtonRow
 import com.fluxtv.app.ui.components.FluxButton
+import com.fluxtv.app.ui.components.overscan
+import com.fluxtv.app.ui.easymode.ConnectionBadge
+import com.fluxtv.app.ui.easymode.ConnectionNotice
+import com.fluxtv.app.ui.easymode.StreamNotice
+import com.fluxtv.app.ui.easymode.StreamNoticeCard
+import com.fluxtv.app.ui.easymode.WaitingDots
 import com.fluxtv.app.ui.theme.FluxMuted
 import com.fluxtv.app.ui.theme.FluxOnSurface
 import com.fluxtv.app.ui.theme.LocalTouchUi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -104,7 +116,13 @@ private const val REACHED_EVERY_MS = 500L
  *
  * A film that stops because the connection or the provider's server failed starts again by itself
  * where it stopped ([VodRecovery]): after a pause, at once when the network comes back, and only while
- * FluxTV is on screen. "Reconnecting…" shows meanwhile; the error screen only once the tries are up.
+ * FluxTV is on screen. "Reconnecting…" shows meanwhile; the error screen only once the tries are up,
+ * and even then the film goes on trying in the background, as live TV's channels do, for whatever
+ * passes by itself (the connection, the server, a provider still counting the screen the Wi-Fi
+ * dropped): the error screen goes as soon as it plays. A film that stops to load says why after a few
+ * seconds, with live TV's icons and moving dots, and one that does not fill up any more is
+ * reconnected; Android reporting no network is said in a corner while the film plays on from what it
+ * has loaded.
  */
 @Composable
 fun VodPlayer(
@@ -114,6 +132,8 @@ fun VodPlayer(
     userAgent: String,
     maxVideoHeight: Int,
     networkStatus: StateFlow<NetworkStatus>,
+    /** Goes up each time the network comes back, or another takes over (NetworkMonitor.returns). */
+    networkReturns: StateFlow<Int>,
     onFullscreen: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -123,8 +143,14 @@ fun VodPlayer(
     }
     var index by remember(request.token) { mutableIntStateOf(request.startIndex) }
     var error by remember(request.token) { mutableStateOf<String?>(null) }
+    // The error screen's problem passes by itself, and the film is tried again in the background.
+    var healing by remember(request.token) { mutableStateOf(false) }
     // Said while the player waits to start again by itself; null otherwise.
     var reconnecting by remember(request.token) { mutableStateOf<String?>(null) }
+    // The film has stopped to load for a while, on screen: said, with why.
+    var stalled by remember(request.token) { mutableStateOf(false) }
+    // Android has reported no network for a moment.
+    var networkLost by remember { mutableStateOf(false) }
     val recovery = remember(request.token) { RecoveryJobs() }
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -143,27 +169,109 @@ fun VodPlayer(
     fun recoverLater(playable: Playable, reason: String) {
         // Where to start again; null for where the player stopped (after an error, it keeps its place).
         val resumeAt = recovery.resumeAt
+        // Taken now, so that a network back while the film was failing counts.
+        val returnsBefore = networkReturns.value
         recovery.retry?.cancel()
         recovery.retry = scope.launch {
             val offline = networkStatus.value != NetworkStatus.AVAILABLE
             // Without a network, the tries are not used up: it waits for it.
             val waitMs = if (offline) VodRecovery.OFFLINE_RETRY_MS else recovery.policy.nextDelayMs()
-            reconnecting = if (offline) "No network connection. The film goes on once it is back."
-            else "The connection to the provider was lost. Reconnecting…"
+            reconnecting = if (offline) NO_NETWORK_MESSAGE else "The connection to the provider was lost. Reconnecting…"
             model.logPlaybackEvent(
                 playable,
                 if (offline) "lost ($reason); no network: trying again once it is back"
                 else "lost ($reason); trying again in ${waitMs / 1000} s (try ${recovery.policy.attempt} of ${VodRecovery.MAX_ATTEMPTS})"
             )
-            val networkBack = withTimeoutOrNull(waitMs) {
-                if (!offline) networkStatus.first { it != NetworkStatus.AVAILABLE }
-                networkStatus.first { it == NetworkStatus.AVAILABLE }
-            }
+            val networkBack = withTimeoutOrNull(waitMs) { networkReturns.first { it != returnsBefore } }
             if (networkBack != null) delay(VodRecovery.NETWORK_SETTLE_MS)
             lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
             // Where it stopped, in the episode it stopped in.
             resumeAt?.let { (i, at) -> player.seekTo(i, at) }
             player.prepare()
+        }
+    }
+
+    // The quick tries are used up, or the provider refuses the account for now: the error screen
+    // stays, saying that the film keeps trying, and it is tried again every [roundMs] and at once
+    // when the network is back, while FluxTV is on screen, until it plays, Try again or Back.
+    fun healLater(playable: Playable, reason: String, roundMs: Long) {
+        val resumeAt = recovery.resumeAt
+        val returnsBefore = networkReturns.value
+        if (!healing) model.logPlaybackEvent(playable, "lost ($reason); trying again by itself every ${roundMs / 1000} s")
+        healing = true
+        reconnecting = null
+        recovery.retry?.cancel()
+        recovery.retry = scope.launch {
+            val networkBack = withTimeoutOrNull(roundMs) { networkReturns.first { it != returnsBefore } }
+            if (networkBack != null) delay(VodRecovery.NETWORK_SETTLE_MS)
+            lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+            recovery.healRounds++
+            // The first tries and then every tenth, so a long outage does not fill the history.
+            if (recovery.healRounds <= 3 || recovery.healRounds % 10 == 0) {
+                model.logPlaybackEvent(playable, "background try ${recovery.healRounds}${if (networkBack != null) " (network back)" else ""}")
+            }
+            resumeAt?.let { (i, at) -> player.seekTo(i, at) }
+            player.prepare()
+        }
+    }
+
+    // Stopped where it is and started again from there: [usesATry] for a stall that would not fill
+    // up, which counts as a try; not for the network coming back during one, a fresh start the stall
+    // only waited for.
+    fun reconnectStall(reason: String, usesATry: Boolean) {
+        val i = player.currentMediaItemIndex
+        val playable = request.queue.getOrNull(i) ?: return
+        val at = player.currentPosition
+        save()
+        player.stop()
+        player.seekTo(i, at)
+        recovery.resumeAt = i to at
+        when {
+            !usesATry -> {
+                model.logPlaybackEvent(playable, "$reason: reconnecting at once")
+                player.prepare()
+            }
+            recovery.policy.canRetry(PlaybackProblem.CONNECTION) -> recoverLater(playable, reason)
+            else -> {
+                error = "The connection to the provider was lost. $AppName keeps trying by itself."
+                healLater(playable, reason, VodRecovery.HEAL_ROUND_MS)
+            }
+        }
+    }
+
+    // A film stopped to load, on screen and with nothing else said: after a moment the screen says why
+    // ([stalled]), and one that fills up no further is reconnected. Looked at again at every change of
+    // the player's state; the look ends with the stall.
+    fun watchStall() {
+        val stalling = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady &&
+            error == null && recovery.retry?.isActive != true
+        if (!stalling) {
+            recovery.stall?.cancel()
+            recovery.stall = null
+            stalled = false
+            return
+        }
+        if (recovery.stall?.isActive == true) return
+        recovery.stall = scope.launch {
+            var buffered = player.totalBufferedDuration
+            var stuckMs = 0L
+            var windowMs = VodRecovery.STALL_NOTICE_MS
+            while (true) {
+                delay(windowMs)
+                if (!stalled) {
+                    stalled = true
+                    request.queue.getOrNull(player.currentMediaItemIndex)
+                        ?.let { model.logPlaybackEvent(it, "stopped to load for ${windowMs / 1000} s: said on screen") }
+                }
+                val now = player.totalBufferedDuration
+                stuckMs = VodRecovery.stuckAfter(stuckMs, now - buffered, windowMs)
+                buffered = now
+                if (stuckMs >= VodRecovery.STALL_RECONNECT_MS) {
+                    reconnectStall("stopped to load for ${stuckMs / 1000} s without filling up", usesATry = true)
+                    return@launch
+                }
+                windowMs = VodRecovery.STALL_CHECK_MS
+            }
         }
     }
 
@@ -224,8 +332,8 @@ fun VodPlayer(
                 recoverLater(playable, reason)
             } else {
                 reconnecting = null
-                model.logPlaybackProblem(playable, reason)
-                error = "The provider stopped sending this before its end. Try again in a moment."
+                error = "The provider stopped sending this before its end. $AppName keeps trying by itself."
+                healLater(playable, reason, VodRecovery.HEAL_ROUND_MS)
             }
         }
         player.setMediaItems(request.queue.map { mediaItemOf(it, asHls = false) }, request.startIndex, request.startPositionMs)
@@ -247,18 +355,33 @@ fun VodPlayer(
                 }
             }
 
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = releaseWhilePaused()
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                releaseWhilePaused()
+                watchStall()
+            }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 releaseWhilePaused()
+                watchStall()
                 when (playbackState) {
                     Player.STATE_READY -> {
                         error = null
                         recovery.resumeAt = null
-                        if (reconnecting != null) {
+                        if (reconnecting != null || healing) {
+                            val rounds = recovery.healRounds
                             reconnecting = null
-                            request.queue.getOrNull(player.currentMediaItemIndex)
-                                ?.let { model.logPlaybackEvent(it, "playing again") }
+                            healing = false
+                            recovery.healRounds = 0
+                            request.queue.getOrNull(player.currentMediaItemIndex)?.let {
+                                model.logPlaybackEvent(
+                                    it,
+                                    when (rounds) {
+                                        0 -> "playing again"
+                                        1 -> "playing again after 1 background try"
+                                        else -> "playing again after $rounds background tries"
+                                    }
+                                )
+                            }
                         }
                         player.videoFormat?.frameRate?.takeIf { it > 0f }?.let(model::reportFrameRate)
                     }
@@ -279,13 +402,18 @@ fun VodPlayer(
                 }
                 save()
                 val reason = ErrorMapper.technicalText(e)
-                if (VodRecovery.recoversFrom(e.errorCode, ErrorMapper.httpStatus(e)) &&
-                    recovery.policy.canRetry(PlaybackProblem.CONNECTION)
-                ) {
+                val status = ErrorMapper.httpStatus(e)
+                if (VodRecovery.recoversFrom(e.errorCode, status) && recovery.policy.canRetry(PlaybackProblem.CONNECTION)) {
                     recoverLater(playable, reason)
                     return
                 }
                 reconnecting = null
+                if (VodRecovery.healsFrom(e.errorCode, status)) {
+                    error = healingMessageFor(e, offline = networkStatus.value != NetworkStatus.AVAILABLE)
+                    healLater(playable, reason, VodRecovery.healRoundMs(status))
+                    return
+                }
+                healing = false
                 model.logPlaybackProblem(playable, reason)
                 error = messageFor(e)
             }
@@ -308,6 +436,34 @@ fun VodPlayer(
             model.reportFrameRate(0f)
             player.removeListener(listener)
             player.release()
+        }
+    }
+
+    // Android reporting no network for a moment is said in a corner, while the film plays on from what
+    // it has loaded; a Wi-Fi that drops for a second as it reconnects is not worth a word.
+    LaunchedEffect(networkStatus) {
+        networkStatus.collectLatest { status ->
+            if (status == NetworkStatus.AVAILABLE) {
+                networkLost = false
+            } else {
+                delay(NETWORK_LOSS_GRACE_MS)
+                networkLost = true
+            }
+        }
+    }
+
+    // The network back, or another one in place of it, during a stall that is said on screen: the film
+    // starts again at once, on new connections, rather than wait for loads still hanging on the old
+    // network to time out.
+    LaunchedEffect(player) {
+        var seen = networkReturns.value
+        networkReturns.collect { returns ->
+            if (returns == seen) return@collect
+            seen = returns
+            delay(VodRecovery.NETWORK_SETTLE_MS)
+            if (stalled && error == null && recovery.retry?.isActive != true && player.playbackState == Player.STATE_BUFFERING) {
+                reconnectStall("the network came back", usesATry = false)
+            }
         }
     }
 
@@ -367,6 +523,15 @@ fun VodPlayer(
     }
 
     val playable = request.queue.getOrNull(index)
+    // What the middle of the picture says while the film waits, in live TV's way: why (its icon), the
+    // moving dots and the words. Not over the error screen, which says it itself.
+    val waitingMessage = when {
+        error != null -> null
+        reconnecting != null -> reconnecting
+        stalled -> if (networkLost) NO_NETWORK_MESSAGE else "Waiting for the provider…"
+        else -> null
+    }
+    val waitingProblem = if (networkLost || waitingMessage == NO_NETWORK_MESSAGE) PlaybackProblem.NO_NETWORK else PlaybackProblem.CONNECTION
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -401,6 +566,8 @@ fun VodPlayer(
             },
             update = { view ->
                 if (view.player !== player) view.player = player
+                // The notice's dots say it while one shows: not the player's spinner as well.
+                view.setShowBuffering(if (waitingMessage != null) PlayerView.SHOW_BUFFERING_NEVER else PlayerView.SHOW_BUFFERING_ALWAYS)
                 if (error == null && !view.hasFocus()) view.post { view.requestFocus() }
             },
             onRelease = { view -> view.player = null }
@@ -430,16 +597,19 @@ fun VodPlayer(
             }
         }
 
-        reconnecting?.takeIf { error == null }?.let { message ->
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                BasicText(
-                    message,
-                    modifier = Modifier
-                        .widthIn(max = 640.dp)
-                        .background(Color(0xB3000000))
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    style = TextStyle(color = FluxOnSurface, fontSize = if (touch) 16.sp else 22.sp, textAlign = TextAlign.Center)
-                )
+        waitingMessage?.let { message ->
+            // In the middle, as live TV's; above the middle while the controls show, as they do for as
+            // long as the film waits stopped, so their buttons are not under it.
+            val place = if (controlsShown) BiasAlignment(0f, -0.45f) else Alignment.Center
+            Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = place) {
+                StreamNoticeCard(StreamNotice.Retrying(message, waitingProblem), compact = touch)
+            }
+        }
+
+        // No network, while the film plays on from what it has loaded: said in a corner, as live TV does.
+        if (networkLost && error == null && waitingMessage == null) {
+            Box(Modifier.fillMaxSize().overscan(), contentAlignment = Alignment.TopEnd) {
+                ConnectionBadge(ConnectionNotice.NO_NETWORK, compact = touch)
             }
         }
 
@@ -449,6 +619,11 @@ fun VodPlayer(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Being tried again in the background: the moving dots say it is a wait.
+                if (healing) {
+                    WaitingDots(if (touch) 9.dp else 14.dp)
+                    Spacer(Modifier.height(if (touch) 16.dp else 24.dp))
+                }
                 BasicText(
                     message,
                     modifier = Modifier.widthIn(max = 640.dp),
@@ -458,6 +633,8 @@ fun VodPlayer(
                     ButtonRow {
                         FluxButton("Try again", focusRequester = retryFocus) {
                             error = null
+                            healing = false
+                            recovery.healRounds = 0
                             recovery.cancel()
                             recovery.policy.reset()
                             recovery.resumeAt?.let { (i, at) -> player.seekTo(i, at) }
@@ -485,6 +662,28 @@ private fun mediaItemOf(playable: Playable, asHls: Boolean): MediaItem = MediaIt
     .apply { if (asHls) setMimeType(MimeTypes.APPLICATION_M3U8) }
     .build()
 
+/** Said while the film waits for the network to come back. */
+private const val NO_NETWORK_MESSAGE = "No network connection. The film goes on once it is back."
+
+/** How long Android has to report no network before the screen says so, as for live TV. */
+private const val NETWORK_LOSS_GRACE_MS = 3_000L
+
+/**
+ * What the error screen says while the film keeps trying in the background ([VodRecovery.healsFrom]):
+ * what went wrong, and that nothing needs doing. [offline]: Android reports no network.
+ */
+private fun healingMessageFor(e: PlaybackException, offline: Boolean): String {
+    val status = ErrorMapper.httpStatus(e)
+    val trying = "$AppName keeps trying by itself."
+    return when {
+        offline && status == null -> NO_NETWORK_MESSAGE
+        status != null && status in VodLoadErrorPolicy.BUSY_STATUSES ->
+            "The provider is not letting this play right now. Another screen may be using this subscription. $trying"
+        status != null -> "The provider's server could not send it (error $status). $trying"
+        else -> "The connection to the provider was lost. $trying"
+    }
+}
+
 /** What went wrong, for whoever watches: the provider's answer, the connection, or the device. */
 private fun messageFor(e: PlaybackException): String {
     val status = ErrorMapper.httpStatus(e)
@@ -510,8 +709,14 @@ private fun messageFor(e: PlaybackException): String {
 private class RecoveryJobs {
     val policy = VodRecovery.newPolicy()
 
-    /** The pause before the next try. */
+    /** The pause before the next try, quick or in the background. */
     var retry: Job? = null
+
+    /** Background tries since the error screen showed, for the history. */
+    var healRounds = 0
+
+    /** The look at a stall under way. */
+    var stall: Job? = null
 
     /** The wait after which playing on gives back every try. */
     var stable: Job? = null
@@ -535,5 +740,6 @@ private class RecoveryJobs {
         retry?.cancel()
         stable?.cancel()
         release?.cancel()
+        stall?.cancel()
     }
 }

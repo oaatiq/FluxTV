@@ -67,10 +67,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.fluxtv.app.data.library.WatchEntry
 import com.fluxtv.app.data.library.WatchRules
@@ -86,9 +86,11 @@ import com.fluxtv.app.ui.components.ButtonRow
 import com.fluxtv.app.ui.components.CategoryRow
 import com.fluxtv.app.ui.components.FluxButton
 import com.fluxtv.app.ui.components.FluxChip
+import com.fluxtv.app.ui.components.NetworkImage
 import com.fluxtv.app.ui.components.TouchBackButton
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.easymode.InstantScroll
+import com.fluxtv.app.ui.easymode.WaitingDots
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
@@ -129,6 +131,7 @@ fun LibraryScreen(state: UiState, vm: AppViewModel, onFullscreen: (Boolean) -> U
             userAgent = state.settings.effectiveUserAgent,
             maxVideoHeight = state.settings.maxVideoHeight,
             networkStatus = vm.networkStatus,
+            networkReturns = vm.networkReturns,
             onFullscreen = onFullscreen
         )
         detail is LibraryDetail.Movie -> MoviePage(detail, model, watched, lib.playlistId.orEmpty(), onBack = vm::libraryBack)
@@ -412,7 +415,7 @@ private fun PosterGrid(
 ) {
     when (load) {
         Load.Loading -> Message("Loading…", modifier)
-        is Load.Failed -> Problem(load.message, model, modifier)
+        is Load.Failed -> Problem(load, model, modifier)
         is Load.Done -> {
             val cards = load.value
             if (cards.isEmpty()) {
@@ -518,7 +521,7 @@ private fun Poster(url: String?, modifier: Modifier, contentScale: ContentScale 
     val request = remember(url, widthPx) {
         ImageRequest.Builder(context).data(url).size(widthPx, widthPx * 3 / 2).build()
     }
-    AsyncImage(model = request, contentDescription = null, modifier = modifier, contentScale = contentScale)
+    NetworkImage(model = request, modifier = modifier, contentScale = contentScale)
 }
 
 @Composable
@@ -535,24 +538,37 @@ private fun Message(text: String, modifier: Modifier) {
     }
 }
 
+/**
+ * Why the grid is empty. While [LibraryModel] keeps trying by itself ([Load.Failed.healing]), the
+ * moving dots of live TV's notices say so before the words: it is a wait, not a dead end. Try again
+ * tries at once.
+ */
 @Composable
-private fun Problem(message: String, model: LibraryModel, modifier: Modifier) {
+private fun Problem(failed: Load.Failed, model: LibraryModel, modifier: Modifier) {
     val touch = LocalTouchUi.current
     val retry = remember { FocusRequester() }
-    LaunchedEffect(message) {
+    LaunchedEffect(failed.message) {
         if (!touch) {
             delay(80)
             runCatching { retry.requestFocus() }
         }
     }
     Column(modifier.fillMaxWidth().padding(top = 24.dp)) {
-        BasicText(
-            message,
-            modifier = Modifier.widthIn(max = 640.dp),
-            style = TextStyle(color = FluxOnSurface, fontSize = if (touch) 16.sp else 20.sp)
-        )
+        FailedText(failed, fontSize = if (touch) 16.sp else 20.sp, color = FluxOnSurface)
         Spacer(Modifier.height(16.dp))
         FluxButton("Try again", focusRequester = retry) { model.retry() }
+    }
+}
+
+/** [failed]'s words, after the moving dots while it is being tried again by itself. */
+@Composable
+private fun FailedText(failed: Load.Failed, fontSize: TextUnit, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (failed.healing) {
+            WaitingDots(if (LocalTouchUi.current) 7.dp else 9.dp)
+            Spacer(Modifier.width(14.dp))
+        }
+        BasicText(failed.message, modifier = Modifier.widthIn(max = 640.dp), style = TextStyle(color = color, fontSize = fontSize))
     }
 }
 
@@ -683,7 +699,7 @@ private fun MoviePage(
     val text: @Composable () -> Unit = {
         when (val load = detail.details) {
             Load.Loading -> BasicText("Loading…", style = TextStyle(color = FluxMuted, fontSize = 18.sp))
-            is Load.Failed -> BasicText(load.message, style = TextStyle(color = FluxMuted, fontSize = 18.sp))
+            is Load.Failed -> FailedText(load, fontSize = 18.sp, color = FluxMuted)
             is Load.Done -> AboutText(load.value.plot, load.value.director, load.value.cast)
         }
     }
@@ -926,7 +942,7 @@ private fun SeriesPage(
 private fun SeriesStatus(detail: LibraryDetail.Series, details: SeriesDetails?, content: @Composable (SeriesDetails) -> Unit) {
     when (val load = detail.details) {
         Load.Loading -> BasicText("Loading the episodes…", style = TextStyle(color = FluxMuted, fontSize = 17.sp))
-        is Load.Failed -> BasicText(load.message, style = TextStyle(color = FluxOnSurface, fontSize = 17.sp))
+        is Load.Failed -> FailedText(load, fontSize = 17.sp, color = FluxOnSurface)
         is Load.Done -> if (load.value.seasons.isEmpty()) {
             BasicText("The provider lists no episodes for this series.", style = TextStyle(color = FluxMuted, fontSize = 17.sp))
         } else {

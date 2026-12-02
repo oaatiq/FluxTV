@@ -131,7 +131,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.fluxtv.app.AppName
 import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.R
@@ -144,6 +143,7 @@ import com.fluxtv.app.ui.BROWSE_ALL
 import com.fluxtv.app.ui.BROWSE_FAVORITES
 import com.fluxtv.app.ui.EasyOverlay
 import com.fluxtv.app.ui.UiState
+import com.fluxtv.app.ui.components.NetworkImage
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
@@ -1218,7 +1218,7 @@ private fun TouchChannelRow(
             )
         )
         if (!logo.isNullOrBlank()) {
-            AsyncImage(model = logo, contentDescription = null, modifier = Modifier.size(36.dp))
+            NetworkImage(model = logo, modifier = Modifier.size(36.dp))
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -1392,7 +1392,7 @@ private fun NowPlaying(channel: Channel, guide: Guide, isFavorite: Boolean, modi
         )
         Spacer(Modifier.width(12.dp))
         if (!logo.isNullOrBlank()) {
-            AsyncImage(model = logo, contentDescription = null, modifier = Modifier.size(44.dp))
+            NetworkImage(model = logo, modifier = Modifier.size(44.dp))
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {

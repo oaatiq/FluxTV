@@ -32,7 +32,8 @@ class AppContainer(context: Context) {
      * download on a background thread: built with the container, it set up TLS on the main thread
      * in Application.onCreate, at every start, before FluxTV showed anything.
      */
-    val httpClient: OkHttpClient by lazy { newHttpClient() }
+    private val httpClientHolder = lazy { newHttpClient() }
+    val httpClient: OkHttpClient by httpClientHolder
 
     /** Provider accounts (server, user name and password): their channels, and how the account stands. */
     val xtreamClient = XtreamClient { httpClient }
@@ -44,7 +45,15 @@ class AppContainer(context: Context) {
     private val playlistFetcher = PlaylistFetcher(appContext, { httpClient }, xtreamClient)
     val channelRepository = ChannelRepository(playlistCache, playlistFetcher)
     val guideRepository = GuideRepository(appContext) { httpClient }
-    val networkMonitor = NetworkMonitor(appContext)
+    val networkMonitor = NetworkMonitor(appContext).apply {
+        // A network that came back, or another one in place of it (a phone's Wi-Fi gone, its mobile
+        // data taking over): the idle connections kept for the next request are on the network that
+        // went, and a request reusing one waited out the read timeout, 30 s, before it failed. Only
+        // those lying idle are closed, never a download or a stream under way.
+        onNetworkChanged = {
+            if (httpClientHolder.isInitialized()) runCatching { httpClientHolder.value.connectionPool.evictAll() }
+        }
+    }
     /** A TV and its remote, or a phone or tablet worked by touch (see [isTelevision]). */
     val isTelevision: Boolean = isTelevision(appContext)
 

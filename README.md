@@ -612,6 +612,13 @@ playlist that is an account (signed in, or a `get.php` link) has them.
   most 20 000 (5 000 on a box whose apps get 192 MB or less), the one used longest ago going first:
   a few large categories no longer take tens of megabytes beside a playing film's buffer. On such a
   box, starting a film also lets go of all but the list of categories; what is on screen stays.
+- **When the network drops**, nothing has to be pressed. A category, a search or a page that could
+  not be read is asked for again after 2 and 5 s without a word; then the screen says why, beside
+  moving dots (*No network connection. FluxTV carries on by itself once it is back.*, or that the
+  provider's server is not answering), and it is asked for again every 30 s, and at once when the
+  network comes back, while FluxTV is on screen. A provider that refuses the account, or does not
+  have what was asked for, is not asked again: the screen says so. A poster or a channel logo that
+  could not be loaded loads again once the network is back.
 - **A film's page**: poster, year, length, rating, genre, plot, director and cast, and **Play**, or
   **Resume from 12:34** and **Play from the start** once it was watched for more than 30 s.
   **Remove from Continue watching** takes it off that list.
@@ -646,7 +653,11 @@ playlist that is an account (signed in, or a `get.php` link) has them.
   on screen meanwhile: after 2, 4, 8 and then 15 s, six tries in all, and at once when the network
   comes back. Without a network it waits for it, without using up its tries, and it tries only
   while FluxTV is on screen. A server error (5xx) is tried again the same way; 30 s of playing gives
-  back every try.
+  back every try. While the film plays on from what it has loaded, *No network connection* shows at
+  the top right, as for live TV. A film that stops to load says why in the middle after 8 s, beside
+  moving dots (*No network connection. The film goes on once it is back.*, or *Waiting for the
+  provider…*), rather than a spinner alone, and one that has loaded nothing more for 28 s is
+  reconnected, as a try.
 - **Where it got to** is saved every 10 s, on pause and on leaving, in a file of its own
   (`watch_progress.json`), for the last 300 films and episodes, apart for each playlist; deleting a
   playlist deletes its history. The last 5 % (at least 30 s) counts as watched: the credits.
@@ -657,7 +668,11 @@ playlist that is an account (signed in, or a `get.php` link) has them.
   the file does end there (a length worked out from the bitrate can be wrong), and it is left be.
 - **When it does not play** after that, the player says why in plain words (the provider does not
   have it, refused it, the connection was lost, the device cannot play the format), with **Try
-  again** and **Back**, and Diagnostics has the details. A panel that sends a film's `.mp4` address on to an HLS
+  again** and **Back**, and Diagnostics has the details. When what failed was the connection, the
+  provider's server, or a provider still counting another screen (403, 429, 458, 509: the one the
+  Wi-Fi dropped, often), the film goes on trying behind that screen, the dots beside the words:
+  every 30 s (every minute for a provider counting screens), and at once when the network comes
+  back, for as long as it is on screen; it then plays on from where it stopped. A panel that sends a film's `.mp4` address on to an HLS
   stream is noticed: the film is opened again as HLS.
 
 ### Adding channels from a phone
@@ -896,7 +911,8 @@ with no playlist prompt or choice anywhere outside Settings.
 off the Wi-Fi router): within a few seconds *No network connection* shows at the top right while the
 picture plays on, then the dots and *No network connection.* in the middle once the buffer runs out,
 then the *Reconnecting…* screen. Plug it back in: the channel comes back by itself and every notice
-goes. Limit the TV's bandwidth below the channel's (a router's QoS setting): the dots show at each
+goes. Do the same during a film (Movies): the same two notices, then the film goes on by itself
+where it stopped; and in Movies itself, the categories and posters fill in by themselves. Limit the TV's bandwidth below the channel's (a router's QoS setting): the dots show at each
 stop, and *Slow connection* after the third within two minutes. Tune a channel whose picture the TV
 cannot decode: *Sound only.* **Settings → Diagnostics → History** has a `[network]` line for each loss
 and return, and a `[buffering]` line when the slow connection is shown.
