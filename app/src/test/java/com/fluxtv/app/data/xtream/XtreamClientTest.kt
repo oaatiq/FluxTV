@@ -99,8 +99,8 @@ class XtreamClientTest {
 
     @Test
     fun anAccountThatEndedOrWasStoppedIsRefused() {
-        signIn = { json(ACTIVE.replace("\"Active\"", "\"Expired\"")) }
-        assertEquals(SignIn.Refused(AccountProblem.Ended(1_893_456_000_000L)), client.signIn(login))
+        signIn = { json(EXPIRED) }
+        assertEquals(SignIn.Refused(AccountProblem.Ended(1_700_000_000_000L)), client.signIn(login))
         signIn = { json(ACTIVE.replace("\"Active\"", "\"Banned\"")) }
         assertEquals(SignIn.Refused(AccountProblem.Stopped("Banned")), client.signIn(login))
         signIn = { json(ACTIVE.replace("\"Active\"", "\"Disabled\"")) }
@@ -226,9 +226,17 @@ class XtreamClientTest {
         val wrong = XtreamLogin.fromParts(base, USER, "nope")!!
         val failure = client.playlist(wrong, wrong.link(), "FluxTV/test") { m3uDownloads++; FetchResult.Success(emptyList(), emptyList()) }
         assertEquals(AccountProblem.WrongLogin, (failure as FetchResult.Failure).account)
-        signIn = { json(ACTIVE.replace("\"Active\"", "\"Expired\"")) }
-        assertEquals(AccountProblem.Ended(1_893_456_000_000L), (playlist() as FetchResult.Failure).account)
+        signIn = { json(EXPIRED) }
+        assertEquals(AccountProblem.Ended(1_700_000_000_000L), (playlist() as FetchResult.Failure).account)
         assertEquals(0, m3uDownloads)
+    }
+
+    @Test
+    fun anEndDateStillToComeIsNotGivenAsTheDayItEnded() {
+        // Expired, says the panel, though its end date (2030) has not come: ended by hand, or the TV's
+        // clock is wrong. Settings says it has ended, without "on 1 January 2030".
+        signIn = { json(ACTIVE.replace("\"Active\"", "\"Expired\"")) }
+        assertEquals(SignIn.Refused(AccountProblem.Ended(null)), client.signIn(login))
     }
 
     @Test
@@ -321,6 +329,9 @@ class XtreamClientTest {
             "max_connections":"2","allowed_output_formats":["m3u8","ts","rtmp"]},
             "server_info":{"url":"provider.example","port":"8080","https_port":"8443","server_protocol":"http",
             "rtmp_port":"8880","timezone":"UTC","timestamp_now":1764000000,"time_now":"2025-11-24 16:00:00"}}"""
+
+        /** The same account, which ended on 14 November 2023. */
+        val EXPIRED = ACTIVE.replace("\"Active\"", "\"Expired\"").replace("\"exp_date\":\"1893456000\"", "\"exp_date\":\"1700000000\"")
 
         const val CATEGORIES = """[{"category_id":"1","category_name":"UK","parent_id":0},
             {"category_id":"2","category_name":"Sports","parent_id":0}]"""

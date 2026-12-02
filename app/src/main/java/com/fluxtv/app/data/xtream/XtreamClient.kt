@@ -135,7 +135,10 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
             outputs = (user["allowed_output_formats"] as? JsonArray).orEmpty().mapNotNull { it.text()?.lowercase() }
         )
         return when (account.status.lowercase()) {
-            "expired" -> SignIn.Refused(AccountProblem.Ended(account.expiresAtMs))
+            // The date only once it has passed: a panel may call an account expired with its end date
+            // still to come (ended by hand, or the TV's clock is wrong), and "ended on" a date to come
+            // would mislead.
+            "expired" -> SignIn.Refused(AccountProblem.Ended(account.expiresAtMs?.takeIf { it <= System.currentTimeMillis() }))
             in STOPPED_STATUSES -> SignIn.Refused(AccountProblem.Stopped(account.status))
             // "Active", or a word FluxTV does not know, in which case the channels will tell.
             else -> SignIn.Accepted(account)

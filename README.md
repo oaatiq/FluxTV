@@ -942,10 +942,12 @@ active until …* with one screen at a time, TV has the live channels without th
 series, and the guide loads with nothing to set. A wrong password is refused, in those words, and
 nothing is saved. The account allows one screen, as most subscriptions do: change channel quickly,
 and the panel may still count the channel just left and refuse the next one (HTTP 403) for a moment;
-FluxTV tries it again by itself, and the Diagnostics history shows the refusal. `--status Expired`
-(or `Banned`, `Disabled`) makes adding the account, or refreshing it, say so, and the playlist's
-screen too. The *Test cases* category has a channel the provider does not have, one it refuses, one
-slow to start and one that stops every 30 s.
+FluxTV tries it again by itself, and the Diagnostics history shows the refusal. `--expires-in-days -1`
+(a subscription that ended yesterday) or `--status Banned` (or `Disabled`) makes adding the account,
+or refreshing it, say so, and the playlist's screen too. `--status Expired` alone leaves the end date
+a year off, as a panel may when an account is ended by hand: the message then gives no date. The
+*Test cases* category has a channel the provider does not have, one it refuses, one slow to start
+and one that stops every 30 s.
 
 The unit tests read such panels as they come (`app/src/test/…/data/xtream`). `MockPanelTest` signs in
 to running mock panels too, and checks that the live channels are exactly the ones the panel's M3U
