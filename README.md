@@ -239,7 +239,7 @@ says why (the table further down), and a few plain words say it for those who re
 | What happens | What the screen shows | What FluxTV does |
 |---|---|---|
 | A channel takes more than 1.5 s to start, or stops to load for more than 1.5 s | The moving dots, in the middle | Waits; starts it again after 15 s (start) or 8 s (stall). A stall that is filling up again by then is waited out, for up to 30 s |
-| FluxTV is trying the channel again | Icon + dots + *Connection interrupted. Trying again…* (or *No network connection.*, *Channel temporarily unavailable.*) | Tries again, with growing pauses, about 45 s in all |
+| FluxTV is trying the channel again | Icon + dots + *Connection interrupted. Trying again…* (or *No network connection.*, *Channel temporarily unavailable.*) | Tries again, with growing pauses, about 45 s in all; about 3 s for a channel the provider says it does not have (HTTP 404 or 410) |
 | Those tries did not bring it back | The full *Reconnecting…* screen (below) | Tries again every 30 s, for as long as the channel is on screen |
 | The network is gone, while the channel still plays what it buffered | *No network connection*, crossed-out Wi-Fi, top right | Starts the channel again the moment the network is back |
 | The channel keeps stopping to load (3 times in 2 minutes) | *Slow connection*, faint Wi-Fi, top right | Lowers the picture quality by itself; the notice goes after 2 minutes without a stop |
@@ -250,6 +250,11 @@ says why (the table further down), and a few plain words say it for those who re
 A lost or slow connection also shows in the channel list, under its title, and a lost network on the
 start-up screen. Both follow what Android reports; a channel whose data keeps arriving although
 Android reports no network does not show it, as a TV can report that wrongly.
+
+Each try asks the provider for the channel once. A provider that answers that it does not have the
+channel, or refuses it, is not asked again in the same moment: the answer would be the same, and
+some providers block an account that opens connection after connection. (A channel sent as HLS or
+DASH still has a missing segment fetched again at once, as it is usually there a moment later.)
 
 If the channel still does not come back (about 45 s), a calm full screen takes over, made
 to be understood without reading: the channel's **logo and number**, the same **slowly moving

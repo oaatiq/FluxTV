@@ -507,7 +507,12 @@ implementation.
   another TV on the same subscription), the provider not having it (magnifier; 404/410), a decoder
   that failed (TV), or else temporarily unavailable ("i"). A channel this TV cannot play at all
   shows a crossed-out TV and "▲ ▼ Change channel" instead of the dots, as nothing will bring it
-  back. The quick retries before it show the same dots beside their message. Behind the
+  back. The quick retries before it show the same dots beside their message: six, over about 45 s,
+  or two, over about 3 s, for a channel the provider does not have (404/410), which a few seconds
+  do not bring back (`RecoveryPolicy`). Each one is a single request: Media3 does not ask again by
+  itself for a plain stream the provider does not have or refuses (`ChannelLoadErrorPolicy`), which
+  made each quick retry four requests, 24 for one missing channel in under a minute, and can get an
+  account blocked by a provider that counts connections. Behind the
   screen FluxTV keeps healing on its own, one try every 30 s for as long as the channel is on
   screen (`scheduleHealRound`): each try builds a new player and opens new connections, whatever
   Android says about the network (an HTTP answer counts as proof the network works); a channel that

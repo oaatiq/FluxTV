@@ -692,7 +692,7 @@ class FluxPlayerController(
 
     /** [problem]: why, for the recovery prompt's heading if this was the last retry. */
     private fun scheduleRetry(message: String, reason: String, problem: PlaybackProblem) {
-        if (!recovery.canRetry()) {
+        if (!recovery.canRetry(problem)) {
             failAndKeepTrying(message, reason, problem)
             return
         }

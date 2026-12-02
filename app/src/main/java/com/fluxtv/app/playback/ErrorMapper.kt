@@ -93,7 +93,10 @@ object ErrorMapper {
      * wrong or expired credentials (401, 402), a ban or too many TVs on one subscription (403, 429,
      * and 458 and 509, which some IPTV panels send for "maximum connections reached").
      */
-    private val REFUSED_STATUSES = setOf(401, 402, 403, 429, 458, 509)
+    val REFUSED_STATUSES = setOf(401, 402, 403, 429, 458, 509)
+
+    /** HTTP answers with which a provider says it does not have the channel (at this address). */
+    val GONE_STATUSES = setOf(404, 410)
 
     /** The message Media3 gives every source error; it says nothing the error code does not. */
     private const val GENERIC_SOURCE_MESSAGE = "Source error"
@@ -123,7 +126,7 @@ object ErrorMapper {
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
                 val problem = when (httpStatus(error)) {
                     in REFUSED_STATUSES -> PlaybackProblem.REFUSED
-                    404, 410 -> PlaybackProblem.GONE
+                    in GONE_STATUSES -> PlaybackProblem.GONE
                     else -> PlaybackProblem.UNAVAILABLE
                 }
                 MappedError(ErrorKind.SOURCE, CHANNEL_UNAVAILABLE, recoverable = true, technical, problem)

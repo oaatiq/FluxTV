@@ -107,7 +107,10 @@ object PlayerFactory {
             .setUserAgent(DEFAULT_USER_AGENT)
 
         val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
+        // A plain stream the provider does not have or refuses is not asked for again at once by
+        // Media3: the controller's retries, with their pauses, are the only ones (ChannelLoadErrorPolicy).
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(ChannelLoadErrorPolicy())
 
         val channelSwitch = ChannelSwitchSignal()
         val evenVolume = EvenVolumeAudioProcessor()

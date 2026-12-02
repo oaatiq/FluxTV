@@ -1,0 +1,78 @@
+package com.fluxtv.app.playback
+
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+class ChannelLoadErrorPolicyTest {
+
+    private val policy = ChannelLoadErrorPolicy()
+
+    /**
+     * No value, where Media3 wants a request's DataSpec or address: Android's Uri cannot be made in a
+     * unit test, and the policy reads neither. The exception and the load's record only keep them.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> none(): T = null as T
+
+    /** A failed load, as Media3 hands it to the policy: [status] from the server, or no answer. */
+    private fun failure(status: Int?, dataType: Int, trackFormat: Format?, errorCount: Int = 1): LoadErrorInfo {
+        val error = if (status == null) IOException("connection reset")
+        else HttpDataSource.InvalidResponseCodeException(status, null, null, emptyMap(), none<DataSpec>(), ByteArray(0))
+        val media = MediaLoadData(dataType, C.TRACK_TYPE_UNKNOWN, trackFormat, C.SELECTION_REASON_UNKNOWN, null, 0, C.TIME_UNSET)
+        val event = LoadEventInfo(1, none<DataSpec>(), none(), emptyMap(), 0, 0, 0)
+        return LoadErrorInfo(event, media, error, errorCount)
+    }
+
+    private val segmentFormat = Format.Builder().setSampleMimeType("video/mp2t").build()
+
+    @Test
+    fun aPlainStreamTheProviderDoesNotHaveIsNotAskedForAgainAtOnce() {
+        // What ProgressiveMediaPeriod reports: media, with no track format.
+        assertEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(404, C.DATA_TYPE_MEDIA, null)))
+        assertEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(410, C.DATA_TYPE_MEDIA, null)))
+        assertEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(404, C.DATA_TYPE_MEDIA_PROGRESSIVE_LIVE, null)))
+    }
+
+    @Test
+    fun aPlainStreamTheProviderRefusesIsNotAskedForAgainAtOnce() {
+        for (status in listOf(401, 402, 403, 429, 458, 509)) {
+            assertEquals("HTTP $status", C.TIME_UNSET, policy.getRetryDelayMsFor(failure(status, C.DATA_TYPE_MEDIA, null)))
+        }
+    }
+
+    @Test
+    fun aPlainStreamThatFailedOtherwiseIsStillAskedForAgain() {
+        // A failing server (5xx) or a connection that broke: Media3's own quick retries, as before.
+        assertEquals(0L, policy.getRetryDelayMsFor(failure(503, C.DATA_TYPE_MEDIA, null)))
+        assertEquals(0L, policy.getRetryDelayMsFor(failure(null, C.DATA_TYPE_MEDIA, null)))
+        assertEquals(1_000L, policy.getRetryDelayMsFor(failure(null, C.DATA_TYPE_MEDIA, null, errorCount = 2)))
+    }
+
+    @Test
+    fun hlsAndDashKeepTheirOwnRetries() {
+        // A segment (it has its track's format) or a playlist missing for a moment, while the channel
+        // plays on: Media3 waits it out or skips it, as before.
+        assertNotEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(404, C.DATA_TYPE_MEDIA, segmentFormat)))
+        assertNotEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(404, C.DATA_TYPE_MANIFEST, null)))
+        assertNotEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(403, C.DATA_TYPE_MEDIA_INITIALIZATION, segmentFormat)))
+    }
+
+    @Test
+    fun theRuleOnItsOwn() {
+        assertFalse(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = false, httpStatus = 404))
+        assertTrue(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = true, httpStatus = 404))
+        assertTrue(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = false, httpStatus = null))
+        assertTrue(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = false, httpStatus = 500))
+    }
+}
