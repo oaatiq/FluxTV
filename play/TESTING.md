@@ -1,0 +1,110 @@
+# Testing MotionTV
+
+Thank you for testing MotionTV before it is published on Google Play. This page shows how to install
+it, how to sign in with the **test account** you were given, and what to try.
+
+MotionTV plays the TV service of a provider you already have; it comes with no channels of its own.
+For this test you get a test account that works like a provider's: live channels, a programme guide,
+films and series. Everything on it is openly licensed test material (test streams and the Blender
+Foundation's open films).
+
+## 1. Join the test and install MotionTV
+
+1. Open the **test invitation link** you were sent, on your phone (or on a computer, signed in with
+   the same Google account as your phone or TV).
+2. Tap **Become a tester**, then **Download it on Google Play** and install **MotionTV**.
+   On an Android TV or Google TV, search for MotionTV in the Play Store once you have joined.
+3. Please **stay in the test for at least 14 days** and open MotionTV now and then: Google lets the
+   app be published only after its testers have done so.
+
+## 2. Your test account
+
+You get it privately (by message or email), in one of two forms:
+
+- a **server address, user name and password**, for example server `http://203.0.113.10:8080`,
+  user name `tester`, password `…`; or
+- one **test link** that holds all three:
+  `http://203.0.113.10:8080/get.php?username=tester&password=…&type=m3u_plus&output=ts`
+
+Keep it to yourself: do not post it anywhere public, and do not put it in a review.
+
+## 3. Sign in
+
+### On a phone or tablet
+
+1. Open MotionTV. The first time, it opens **Settings → Playlists** by itself. Later, Settings is
+   the ⚙ button beside the channel list.
+2. Tap **Sign in with user name and password**.
+3. Fill in:
+   - **Server address**: the server you were given, with its port (`:8080`). `http://` can be left out.
+   - **User name** and **Password**. **Show the password** lets you check it.
+   - Or, with a test link: paste the **whole link** into **Server address** and leave the user name
+     and password empty.
+4. Tap **Sign in and add**. After a few seconds it says how many channels it found.
+5. Press **Back**: TV starts on the first channel.
+
+### On an Android TV or Google TV
+
+1. Open MotionTV. The first time, it opens **Settings → Playlists**. Later, hold **OK** (or press
+   **MENU**) on the remote, or press ◀ in the channel list until you reach **Settings**.
+2. Either:
+   - choose **Sign in with user name and password** and type the server, user name and password
+     with the remote; or
+   - choose **Add channels using your phone**, scan the QR code with your phone, tap **Sign in with
+     them** on the page that opens, and type them on the phone (much quicker).
+3. **Sign in and add**, then **Back**.
+
+### Something went wrong?
+
+MotionTV says why, for example *The provider did not accept this user name and password* or *The
+TV could not reach the provider's server*. Check the server address (with its `:8080`), the user
+name and the password, and that the phone or TV is on the internet. Then try again.
+
+## 4. What to try
+
+Tick what works, and note what does not (see section 5).
+
+**Live TV**
+
+- [ ] Change channel: swipe up or down on the picture (phone), ▲ ▼ or CH+ CH− (TV).
+- [ ] Open the channel list: categories, search (phone), favorites (press and hold a channel).
+- [ ] The programme guide: what is on now and next under the channel.
+- [ ] Settings → Playlists → your test account: it shows the server and user name (never the
+      password) and says *Subscription active* (until a date, or *with no end date*).
+- [ ] Phone: press **Back** on the picture (it shrinks to a small player), **Home** with a channel
+      playing (it keeps playing in a small window), and turn the phone sideways.
+- [ ] In the category **Test cases**: *Missing channel (404)* and *Refused channel (403)* should say
+      the channel is unavailable, calmly, without freezing the app.
+
+**Movies** (phone: the **Movies** chip at the start of the categories; TV: in the channel list,
+press ◀ until the left edge, then ▼ to **Movies**)
+
+- [ ] Browse the categories and posters; search for a film by name.
+- [ ] Open a film: its page, then **Play**.
+- [ ] While it plays: pause, the time bar, 10 s back and 30 s forward, sound and subtitles.
+- [ ] Watch a minute, press **Back**: the film's page now offers **Resume from …**, and the film is
+      under **Continue watching**.
+- [ ] The film under **Test cases** (*… HLS behind .mp4*) should play too.
+
+**Series** (the **Series** chip, or **Series** under Movies on the TV)
+
+- [ ] Open a series: its seasons and episodes.
+- [ ] Play an episode; let it end (or skip to near its end): the next one starts by itself.
+- [ ] Back to the series: it shows how far each episode was watched, and offers the next one.
+
+**Back to live TV**
+
+- [ ] Press **Back** from Movies or Series: the channel you were watching comes back.
+
+## 5. Report what you find
+
+Use the **feedback address shown on the test invitation page**. Please include:
+
+- your phone or TV model and its Android version (Settings → About);
+- what you did, what you expected, and what happened, with the time it happened;
+- a screenshot or a short screen recording if you can;
+- for a channel or film that would not play: a photo or screenshot of MotionTV's
+  **Settings → Diagnostics → History**, which says what the server answered.
+
+Reviews on the Play Store page are public: please send problems through the feedback address
+instead.

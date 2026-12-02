@@ -833,7 +833,8 @@ It is the `play` build type (`./gradlew :app:bundlePlay`), with its own manifest
 service, a sample playlist of openly licensed streams, and `targetSdk` 36. On phones and tablets it
 adds a small player and a picture-in-picture window ([On a phone or tablet](#on-a-phone-or-tablet)). The name it shows
 comes from `AppName`. [play/README.md](play/README.md) has the listing, graphics, privacy policy and the
-publishing steps.
+publishing steps, with how to give testers an Xtream test account; [play/TESTING.md](play/TESTING.md) is
+the guide for the testers themselves.
 
 ## Acceptance testing
 
