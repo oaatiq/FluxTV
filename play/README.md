@@ -144,7 +144,7 @@ only openly licensed test material (public test streams and the Blender Foundati
 a free Cloudflare Worker, so it is always on, over HTTPS, with nothing to look after. Its README
 says how to put it on the internet once (a Cloudflare account, then `npx wrangler deploy`, with the
 user name and password as the Worker's secrets). Its address is then
-`https://motiontv-test-panel.SUBDOMAIN.workers.dev`.
+`https://motiontv-test-panel.oaatiq.workers.dev`.
 
 Send each tester, **privately** (never in the repository, the listing or a public group), the test
 account: that server address, the user name and the password; with the invitation link and the
@@ -196,7 +196,7 @@ drawn by the GPU: an AVD with `hw.screen=no-touch`, `hw.lcd.width=1920`, `hw.lcd
   so reviewers reach Movies and Series too: name *Xtream test account*, the panel's user name and
   password, and: *MotionTV can also sign in to a provider's Xtream Codes account. Settings →
   Playlists → Sign in with user name and password: server address
-  https://motiontv-test-panel.SUBDOMAIN.workers.dev, the user name and password above → Sign in and
+  https://motiontv-test-panel.oaatiq.workers.dev, the user name and password above → Sign in and
   add → Back. Movies and Series: the chips at the start of the
   categories on a phone; on a TV, ◀ to the left edge of the channel list, then ▼. The test server
   holds only public test streams and the Blender Foundation's openly licensed films.* Keep the Worker
