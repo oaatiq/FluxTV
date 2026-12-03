@@ -52,7 +52,7 @@ fun FluxApp(
                     ScaledText(textScale) { UpdatingScreen() }
                 } else when (state.mode) {
                     AppMode.STARTING -> ScaledText(textScale) {
-                        StartingScreen(state.startupMessage, networkLost = state.playback.networkLost)
+                        StartingScreen(state.startupMessage, networkLost = state.playback.networkLost, progress = state.loadProgress)
                     }
                     AppMode.EASY -> ScaledText(textScale) {
                         if (touchUi) TouchEasyModeScreen(state, vm, onFullscreen, onPictureBounds)

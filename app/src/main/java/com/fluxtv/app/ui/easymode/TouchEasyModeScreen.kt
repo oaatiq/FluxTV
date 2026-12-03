@@ -143,6 +143,7 @@ import com.fluxtv.app.ui.BROWSE_ALL
 import com.fluxtv.app.ui.BROWSE_FAVORITES
 import com.fluxtv.app.ui.EasyOverlay
 import com.fluxtv.app.ui.UiState
+import com.fluxtv.app.ui.components.LoadProgressBlock
 import com.fluxtv.app.ui.components.NetworkImage
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
@@ -1593,9 +1594,20 @@ private fun RecoveryCard(
 /** No channels to show yet: why, in words, and the way to Settings, where a playlist is added. */
 @Composable
 private fun NoChannels(state: UiState, onSettings: () -> Unit, modifier: Modifier) {
+    if (state.isRefreshing) {
+        Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            LoadProgressBlock(state.loadProgress, fallback = "Loading channels…", titleSize = 24.sp, countSize = 18.sp, dotSize = 9.dp)
+            Spacer(Modifier.height(10.dp))
+            BasicText(
+                "The first time can take a few minutes. TV starts on its own when they arrive.",
+                style = TextStyle(color = FluxMuted, fontSize = 16.sp, textAlign = TextAlign.Center)
+            )
+            Spacer(Modifier.height(18.dp))
+            PillButton("Settings", Icons.Filled.Settings, primary = true, onClick = onSettings)
+        }
+        return
+    }
     val (title, detail) = when {
-        state.isRefreshing -> "Loading channels…" to
-            "The first time can take a few minutes. TV starts on its own when they arrive."
         state.firstLoadFailed -> "Can't load the channels" to
             "${AppName} keeps trying, and TV starts on its own when they arrive. If this lasts, check the " +
             "internet connection and the playlist address in Settings."

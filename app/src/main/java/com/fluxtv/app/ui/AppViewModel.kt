@@ -18,6 +18,7 @@ import com.fluxtv.app.data.guide.GuideOutcome
 import com.fluxtv.app.data.guide.GuideRepository
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.data.model.DiagnosticsEvent
+import com.fluxtv.app.data.remote.LoadStep
 import com.fluxtv.app.data.repository.RefreshOutcome
 import com.fluxtv.app.data.repository.accountNote
 import com.fluxtv.app.data.settings.AccountNote
@@ -140,6 +141,11 @@ data class UiState(
     val startupMessage: String = "Starting television…",
     val lastUpdatedMs: Long = 0L,
     val isRefreshing: Boolean = false,
+    /**
+     * Where the playlist load a screen waits on is (Settings, the first start, Easy Mode with no
+     * channels yet): null while none is, or before it has begun. Background refreshes leave it alone.
+     */
+    val loadProgress: LoadStep? = null,
     val lastRefreshMessage: String? = null,
     /** A playlist is set but none could be loaded, and none was saved before: FluxTV keeps trying. */
     val firstLoadFailed: Boolean = false,
@@ -302,6 +308,10 @@ class AppViewModel(
 
     /** Set while a playlist is being added, so a phone cannot send a second one meanwhile. */
     private val adding = AtomicBoolean(false)
+
+    /** The load whose steps [UiState.loadProgress] shows: the last one to report (see [withLoadProgress]). */
+    @Volatile
+    private var loadProgressOwner: Any? = null
     private var phoneServer: PhoneSetupServer? = null
     private var phoneSessionJob: Job? = null
     private var accountJob: Job? = null
@@ -410,7 +420,9 @@ class AppViewModel(
                 // only (REQ-START-006/007); then Easy Mode opens, with Settings reachable, while it
                 // carries on, and the channel is tuned when it lands. Awaiting it, rather than the
                 // download itself, is what lets the wait end on time: the download cannot be cut short.
-                val loading = async { container.channelRepository.refresh(playlist, s.effectiveUserAgent) }
+                val loading = async {
+                    withLoadProgress { onProgress -> container.channelRepository.refresh(playlist, s.effectiveUserAgent, onProgress) }
+                }
                 firstLoad = withTimeoutOrNull(FIRST_LOAD_WAIT_MS) { loading.await() }
                 if (firstLoad == null) {
                     _state.update { it.copy(mode = AppMode.EASY, isRefreshing = true) }
@@ -975,8 +987,10 @@ class AppViewModel(
             type = type
         )
         val first = s.activePlaylist == null
-        val outcome = if (first) container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent)
-        else container.channelRepository.check(link, type, s.effectiveUserAgent)
+        val outcome = withLoadProgress { onProgress ->
+            if (first) container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent, onProgress = onProgress)
+            else container.channelRepository.check(link, type, s.effectiveUserAgent, onProgress)
+        }
         if (outcome !is RefreshOutcome.Success) {
             val problem = describeProblem(outcome as RefreshOutcome.Failed, isAccountLink(link, type))
             log("Could not add “${playlist.name}”${if (fromPhone) " from a phone" else ""}: ${outcome.reason}")
@@ -1017,7 +1031,9 @@ class AppViewModel(
         if (_state.value.isRefreshing || playlist.id == s.activePlaylistId) return
         _state.update { it.copy(isRefreshing = true, lastRefreshMessage = null) }
         viewModelScope.launch {
-            val outcome = container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent)
+            val outcome = withLoadProgress { onProgress ->
+                container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent, onProgress = onProgress)
+            }
             val message = when (outcome) {
                 is RefreshOutcome.Success -> {
                     container.settingsRepository.setActivePlaylist(playlist.id)
@@ -1068,8 +1084,10 @@ class AppViewModel(
             val inUse = id == s.activePlaylistId
             val edited = playlist.copy(url = newLink, type = type)
             // The same provider's list at a new link: its channels keep their numbers.
-            val outcome = if (inUse) container.channelRepository.activate(edited, keepNumbers = true, userAgent = s.effectiveUserAgent)
-            else container.channelRepository.check(newLink, type, s.effectiveUserAgent)
+            val outcome = withLoadProgress { onProgress ->
+                if (inUse) container.channelRepository.activate(edited, keepNumbers = true, userAgent = s.effectiveUserAgent, onProgress = onProgress)
+                else container.channelRepository.check(newLink, type, s.effectiveUserAgent, onProgress)
+            }
             val message = when (outcome) {
                 is RefreshOutcome.Success -> {
                     container.settingsRepository.setPlaylistLink(id, newLink, type, outcome.accountNote())
@@ -1172,7 +1190,9 @@ class AppViewModel(
         if (_state.value.isRefreshing) return
         viewModelScope.launch {
             _state.update { it.copy(isRefreshing = true, lastRefreshMessage = null) }
-            val outcome = container.channelRepository.refresh(playlist, _state.value.settings.effectiveUserAgent)
+            val outcome = withLoadProgress { onProgress ->
+                container.channelRepository.refresh(playlist, _state.value.settings.effectiveUserAgent, onProgress)
+            }
             _state.update { it.copy(isRefreshing = false, lastRefreshMessage = describe(outcome)) }
             // Whatever the refresh found, the account line follows it.
             if (isAccountLink(playlist.url, playlist.type)) checkAccount(playlist.id)
@@ -1244,6 +1264,28 @@ class AppViewModel(
     private fun log(message: String) {
         // Playlist names only: a link can hold the provider's user name and password.
         container.diagnosticsStore.append(DiagnosticsEvent(System.currentTimeMillis(), null, "playlist", message))
+    }
+
+    /**
+     * Runs a playlist load that someone waits on, with its steps in [UiState.loadProgress] while it
+     * runs: [block] passes the listener to the repository. Two such loads can be asked for at once (a
+     * refresh, and a playlist added from the phone); they take turns, and the one that ends clears
+     * the steps only if they are still its own.
+     */
+    private suspend fun <T> withLoadProgress(block: suspend (onProgress: (LoadStep) -> Unit) -> T): T {
+        val owner = Any()
+        val onProgress: (LoadStep) -> Unit = { step ->
+            loadProgressOwner = owner
+            _state.update { it.copy(loadProgress = step) }
+        }
+        try {
+            return block(onProgress)
+        } finally {
+            if (loadProgressOwner === owner) {
+                loadProgressOwner = null
+                _state.update { it.copy(loadProgress = null) }
+            }
+        }
     }
 
     /** A playlist entered in Settings that would not load, with no channels to fall back on, is retried. */

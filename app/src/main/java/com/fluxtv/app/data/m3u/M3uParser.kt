@@ -55,8 +55,10 @@ object M3uParser {
      * Reads the playlist one line at a time, straight from the download or file. A provider's list
      * can run to tens of megabytes, and holding it as one string, plus the copies that splitting it
      * into lines makes, could run a TV box out of memory. Lines end at \n, \r or \r\n, as before.
+     *
+     * [onEntry]: each entry as it is read, for a screen to count the channels while they arrive.
      */
-    fun parse(reader: BufferedReader): M3uPlaylist {
+    fun parse(reader: BufferedReader, onEntry: (M3uEntry) -> Unit = {}): M3uPlaylist {
         val out = ArrayList<M3uEntry>()
         val guideUrls = ArrayList<String>()
 
@@ -141,16 +143,16 @@ object M3uParser {
                         val url = line
                         val entryName = name?.takeIf { it.isNotBlank() } ?: url
                         val entryIdName = idName?.takeIf { it.isNotBlank() } ?: url
-                        out.add(
-                            M3uEntry(
-                                entryName, url, shared(logo), shared(group), shared(tvgId), tvgChno,
-                                shared(userAgent), shared(referer),
-                                idName = entryIdName.takeIf { it != entryName },
-                                tvgName = shared(tvgName?.takeIf { it != entryName }),
-                                guideShiftMin = shift ?: playlistShift
-                            )
+                        val entry = M3uEntry(
+                            entryName, url, shared(logo), shared(group), shared(tvgId), tvgChno,
+                            shared(userAgent), shared(referer),
+                            idName = entryIdName.takeIf { it != entryName },
+                            tvgName = shared(tvgName?.takeIf { it != entryName }),
+                            guideShiftMin = shift ?: playlistShift
                         )
+                        out.add(entry)
                         reset()
+                        onEntry(entry)
                     }
                 }
             } catch (_: Exception) {

@@ -2,6 +2,8 @@ package com.fluxtv.app.data.xtream
 
 import com.fluxtv.app.data.m3u.M3uParser
 import com.fluxtv.app.data.remote.FetchResult
+import com.fluxtv.app.data.remote.LoadProgress
+import com.fluxtv.app.data.remote.LoadStep
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.mockwebserver.Dispatcher
@@ -280,6 +282,29 @@ class XtreamClientTest {
         assertTrue(XtreamClient.isFilmOrEpisode("http://p.example/series/anna/pw/12.mkv", "anna"))
         assertFalse(XtreamClient.isFilmOrEpisode("http://p.example/live/anna/pw/12.ts", "anna"))
         assertFalse(XtreamClient.isFilmOrEpisode("http://cdn.example/movie/trailer.m3u8", "anna"))
+    }
+
+    // ---- what a screen is told while it waits ----
+
+    @Test
+    fun aLoadSaysItSignsInGetsTheCategoriesAndCountsTheChannels() {
+        val steps = ArrayList<LoadStep>()
+        // Every count, not seven a second, to see each one.
+        val progress = LoadProgress({ steps += it }, intervalMs = 0)
+        val result = client.playlist(login, login.link(), "FluxTV/test", progress) { download(it) } as FetchResult.Success
+        assertEquals(6, result.entries.size)
+        assertEquals(
+            listOf(LoadStep.SigningIn, LoadStep.Categories) + (0..6).map { LoadStep.Channels(it) },
+            steps
+        )
+    }
+
+    @Test
+    fun aRefusedAccountStopsAtSigningIn() {
+        val steps = ArrayList<LoadStep>()
+        val wrong = XtreamLogin.fromParts(base, USER, "nope")!!
+        client.playlist(wrong, wrong.link(), "FluxTV/test", LoadProgress({ steps += it })) { error("get.php was asked for") }
+        assertEquals(listOf(LoadStep.SigningIn), steps)
     }
 
     // ---- helpers ----

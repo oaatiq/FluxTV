@@ -56,23 +56,41 @@ class PlaylistFetcher(
     // playlist, and at 60 s a large list over a slow line could never finish.
     private val client by lazy { baseClient().newBuilder().callTimeout(10, TimeUnit.MINUTES).build() }
 
-    /** [userAgent]: the player name the provider gets (Preferences, or FluxTV's own). */
-    fun fetch(source: String, type: String, userAgent: String = DEFAULT_USER_AGENT): FetchResult {
+    /**
+     * [userAgent]: the player name the provider gets (Preferences, or FluxTV's own). [progress]: where
+     * the load is, with the channels counted as they are read.
+     */
+    fun fetch(
+        source: String,
+        type: String,
+        userAgent: String = DEFAULT_USER_AGENT,
+        progress: LoadProgress = LoadProgress.NONE
+    ): FetchResult {
         return try {
             when {
                 source.startsWith("content:") -> {
+                    progress.step(LoadStep.Opening)
                     val stream = context.contentResolver.openInputStream(Uri.parse(source))
                         ?: return FetchResult.Failure("empty content")
-                    success(stream.bufferedReader().use { M3uParser.parse(it) })
+                    success(stream.bufferedReader().use { M3uParser.parse(it, counting(progress)) })
                 }
 
-                type == "file" || source.startsWith("/") || source.startsWith("file:") ->
-                    success(localFile(source).bufferedReader().use { M3uParser.parse(it) })
+                type == "file" || source.startsWith("/") || source.startsWith("file:") -> {
+                    progress.step(LoadStep.Opening)
+                    success(localFile(source).bufferedReader().use { M3uParser.parse(it, counting(progress)) })
+                }
 
                 else -> {
                     val login = XtreamLogin.fromLink(source)
-                    if (login != null) xtream.playlist(login, source, userAgent) { download(it, userAgent) }
-                    else download(source, userAgent)
+                    if (login != null) {
+                        xtream.playlist(login, source, userAgent, progress) { link ->
+                            // get.php lists the account's films and episodes after its channels; only
+                            // the channels, which are all that is kept of it, are counted.
+                            download(link, userAgent, progress) { !XtreamClient.isFilmOrEpisode(it.url, login.username) }
+                        }
+                    } else {
+                        download(source, userAgent, progress)
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -80,20 +98,33 @@ class PlaylistFetcher(
         }
     }
 
-    /** Downloads and parses the M3U playlist at [url]. */
-    private fun download(url: String, userAgent: String): FetchResult = try {
+    /** Downloads and parses the M3U playlist at [url], counting the entries that are [counted]. */
+    private fun download(
+        url: String,
+        userAgent: String,
+        progress: LoadProgress,
+        counted: (M3uEntry) -> Boolean = { true }
+    ): FetchResult = try {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)
             .build()
+        progress.step(LoadStep.Connecting)
         client.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) return FetchResult.Failure("HTTP ${resp.code}", resp.code)
             val body = resp.body ?: return FetchResult.Failure("empty response")
+            progress.step(LoadStep.Channels(0))
             // charStream() decodes with the response's charset and drops a BOM, as string() did.
-            success(body.charStream().buffered().use { M3uParser.parse(it) })
+            success(body.charStream().buffered().use { M3uParser.parse(it, counting(progress, counted)) })
         }
     } catch (e: Exception) {
         FetchResult.Failure(e.message ?: e.javaClass.simpleName)
+    }
+
+    /** Reports to [progress] how many of the entries read so far are [counted]. */
+    private fun counting(progress: LoadProgress, counted: (M3uEntry) -> Boolean = { true }): (M3uEntry) -> Unit {
+        var count = 0
+        return { if (counted(it)) progress.channels(++count) }
     }
 
     private fun success(playlist: M3uPlaylist) = FetchResult.Success(playlist.entries, playlist.guideUrls)

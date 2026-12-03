@@ -23,19 +23,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fluxtv.app.AppName
+import com.fluxtv.app.data.remote.LoadStep
+import com.fluxtv.app.ui.components.loadStepCount
+import com.fluxtv.app.ui.components.loadStepLabel
 import com.fluxtv.app.ui.easymode.ConnectionBadge
 import com.fluxtv.app.ui.easymode.ConnectionNotice
 import com.fluxtv.app.ui.theme.FluxAccent
+import com.fluxtv.app.ui.theme.FluxMuted
 import com.fluxtv.app.ui.theme.FluxOnSurface
 
 /**
  * Minimal, unobtrusive startup feedback (REQ-START-005/006). No technical detail; just a calm
  * wordmark and a gently pulsing status line while the first channel is prepared. [networkLost]:
  * Android reports no network, said under it, as the reason a first start without saved channels
- * waits (the start-up goes on by itself once the network is back).
+ * waits (the start-up goes on by itself once the network is back). [progress]: a first start
+ * without saved channels is loading the playlist, and this is where it is, said quietly under the
+ * status line, with the channels counted as they arrive.
  */
 @Composable
-fun StartingScreen(message: String, networkLost: Boolean = false) {
+fun StartingScreen(message: String, networkLost: Boolean = false, progress: LoadStep? = null) {
     val transition = rememberInfiniteTransition(label = "pulse")
     val alpha by transition.animateFloat(
         initialValue = 0.4f,
@@ -55,6 +61,13 @@ fun StartingScreen(message: String, networkLost: Boolean = false) {
                 modifier = Modifier.alpha(alpha),
                 style = TextStyle(color = FluxOnSurface, fontSize = 24.sp)
             )
+            if (progress != null && !networkLost) {
+                Spacer(Modifier.height(20.dp))
+                BasicText(
+                    listOfNotNull(loadStepLabel(progress, ""), loadStepCount(progress)).joinToString("  ·  "),
+                    style = TextStyle(color = FluxMuted, fontSize = 18.sp)
+                )
+            }
             if (networkLost) {
                 Spacer(Modifier.height(32.dp))
                 ConnectionBadge(ConnectionNotice.NO_NETWORK)

@@ -6,6 +6,8 @@ import com.fluxtv.app.data.m3u.M3uEntry
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
 import com.fluxtv.app.data.remote.FetchResult
+import com.fluxtv.app.data.remote.LoadProgress
+import com.fluxtv.app.data.remote.LoadStep
 import com.fluxtv.app.data.remote.PlaylistFetcher
 import com.fluxtv.app.data.settings.AccountNote
 import com.fluxtv.app.data.settings.SavedPlaylist
@@ -155,14 +157,22 @@ class ChannelRepository(
      * Fetches [playlist] again and merges it into the channels, keeping their numbers. Only the
      * playlist the channels are from is refreshed (or any, before one is loaded): a refresh asked for
      * before another playlist was put in use must not bring the old one's channels back.
+     *
+     * [onProgress], here and in [activate] and [check]: where the load is, for a screen that waits on
+     * it (see [LoadStep]), called on the thread the load runs on. Nothing is reported while another
+     * load still holds the playlist: that one's steps are not this one's.
      */
-    suspend fun refresh(playlist: SavedPlaylist, userAgent: String = DEFAULT_USER_AGENT): RefreshOutcome =
+    suspend fun refresh(
+        playlist: SavedPlaylist,
+        userAgent: String = DEFAULT_USER_AGENT,
+        onProgress: ((LoadStep) -> Unit)? = null
+    ): RefreshOutcome =
         refreshLock.withLock {
             val loaded = playlistId
             if (loaded != null && loaded != playlist.id) {
                 return@withLock RefreshOutcome.Failed("another playlist is in use", keptExisting = true)
             }
-            load(playlist, keepNumbers = true, userAgent)
+            load(playlist, keepNumbers = true, userAgent, progress = LoadProgress(onProgress))
         }
 
     /**
@@ -174,16 +184,22 @@ class ChannelRepository(
     suspend fun activate(
         playlist: SavedPlaylist,
         keepNumbers: Boolean = false,
-        userAgent: String = DEFAULT_USER_AGENT
+        userAgent: String = DEFAULT_USER_AGENT,
+        onProgress: ((LoadStep) -> Unit)? = null
     ): RefreshOutcome = refreshLock.withLock {
-        load(playlist, keepNumbers, userAgent, renumberIfMostlyNew = keepNumbers)
+        load(playlist, keepNumbers, userAgent, renumberIfMostlyNew = keepNumbers, progress = LoadProgress(onProgress))
     }
 
     /** Fetches [source] to see that it loads, and how many channels it holds, without using it. */
-    suspend fun check(source: String, type: String, userAgent: String = DEFAULT_USER_AGENT): RefreshOutcome =
+    suspend fun check(
+        source: String,
+        type: String,
+        userAgent: String = DEFAULT_USER_AGENT,
+        onProgress: ((LoadStep) -> Unit)? = null
+    ): RefreshOutcome =
         refreshLock.withLock {
             withContext(Dispatchers.IO) {
-                val fetched = fetch(source, type, emptyList(), userAgent)
+                val fetched = fetch(source, type, emptyList(), userAgent, progress = LoadProgress(onProgress))
                 fetched.channels?.let { RefreshOutcome.Success(it.size, fetched.account) } ?: fetched.failure!!
             }
         }
@@ -193,11 +209,12 @@ class ChannelRepository(
         playlist: SavedPlaylist,
         keepNumbers: Boolean,
         userAgent: String,
-        renumberIfMostlyNew: Boolean = false
+        renumberIfMostlyNew: Boolean = false,
+        progress: LoadProgress = LoadProgress.NONE
     ): RefreshOutcome =
         withContext(Dispatchers.IO) {
             val old = if (keepNumbers) _channels.value else emptyList()
-            val fetched = fetch(playlist.url, playlist.type, old, userAgent, renumberIfMostlyNew)
+            val fetched = fetch(playlist.url, playlist.type, old, userAgent, renumberIfMostlyNew, progress)
             val outcome = fetched.failure ?: RefreshOutcome.Success(fetched.channels!!.size, fetched.account)
             outcome.accountNote()?.let { note ->
                 // A note that cannot be written is only a note: the load goes on.
@@ -221,11 +238,12 @@ class ChannelRepository(
         type: String,
         old: List<Channel>,
         userAgent: String,
-        renumberIfMostlyNew: Boolean = false
+        renumberIfMostlyNew: Boolean = false,
+        progress: LoadProgress = LoadProgress.NONE
     ): Fetched {
         val keptExisting = _channels.value.isNotEmpty()
         return try {
-            when (val result = fetcher.fetch(source, type, userAgent)) {
+            when (val result = fetcher.fetch(source, type, userAgent, progress)) {
                 is FetchResult.Failure -> Fetched(
                     null,
                     RefreshOutcome.Failed(result.reason, keptExisting, httpCode = result.httpCode, account = result.account)
@@ -235,6 +253,7 @@ class ChannelRepository(
                     if (result.entries.isEmpty()) {
                         Fetched(null, RefreshOutcome.Failed("no channels parsed", keptExisting, noChannels = true))
                     } else {
+                        progress.step(LoadStep.Saving(result.entries.size))
                         Fetched(merge(old, result.entries, renumberIfMostlyNew), null, result.guideUrls, result.account)
                     }
             }

@@ -31,10 +31,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fluxtv.app.AppName
+import com.fluxtv.app.data.remote.LoadStep
 import com.fluxtv.app.playback.PlaybackProblem
 import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.EasyOverlay
 import com.fluxtv.app.ui.UiState
+import com.fluxtv.app.ui.components.LoadProgressBlock
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
@@ -69,7 +71,7 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
         )
 
         if (state.channels.isEmpty()) {
-            NoChannelsHint(loading = state.isRefreshing, failed = state.firstLoadFailed)
+            NoChannelsHint(loading = state.isRefreshing, failed = state.firstLoadFailed, progress = state.loadProgress)
         }
 
         val channel = state.currentChannel
@@ -138,7 +140,8 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
 }
 
 /**
- * [loading]: a first playlist download is still running (it can take minutes over a slow line).
+ * [loading]: a first playlist download is still running (it can take minutes over a slow line), and
+ * [progress] is where it is: signing in, the channels counted as they arrive.
  * [failed]: a playlist is set but could not be loaded, and FluxTV is trying again.
  *
  * With no channels there is no list to open, so OK opens Settings here (`MainActivity`), and the
@@ -146,10 +149,24 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
  * a TV's own remote through HDMI-CEC.
  */
 @Composable
-private fun NoChannelsHint(loading: Boolean, failed: Boolean) {
+private fun NoChannelsHint(loading: Boolean, failed: Boolean, progress: LoadStep?) {
+    if (loading) {
+        Box(Modifier.fillMaxSize().overscan(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                LoadProgressBlock(progress, fallback = "Loading channels…", titleSize = 34.sp, countSize = 26.sp, dotSize = 14.dp)
+                Spacer(Modifier.height(16.dp))
+                BasicText(
+                    "The first time can take a few minutes. TV starts on its own when they arrive.",
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    style = TextStyle(color = FluxMuted, fontSize = 22.sp, textAlign = TextAlign.Center)
+                )
+                Spacer(Modifier.height(36.dp))
+                OpenSettingsPrompt()
+            }
+        }
+        return
+    }
     val (title, detail) = when {
-        loading -> "Loading channels…" to
-            "The first time can take a few minutes. TV starts on its own when they arrive."
         failed -> "Can't load the channels" to
             "${AppName} keeps trying, and TV starts on its own when they arrive.\n" +
             "If this lasts, check the internet connection and the playlist in Settings."

@@ -78,6 +78,7 @@ import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.UiState
 import com.fluxtv.app.ui.components.ButtonRow
 import com.fluxtv.app.ui.components.FluxButton
+import com.fluxtv.app.ui.components.LoadProgressLine
 import com.fluxtv.app.ui.components.SectionTitle
 import com.fluxtv.app.ui.components.formWidth
 import com.fluxtv.app.ui.theme.FluxAccent
@@ -762,16 +763,8 @@ internal fun AddStatusCard(
 ) {
     when (val status = state.addStatus) {
         null -> Unit
-        AddStatus.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(
-                rememberVectorPainter(Icons.Filled.Refresh),
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-                colorFilter = ColorFilter.tint(FluxAccent)
-            )
-            Spacer(Modifier.width(10.dp))
-            BasicText(checking, style = TextStyle(color = FluxAccent, fontSize = 20.sp))
-        }
+        // Shown at once: the press that started it must be seen to have done something.
+        AddStatus.Checking -> LoadProgressLine(state.loadProgress, fallback = checking, appearAfterMs = 0)
         is AddStatus.Added -> AddedCard(state, vm, status, onNotNow)
         is AddStatus.AlreadySaved -> NoticeCard(
             Icons.Filled.Info,

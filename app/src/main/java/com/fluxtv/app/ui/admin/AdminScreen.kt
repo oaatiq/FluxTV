@@ -90,10 +90,12 @@ import com.fluxtv.app.ui.components.FluxChip
 import com.fluxtv.app.ui.components.FluxTextField
 import com.fluxtv.app.ui.components.FluxToggleRow
 import com.fluxtv.app.ui.components.InfoRow
+import com.fluxtv.app.ui.components.LoadProgressLine
 import com.fluxtv.app.ui.components.QrCode
 import com.fluxtv.app.ui.components.SectionTitle
 import com.fluxtv.app.ui.components.TouchBackButton
 import com.fluxtv.app.ui.components.formWidth
+import com.fluxtv.app.ui.components.loadingShort
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
@@ -330,7 +332,7 @@ internal fun tvMenuSections(
                 "playlist can be refreshed, renamed, given a programme guide or deleted.",
             facts = listOfNotNull(
                 "In use" to (active?.let { "“${it.name}”" } ?: "None yet"),
-                "Channels" to if (state.isRefreshing) "Loading…" else channelCount.toString(),
+                "Channels" to if (state.isRefreshing) loadingShort(state.loadProgress) else channelCount.toString(),
                 "Updated" to formatTime(state.lastUpdatedMs),
                 ("Saved playlists" to settings.playlists.size.toString()).takeIf { settings.playlists.size > 1 }
             ),
@@ -1065,10 +1067,10 @@ private fun PhoneSetupSection(state: UiState, vm: AppViewModel, onDone: () -> Un
     }
 }
 
-/** "Loading…" while a playlist loads, then how it went. */
+/** What a playlist load is doing while it runs, with the channels counted as they arrive, then how it went. */
 @Composable
 internal fun PlaylistMessages(state: UiState) {
-    if (state.isRefreshing) BasicText("Loading…", style = TextStyle(color = FluxAccent, fontSize = 20.sp))
+    if (state.isRefreshing) LoadProgressLine(state.loadProgress, fallback = "Loading…")
     state.lastRefreshMessage?.let {
         BasicText(it, style = TextStyle(color = FluxOnSurface, fontSize = 20.sp))
     }

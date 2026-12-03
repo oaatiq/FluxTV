@@ -3,6 +3,8 @@ package com.fluxtv.app.data.xtream
 import com.fluxtv.app.data.m3u.M3uEntry
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
 import com.fluxtv.app.data.remote.FetchResult
+import com.fluxtv.app.data.remote.LoadProgress
+import com.fluxtv.app.data.remote.LoadStep
 import com.fluxtv.app.data.remote.headerValue
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
@@ -144,9 +146,16 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
     /**
      * The account's live channels, with addresses in [extension] ("ts" or "m3u8"), in the panel's
      * order (its "num"). The channel numbers stay FluxTV's own, which keep across refreshes.
+     * [progress]: the categories, then the channels counted as they arrive.
      */
     @OptIn(ExperimentalSerializationApi::class)
-    fun liveChannels(login: XtreamLogin, extension: String, userAgent: String = DEFAULT_USER_AGENT): LiveList {
+    fun liveChannels(
+        login: XtreamLogin,
+        extension: String,
+        userAgent: String = DEFAULT_USER_AGENT,
+        progress: LoadProgress = LoadProgress.NONE
+    ): LiveList {
+        progress.step(LoadStep.Categories)
         val categories = try {
             when (val answer = readSmall(listClient, login.api("get_live_categories"), userAgent, CATEGORIES_LIMIT)) {
                 is Small.Failed -> return LiveList.NoInterface(answer.reason, answer.httpCode)
@@ -157,11 +166,12 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
         }
 
         val request = request(login.api("get_live_streams"), userAgent)
+        progress.step(LoadStep.Channels(0))
         return try {
             listClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return LiveList.NoInterface("HTTP ${response.code}", response.code)
                 val body = response.body ?: return LiveList.NoInterface("empty answer")
-                readStreams(withoutByteOrderMark(body.byteStream()), login, extension, categories)
+                readStreams(withoutByteOrderMark(body.byteStream()), login, extension, categories, progress)
             }
         } catch (e: IOException) {
             LiveList.Unreachable(e.message ?: e.javaClass.simpleName)
@@ -179,20 +189,25 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
      * lists no live channels, the account's get.php [link] is read instead, through [m3u], without
      * its films and series. A server that cannot be reached, or an account the panel refuses, is not
      * asked for get.php as well: it would only take as long again to fail.
+     *
+     * [progress]: signing in, the categories, then the channels counted as they arrive. [m3u] reports
+     * its own, for get.php.
      */
     fun playlist(
         login: XtreamLogin,
         link: String,
         userAgent: String = DEFAULT_USER_AGENT,
+        progress: LoadProgress = LoadProgress.NONE,
         m3u: (String) -> FetchResult
     ): FetchResult {
+        progress.step(LoadStep.SigningIn)
         val account = when (val signIn = signIn(login, userAgent)) {
             is SignIn.Accepted -> signIn.account
             is SignIn.Refused -> return FetchResult.Failure(describe(signIn.problem), account = signIn.problem)
             is SignIn.Unreachable -> return FetchResult.Failure(signIn.reason, account = AccountProblem.Unreachable)
             is SignIn.NoInterface -> return fromM3u(login, link, m3u)
         }
-        return when (val live = liveChannels(login, streamExtension(login.output, account.outputs), userAgent)) {
+        return when (val live = liveChannels(login, streamExtension(login.output, account.outputs), userAgent, progress)) {
             is LiveList.Unreachable -> FetchResult.Failure(live.reason, account = AccountProblem.Unreachable)
             is LiveList.NoInterface -> fromM3u(login, link, m3u, account)
             is LiveList.Channels -> when {
@@ -279,7 +294,8 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
         input: InputStream,
         login: XtreamLogin,
         extension: String,
-        categories: Map<String, String>
+        categories: Map<String, String>,
+        progress: LoadProgress
     ): LiveList.Channels {
         // A repeated logo or guide id is kept once, as the M3U parser keeps it.
         val seen = HashMap<String, String>()
@@ -306,6 +322,7 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
                 idName = if (name == url) null else idNameOf(name)
             )
             found.add(Numbered(stream["num"].number() ?: Long.MAX_VALUE, entry))
+            progress.channels(found.size)
         }
         // The panel's order: its numbers, and the order it listed them in where those are the same or missing.
         return LiveList.Channels(found.sortedBy { it.num }.map { it.entry }, listed)
