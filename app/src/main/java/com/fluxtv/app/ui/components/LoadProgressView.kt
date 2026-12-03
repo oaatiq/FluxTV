@@ -40,6 +40,7 @@ fun loadStepLabel(step: LoadStep?, fallback: String): String = when (step) {
     LoadStep.SigningIn -> "Signing in…"
     LoadStep.Categories -> "Getting the categories…"
     is LoadStep.Channels -> "Loading channels…"
+    is LoadStep.SkippingFilms -> "Skipping films and series…"
     is LoadStep.Saving -> "Putting the channels in order…"
 }
 
@@ -48,6 +49,7 @@ fun loadStepCount(step: LoadStep?, locale: Locale = Locale.getDefault()): String
     fun channels(n: Int) = NumberFormat.getIntegerInstance(locale).format(n) + if (n == 1) " channel" else " channels"
     return when (step) {
         is LoadStep.Channels -> step.count.takeIf { it > 0 }?.let { channels(it) + " so far" }
+        is LoadStep.SkippingFilms -> channels(step.count)
         is LoadStep.Saving -> channels(step.count)
         else -> null
     }
@@ -60,6 +62,7 @@ fun loadStepCount(step: LoadStep?, locale: Locale = Locale.getDefault()): String
 fun loadingShort(step: LoadStep?, locale: Locale = Locale.getDefault()): String {
     val count = when (step) {
         is LoadStep.Channels -> step.count.takeIf { it > 0 }
+        is LoadStep.SkippingFilms -> step.count
         is LoadStep.Saving -> step.count
         else -> null
     }

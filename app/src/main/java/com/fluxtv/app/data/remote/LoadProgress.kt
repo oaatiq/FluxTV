@@ -1,5 +1,7 @@
 package com.fluxtv.app.data.remote
 
+import com.fluxtv.app.data.m3u.M3uEntry
+
 /**
  * Where a playlist load is, for the screens that wait on one: a load can take minutes on a slow line
  * or a weak box, and words that sit still for that long look like a TV that has hung. The steps are
@@ -21,6 +23,13 @@ sealed class LoadStep {
 
     /** The channels are arriving: [count] read so far. */
     data class Channels(val count: Int) : LoadStep()
+
+    /**
+     * The [count] channels are in, and the films and series an account's get.php lists after them
+     * are being read past: they can run to a hundred thousand lines, and the count would stand still
+     * for minutes with nothing to say why.
+     */
+    data class SkippingFilms(val count: Int) : LoadStep()
 
     /** All [count] channels are in, and are being numbered and saved. */
     data class Saving(val count: Int) : LoadStep()
@@ -46,14 +55,34 @@ class LoadProgress(
         passedAny = true
     }
 
-    /** [count] channels read so far. */
-    fun channels(count: Int) {
+    /** [count] channels read so far; [skippingFilms]: once the films and series have begun (see [LoadStep.SkippingFilms]). */
+    fun channels(count: Int, skippingFilms: Boolean = false) {
         val sink = sink ?: return
         val now = nowMs()
         if (passedAny && now - lastMs < intervalMs) return
-        sink(LoadStep.Channels(count))
+        sink(if (skippingFilms) LoadStep.SkippingFilms(count) else LoadStep.Channels(count))
         lastMs = now
         passedAny = true
+    }
+
+    /**
+     * For [M3uParser][com.fluxtv.app.data.m3u.M3uParser]: counts the entries read that are [counted],
+     * the channels. The first one that is not (an account's get.php has its films and series after
+     * its channels) is said at once, as [LoadStep.SkippingFilms]; a channel found after it still
+     * counts, under the same words, rather than switching back and forth.
+     */
+    fun entryCounter(counted: (M3uEntry) -> Boolean = { true }): (M3uEntry) -> Unit {
+        var count = 0
+        var skipping = false
+        return { entry ->
+            when {
+                counted(entry) -> channels(++count, skipping)
+                !skipping -> {
+                    skipping = true
+                    step(LoadStep.SkippingFilms(count))
+                }
+            }
+        }
     }
 
     companion object {

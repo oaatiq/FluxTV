@@ -15,6 +15,7 @@ class LoadProgressTextTest {
         assertEquals("Getting the categories…", loadStepLabel(LoadStep.Categories, "x"))
         assertEquals("Connecting to the provider…", loadStepLabel(LoadStep.Connecting, "x"))
         assertEquals("Loading channels…", loadStepLabel(LoadStep.Channels(12), "x"))
+        assertEquals("Skipping films and series…", loadStepLabel(LoadStep.SkippingFilms(12), "x"))
     }
 
     @Test
@@ -24,6 +25,7 @@ class LoadProgressTextTest {
         assertEquals("1 channel so far", loadStepCount(LoadStep.Channels(1), Locale.US))
         assertEquals("12,480 channels so far", loadStepCount(LoadStep.Channels(12_480), Locale.US))
         assertEquals("12,480 channels", loadStepCount(LoadStep.Saving(12_480), Locale.US))
+        assertEquals("8,214 channels", loadStepCount(LoadStep.SkippingFilms(8_214), Locale.US))
         assertEquals("12.480 channels so far", loadStepCount(LoadStep.Channels(12_480), Locale.GERMANY))
     }
 

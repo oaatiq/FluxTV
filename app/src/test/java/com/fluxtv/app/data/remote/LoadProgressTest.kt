@@ -1,5 +1,6 @@
 package com.fluxtv.app.data.remote
 
+import com.fluxtv.app.data.m3u.M3uEntry
 import com.fluxtv.app.data.m3u.M3uParser
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -37,6 +38,38 @@ class LoadProgressTest {
         progress.channels(2)
         assertEquals(listOf(LoadStep.Channels(0), LoadStep.Channels(2)), steps)
     }
+
+    @Test
+    fun theFilmsAndSeriesAfterTheChannelsAreSaidToBeSkipped() {
+        val counter = LoadProgress({ steps += it }, intervalMs = 0).entryCounter { !it.url.contains("/movie/") }
+        counter(entry("/live/1.ts"))
+        counter(entry("/live/2.ts"))
+        counter(entry("/movie/1.mp4"))
+        counter(entry("/movie/2.mp4")) // said once, not for every film
+        counter(entry("/live/3.ts")) // a channel among them still counts, under the same words
+        assertEquals(
+            listOf(LoadStep.Channels(1), LoadStep.Channels(2), LoadStep.SkippingFilms(2), LoadStep.SkippingFilms(3)),
+            steps
+        )
+    }
+
+    @Test
+    fun theSkippingIsSaidAtOnceWhateverTheInterval() {
+        val counter = progress.entryCounter { !it.url.contains("/movie/") }
+        counter(entry("/live/1.ts"))
+        counter(entry("/live/2.ts")) // within the interval: not passed
+        counter(entry("/movie/1.mp4"))
+        assertEquals(listOf(LoadStep.Channels(1), LoadStep.SkippingFilms(2)), steps)
+    }
+
+    @Test
+    fun aPlaylistWithNothingToSkipOnlyCounts() {
+        val counter = LoadProgress({ steps += it }, intervalMs = 0).entryCounter()
+        repeat(3) { counter(entry("/movie/$it.mp4")) }
+        assertEquals((1..3).map { LoadStep.Channels(it) }, steps)
+    }
+
+    private fun entry(path: String) = M3uEntry(path, "http://p.example$path")
 
     @Test
     fun noneTellsNobody() {
