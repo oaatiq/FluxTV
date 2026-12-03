@@ -240,10 +240,13 @@ fun ChannelListOverlay(
     val textScale = LocalTextScale.current
     // The rail grows with the text so its widest label ("Playlists") keeps fitting under the button. The panel
     // is as wide as before plus the rail; at the largest text it can reach the edge of the screen,
-    // where the width gives way and the channels column takes what is left.
+    // where the width gives way and the channels column takes what is left. The categories column is
+    // wide enough for most of a provider's long names ("ARAB| BEIN SPORTS") beside their counts; the
+    // panel grew with it, so the channels kept their width, and at normal text it still leaves the
+    // picture in sight at the right.
     val railWidth = 80.dp * textScale
-    val panelWidth = 700.dp + 320.dp * (textScale - 1f) + railWidth + RAIL_GAP
-    val categoryWidth = 200.dp * (1f + 0.6f * (textScale - 1f))
+    val panelWidth = 750.dp + 320.dp * (textScale - 1f) + railWidth + RAIL_GAP
+    val categoryWidth = 250.dp + 120.dp * (textScale - 1f)
 
     Row(Modifier.fillMaxSize()) {
         Column(
