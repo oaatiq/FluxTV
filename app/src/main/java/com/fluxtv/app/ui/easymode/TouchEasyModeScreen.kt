@@ -50,6 +50,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1128,6 +1129,7 @@ private fun ChannelBrowser(
                 channels = shown,
                 all = all,
                 listKey = "$key\u0000$query",
+                heading = key.takeIf { query.isEmpty() && it != BROWSE_ALL && it != BROWSE_FAVORITES },
                 currentId = state.currentChannel?.stableId,
                 favorites = favorites,
                 guide = guide.takeIf { state.settings.programmeInList },
@@ -1156,12 +1158,14 @@ private fun FoundCount(count: Int, modifier: Modifier) {
  * The channels, opening on the channel playing. A new category or search starts there too (or at
  * the top, when it is not in it), and a channel changed by a swipe is scrolled into view: out from
  * under the small player too, which the list makes [endSpace] of room for after its last channel.
+ * [heading]: the category shown, whose name the channels' names do not repeat ([withoutSharedStart]).
  */
 @Composable
 private fun ChannelColumn(
     channels: List<Channel>,
     all: List<Channel>,
     listKey: String,
+    heading: String?,
     currentId: String?,
     favorites: Set<String>,
     guide: Guide?,
@@ -1189,18 +1193,20 @@ private fun ChannelColumn(
     // Only ticks while there is a guide to read: without one the list never recomposes for the time.
     val now = if (guide != null && guide.channelCount > 0) rememberMinuteClock() else 0L
     val digits = remember(all) { (all.maxOfOrNull { it.number } ?: 0).toString().length }
+    val names = remember(channels, heading) { withoutSharedStart(channels.map { it.name }, heading) }
 
     LazyColumn(
         state = listState,
         modifier = modifier,
         contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 4.dp + endSpace)
     ) {
-        items(channels, key = { it.stableId }) { channel ->
+        itemsIndexed(channels, key = { _, channel -> channel.stableId }) { index, channel ->
             val programme = remember(guide, channel, now) {
                 if (now == 0L) null else guide?.nowAndNext(channel, now)?.now?.title
             }
             TouchChannelRow(
                 channel = channel,
+                name = names.getOrElse(index) { channel.name },
                 isCurrent = channel.stableId == currentId,
                 isFavorite = channel.stableId in favorites,
                 programme = programme,
@@ -1225,12 +1231,14 @@ private fun LazyListState.inSight(index: Int): Boolean {
 /**
  * One channel: number, logo and name, with what is on now under the name when the guide has it. The
  * channel playing is marked with ▶ and a lighter background; a favorite with ★. A tap watches it;
- * pressing on it for a moment adds it to the favorites or takes it out.
+ * pressing on it for a moment adds it to the favorites or takes it out. [name]: the channel's name as
+ * the list shows it, without what its category's name already says.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TouchChannelRow(
     channel: Channel,
+    name: String,
     isCurrent: Boolean,
     isFavorite: Boolean,
     programme: String?,
@@ -1276,7 +1284,7 @@ private fun TouchChannelRow(
         }
         Column(Modifier.weight(1f)) {
             BasicText(
-                channel.name,
+                name,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = TextStyle(

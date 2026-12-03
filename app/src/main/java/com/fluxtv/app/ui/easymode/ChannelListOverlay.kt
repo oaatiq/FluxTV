@@ -171,6 +171,12 @@ fun ChannelListOverlay(
             else -> byGroup[shownKey].orEmpty()
         }
     }
+    // Under a category's own name, its channels' names without the start they all share with it
+    // ("|FR| DISNEYPLUS EVENTS 01" is "01"), so that what tells them apart is not what gets cut off.
+    val names = remember(channels, shownKey) {
+        val heading = shownKey.takeUnless { it == BROWSE_ALL || it == BROWSE_FAVORITES }
+        withoutSharedStart(channels.map { it.name }, heading)
+    }
 
     LaunchedEffect(focusedKey) {
         if (focusedKey != shownKey) {
@@ -342,13 +348,13 @@ fun ChannelListOverlay(
                     )
                 } else {
                     LazyColumn(state = channelState, modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        itemsIndexed(channels, key = { _, channel -> channel.stableId }) { _, channel ->
+                        itemsIndexed(channels, key = { _, channel -> channel.stableId }) { index, channel ->
                             val programme = remember(guide, channel, now) {
                                 if (now == 0L) null else guide?.nowAndNext(channel, now)?.now?.title
                             }
                             ChannelRow(
                                 number = channel.number,
-                                name = channel.name,
+                                name = names.getOrElse(index) { channel.name },
                                 logoUrl = channel.logoUrl,
                                 isCurrent = channel.stableId == currentId,
                                 isFavorite = channel.stableId in favorites,

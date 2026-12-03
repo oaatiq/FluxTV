@@ -303,7 +303,10 @@ A channel this TV cannot play at all (protected, or in a format it cannot decode
 
 The channel list has two columns: **categories** on the left (Favorites and All channels first, then the
 playlist's own groups with their channel counts) and the **channels** of the highlighted category on the
-right. It opens on the category of the channel you are watching, with that channel selected. The time is at
+right. It opens on the category of the channel you are watching, with that channel selected. When the
+channels of a category all start with its name, as many providers name them (*|FR| DISNEYPLUS EVENTS
+01*, *02*…), the list leaves that start out and shows what tells them apart (*01*, *02*…), which a long
+name would otherwise lose to the *…* at its end; the category's name is at the top. The time is at
 the top right of the list. At the far left of the list is **⚙ Settings**: from the categories, press
 **◀** once more.
 
