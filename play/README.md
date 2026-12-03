@@ -208,7 +208,8 @@ drawn by the GPU: an AVD with `hw.screen=no-touch`, `hw.lcd.width=1920`, `hw.lcd
   password, and: *MotionTV can also sign in to a provider's Xtream Codes account. Settings →
   Playlists → A login: server address
   https://motiontv-test-panel.oaatiq.workers.dev, the user name and password above → Sign in and
-  add → Back. Movies and Series: the chips at the start of the
+  add, and TV starts by itself a few seconds later (or Films / Series on the card that says what was
+  added). Movies and Series: the chips at the start of the
   categories on a phone; on a TV, ◀ to the left edge of the channel list, then ▼. The test server
   holds only public test streams and the Blender Foundation's openly licensed films.* Keep the Worker
   deployed while a review is under way. Never give reviewers a real provider's account: Google cannot
