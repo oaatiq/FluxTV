@@ -63,15 +63,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape, quoteattr
 
 # The live channels unless --m3u names others: name, category, guide id, HLS address. The first two
-# are in MotionTV's demo playlist (play/demo-playlist.m3u); all four are test signals or openly
+# are in MotionTV's demo playlist (play/demo-playlist.m3u); all three are test signals or openly
 # licensed, published for testing players.
 DEFAULT_LIVE = [
     ("Live demo", "Live test streams", "live-demo.mock",
-     "https://demo.unified-streaming.com/k8s/live/stable/live.isml/.m3u8"),
+     "https://demo.unified-streaming.com/k8s/live/trunk/live.isml/.m3u8"),
     ("Big Buck Bunny", "Open movies", "big-buck-bunny.mock",
      "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"),
-    ("Akamai live test", "Live test streams", "akamai-live.mock",
-     "https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8"),
     ("Bip-bop test pattern", "Test patterns", "bipbop.mock",
      "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8"),
 ]

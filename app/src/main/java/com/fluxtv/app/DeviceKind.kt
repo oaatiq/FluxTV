@@ -29,6 +29,27 @@ fun isTelevision(context: Context): Boolean {
     return answer
 }
 
+@Volatile
+private var deviceName: String? = null
+
+/**
+ * What FluxTV calls the device it runs on, in what it tells people: "TV" on a television
+ * ([isTelevision]), "tablet" on a large touch screen, else "phone". Someone on a phone who is told to
+ * check that "the TV" is online is left wondering which TV. Known from [learnDevice], the first thing
+ * FluxTV does as it starts; "TV" before that, as in unit tests.
+ */
+val thisDevice: String get() = deviceName ?: "TV"
+
+/** Works out [thisDevice], once per process. */
+fun learnDevice(context: Context) {
+    if (deviceName != null) return
+    deviceName = when {
+        isTelevision(context) -> "TV"
+        context.resources.configuration.smallestScreenWidthDp >= 600 -> "tablet"
+        else -> "phone"
+    }
+}
+
 private fun detectTelevision(context: Context): Boolean {
     val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
     if (uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) return true

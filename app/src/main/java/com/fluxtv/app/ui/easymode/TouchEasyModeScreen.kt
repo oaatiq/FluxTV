@@ -123,6 +123,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -1759,32 +1760,55 @@ private fun PillButton(
     onClick: () -> Unit
 ) {
     val color = if (primary) OnAccent else FluxOnSurface
-    Row(
+    val style = TextStyle(color = color, fontSize = PILL_TEXT_SP.sp, fontWeight = FontWeight.SemiBold)
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(
         modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(if (primary) FluxAccent else FluxSurfaceVariant)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+        contentAlignment = Alignment.Center
     ) {
-        if (icon != null && !iconAtEnd) {
-            Glyph(icon, color, 24.dp)
-            Spacer(Modifier.width(6.dp))
+        // On a narrow phone, or with the phone's text set large, a label that would not fit whole
+        // ("Previo…") is drawn smaller until it does. Never below PILL_MIN_TEXT_SP at normal text
+        // size, though: past that it is cut short after all. Measured step by step, as Android 14
+        // and later enlarge small text more than large text.
+        val bounded = constraints.hasBoundedWidth
+        val room = constraints.maxWidth - if (icon != null) with(density) { (24.dp + 6.dp).roundToPx() } else 0
+        val fontSize = remember(label, measurer, room) {
+            val smallest = PILL_MIN_TEXT_SP / density.fontScale
+            fun width(sp: Float) = measurer.measure(label, style.copy(fontSize = sp.sp), maxLines = 1, softWrap = false).size.width
+            var sp = PILL_TEXT_SP
+            while (bounded && sp > smallest && width(sp) > room) sp = maxOf(smallest, sp * 0.95f)
+            sp
         }
-        BasicText(
-            label,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = color, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-        )
-        if (icon != null && iconAtEnd) {
-            Spacer(Modifier.width(6.dp))
-            Glyph(icon, color, 24.dp)
+        val textWidth = if (bounded) Modifier.widthIn(max = with(density) { room.coerceAtLeast(0).toDp() }) else Modifier
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null && !iconAtEnd) {
+                Glyph(icon, color, 24.dp)
+                Spacer(Modifier.width(6.dp))
+            }
+            BasicText(
+                label,
+                textWidth,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = style.copy(fontSize = fontSize.sp)
+            )
+            if (icon != null && iconAtEnd) {
+                Spacer(Modifier.width(6.dp))
+                Glyph(icon, color, 24.dp)
+            }
         }
     }
 }
+
+/** A pill button's label size, and the smallest it is made to fit its button (at normal text size). */
+private const val PILL_TEXT_SP = 17f
+private const val PILL_MIN_TEXT_SP = 13f
 
 @Composable
 private fun Glyph(icon: ImageVector, tint: Color, size: Dp) {

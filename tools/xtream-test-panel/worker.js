@@ -17,14 +17,13 @@
  * panel that works. Everything in it suits all ages (the store rating is PEGI 7): keep it so.
  */
 
-// name, category, guide id, HLS address, logo
+// name, category, guide id, HLS address, logo. Public test streams move or close now and then:
+// check that each still plays before a review.
 const LIVE = [
   ["Live demo", "Live test streams", "live-demo.test",
-    "https://demo.unified-streaming.com/k8s/live/stable/live.isml/.m3u8", ""],
+    "https://demo.unified-streaming.com/k8s/live/trunk/live.isml/.m3u8", ""],
   ["Big Buck Bunny", "Open movies", "big-buck-bunny.test",
     "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8", "https://archive.org/services/img/BigBuckBunny_124"],
-  ["Akamai live test", "Live test streams", "akamai-live.test",
-    "https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8", ""],
   ["Bip-bop test pattern", "Test patterns", "bipbop.test",
     "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8", ""],
 ];

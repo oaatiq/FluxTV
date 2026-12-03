@@ -59,14 +59,21 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,6 +107,7 @@ import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.LocalTouchUi
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.max
 
 /** How long the remote rests on a category before the grid shows it, as the channel list previews. */
 private const val PREVIEW_DELAY_MS = 300L
@@ -683,7 +691,7 @@ private fun MoviePage(
         details?.durationSec?.let(::formatLength),
         (details?.rating ?: item.rating)?.let { "★ " + String.format(Locale.ROOT, "%.1f", it) },
         details?.genre
-    ).joinToString("   ·   ")
+    ).filter { it.isNotBlank() }
 
     val buttons: @Composable () -> Unit = {
         ButtonRow {
@@ -749,7 +757,7 @@ private fun Credit(label: String, value: String) {
 @Composable
 private fun DetailLayout(
     title: String,
-    meta: String,
+    meta: List<String>,
     posterUrl: String?,
     backdropUrl: String?,
     onBack: () -> Unit,
@@ -770,7 +778,7 @@ private fun DetailLayout(
                     Column(Modifier.weight(1f)) {
                         Title(title)
                         Spacer(Modifier.height(6.dp))
-                        BasicText(meta, style = TextStyle(color = FluxMuted, fontSize = 14.sp))
+                        FactsLine(meta, fontSize = 14.sp, gap = 8.dp)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -785,13 +793,73 @@ private fun DetailLayout(
                 Column(Modifier.weight(1f)) {
                     Title(title)
                     Spacer(Modifier.height(8.dp))
-                    BasicText(meta, style = TextStyle(color = FluxMuted, fontSize = 20.sp))
+                    FactsLine(meta, fontSize = 20.sp, gap = 12.dp)
                     Spacer(Modifier.height(24.dp))
                     buttons()
                     Spacer(Modifier.height(24.dp))
                     body()
                 }
             }
+        }
+    }
+}
+
+/**
+ * The facts under a title (year, length, rating, genre), with a dot between those on the same line.
+ * A fact that does not fit goes to the next line whole, with no dot before it, so a narrow screen
+ * never leaves a dot hanging at the end of a line. A fact longer than a whole line (a long genre)
+ * wraps by itself.
+ */
+@Composable
+private fun FactsLine(facts: List<String>, fontSize: TextUnit, gap: Dp) {
+    if (facts.isEmpty()) return
+    val style = TextStyle(color = FluxMuted, fontSize = fontSize)
+    Layout(content = {
+        facts.forEach { BasicText(it, style = style) }
+        repeat(facts.size - 1) {
+            BasicText("·", Modifier.padding(horizontal = gap).clearAndSetSemantics {}, style = style)
+        }
+    }) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val texts = measurables.take(facts.size).map { it.measure(loose) }
+        val dots = measurables.drop(facts.size).map { it.measure(loose) }
+        // The facts on each line: one goes to the next line when it does not fit after a dot.
+        val lines = mutableListOf<MutableList<Int>>()
+        var x = 0
+        texts.forEachIndexed { i, text ->
+            if (i > 0 && x + dots[i - 1].width + text.width <= constraints.maxWidth) {
+                lines.last().add(i)
+                x += dots[i - 1].width + text.width
+            } else {
+                lines.add(mutableListOf(i))
+                x = text.width
+            }
+        }
+        // A line's pieces (its facts, and a dot before each but the first) share one baseline: the
+        // rating's ★ comes from a taller font than the digits beside it.
+        fun Placeable.baseline() = this[FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: height
+        val placed = mutableListOf<Pair<Placeable, IntOffset>>()
+        var top = 0
+        var width = 0
+        for (line in lines) {
+            val pieces = line.flatMap { i -> if (i == line.first()) listOf(texts[i]) else listOf(dots[i - 1], texts[i]) }
+            val baseline = pieces.maxOf { it.baseline() }
+            var left = 0
+            var bottom = top
+            for (piece in pieces) {
+                val y = top + baseline - piece.baseline()
+                placed.add(piece to IntOffset(left, y))
+                left += piece.width
+                bottom = max(bottom, y + piece.height)
+            }
+            width = max(width, left)
+            top = bottom
+        }
+        layout(
+            width.coerceIn(constraints.minWidth, constraints.maxWidth),
+            top.coerceIn(constraints.minHeight, constraints.maxHeight)
+        ) {
+            placed.forEach { (piece, at) -> piece.placeRelative(at) }
         }
     }
 }
@@ -838,7 +906,7 @@ private fun SeriesPage(
         if (seasons.isNotEmpty()) (if (seasons.size == 1) "1 season" else "${seasons.size} seasons") else null,
         (details?.rating ?: item.rating)?.let { "★ " + String.format(Locale.ROOT, "%.1f", it) },
         details?.genre
-    ).joinToString("   ·   ")
+    ).filter { it.isNotBlank() }
     val title = details?.name?.takeIf { it.isNotBlank() } ?: item.name
     val poster = item.posterUrl ?: details?.posterUrl
 
@@ -876,7 +944,7 @@ private fun SeriesPage(
                         Column(Modifier.weight(1f)) {
                             Title(title)
                             Spacer(Modifier.height(6.dp))
-                            BasicText(meta, style = TextStyle(color = FluxMuted, fontSize = 14.sp))
+                            FactsLine(meta, fontSize = 14.sp, gap = 8.dp)
                         }
                     }
                 }
@@ -899,7 +967,7 @@ private fun SeriesPage(
                     Spacer(Modifier.height(14.dp))
                     Title(title)
                     Spacer(Modifier.height(6.dp))
-                    BasicText(meta, style = TextStyle(color = FluxMuted, fontSize = 19.sp))
+                    FactsLine(meta, fontSize = 19.sp, gap = 12.dp)
                     Spacer(Modifier.height(12.dp))
                     SeriesStatus(detail, details) { d ->
                         d.plot?.let {

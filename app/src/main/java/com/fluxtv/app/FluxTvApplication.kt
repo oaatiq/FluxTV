@@ -28,6 +28,8 @@ class FluxTvApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         BootTrace.applicationStartedMs = SystemClock.elapsedRealtime()
+        // Before anything says "this TV" (or "this phone"): see thisDevice.
+        learnDevice(this)
         // First, so that a crash anywhere after this leaves a note in the Diagnostics history.
         CrashNotes.install(this) {
             if (::container.isInitialized) container.playerController.status.value.channel?.name else null
