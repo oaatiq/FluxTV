@@ -82,8 +82,9 @@ is not possible for the release key's own job of updating TVs.
 
 **On GitHub**, the *Play bundle* workflow (`.github/workflows/play-bundle.yml`) builds it with the
 release key from the repository secrets the Release workflow already uses: **Actions → Play bundle
-→ Run workflow**. When the run is done, its page lists *MotionTV-1.2.N* under **Artifacts**:
-download it, unzip it, and upload the `.aab` inside. The page also shows the certificate SHA-256 of
+→ Run workflow**, where *Version name* can be given (1.2.0, then 1.2.1 and so on; left empty, it is
+1.2 and the build number, 1.2.N). When the run is done, its page lists *MotionTV-* and that version
+under **Artifacts**: download it, unzip it, and upload the `.aab` inside. The page also shows the certificate SHA-256 of
 the key that signed it, which must be the one Play Console shows under **App integrity → Play app
 signing → Upload key certificate**. If MotionTV's upload key is another key, add it as the secrets
 `FLUXTV_UPLOAD_KEYSTORE_BASE64` and `FLUXTV_UPLOAD_KEYSTORE_PASSWORD` (the top of the workflow file

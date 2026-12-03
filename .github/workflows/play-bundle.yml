@@ -10,11 +10,20 @@
 # to upload, FLUXTV_UPLOAD_KEY_PASSWORD to that keystore's password), and that key signs it instead.
 # Play takes only a bundle signed with the app's upload key: the run shows the certificate's SHA-256
 # to compare with Play Console (App integrity → Play app signing → Upload key certificate).
+#
+# The version name is fluxtv.versionName in gradle.properties and the build number (1.2.117), unless
+# Run workflow is given one (1.2.0). Play tells builds apart only by the build number, which always
+# counts the commits; the name is what people see, so a name typed by hand is a new one each time.
 
 name: Play bundle
 
 on:
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Version name people see, such as 1.2.0. Leave empty for the version in gradle.properties and the build number."
+        required: false
+        default: ""
   push:
     branches: [main]
     paths: [.github/workflows/play-bundle.yml]
@@ -43,9 +52,20 @@ jobs:
 
       - name: Version
         id: version
+        env:
+          GIVEN_NAME: ${{ inputs.version_name }}
         run: |
           code="$(git rev-list --count HEAD)"
-          name="$(sed -n 's/^fluxtv\.versionName=//p' gradle.properties | tr -d '[:space:]').$code"
+          given="$(printf '%s' "${GIVEN_NAME:-}" | tr -d '[:space:]')"
+          if [ -n "$given" ]; then
+            if ! printf '%s' "$given" | grep -Eq '^[0-9]+(\.[0-9]+){1,3}$'; then
+              echo "::error::The version name \"$given\" is not numbers and dots, such as 1.2.0."
+              exit 1
+            fi
+            name="$given"
+          else
+            name="$(sed -n 's/^fluxtv\.versionName=//p' gradle.properties | tr -d '[:space:]').$code"
+          fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "MotionTV $name (build $code)"
