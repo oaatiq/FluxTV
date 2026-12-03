@@ -271,7 +271,7 @@ private fun AdminMenu(
         SectionTitle("${AppName} Settings")
         BasicText(
             (state.settings.activePlaylist?.let { "“${it.name}” • " } ?: "") + "${state.channels.size} channels" +
-                if (state.lastUpdatedMs > 0) " • updated ${formatTime(state.lastUpdatedMs)}" else "",
+                if (state.lastUpdatedMs > 0) " • updated ${saidTime(state.lastUpdatedMs)}" else "",
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = FluxMuted, fontSize = 18.sp)
@@ -334,7 +334,7 @@ internal fun tvMenuSections(
             facts = listOfNotNull(
                 "In use" to (active?.let { "“${it.name}”" } ?: "None yet"),
                 "Channels" to if (state.isRefreshing) loadingShort(state.loadProgress) else channelCount.toString(),
-                "Updated" to formatTime(state.lastUpdatedMs),
+                "Updated" to if (state.lastUpdatedMs > 0) saidTime(state.lastUpdatedMs).capitalized() else "—",
                 ("Saved playlists" to settings.playlists.size.toString()).takeIf { settings.playlists.size > 1 }
             ),
             onClick = { onSelect(AdminSection.PLAYLISTS) }
@@ -344,11 +344,11 @@ internal fun tvMenuSections(
             icon = Icons.Filled.Star,
             title = "Channels & favorites",
             value = if (favoriteCount > 0) "$favoriteCount ★" else null,
-            description = "Mark the channels watched most with ★. Easy Mode can then show only those, so a " +
+            description = "Mark the channels watched most with ★. TV can then show only those, so a " +
                 "long list stays short. Each playlist keeps its own favorites.",
             facts = listOf(
                 "Favorites" to if (favoriteCount > 0) "$favoriteCount of $channelCount" else "None yet",
-                "Easy Mode shows" to if (settings.favoritesOnly) "Favorites only" else "All channels"
+                "TV shows" to if (settings.favoritesOnly) "Favorites only" else "All channels"
             ),
             onClick = { onSelect(AdminSection.CHANNELS) }
         ),
@@ -404,7 +404,7 @@ internal fun tvMenuSections(
                 "This ${AppName}" to installedVersion,
                 "Newest" to (updates.latest?.label ?: if (updates.phase == UpdatePhase.UP_TO_DATE) "The same" else "—"),
                 "Automatic updates" to onOff(settings.autoUpdate),
-                "Last looked" to if (updates.lastCheckMs > 0) formatTime(updates.lastCheckMs) else "Not yet"
+                "Last looked" to if (updates.lastCheckMs > 0) saidTime(updates.lastCheckMs).capitalized() else "Not yet"
             ),
             onClick = { onSelect(AdminSection.UPDATES) }
         )
@@ -696,7 +696,7 @@ private fun GuideStatus(vm: AppViewModel, playlist: SavedPlaylist, inUse: Boolea
         guide.updatedAtMs > 0 && guide.playlistId == playlist.id && guide.channelCount == 0 ->
             "The programme guide has none of this playlist's channels."
         guide.updatedAtMs > 0 && guide.playlistId == playlist.id ->
-            "Programme guide: Now and Next for ${guide.channelCount} channels, updated ${formatTime(guide.updatedAtMs)}" +
+            "Programme guide: Now and Next for ${guide.channelCount} channels, updated ${saidTime(guide.updatedAtMs)}" +
                 if (own) " (the link set here)." else "."
         !own && named.isEmpty() -> "This playlist names no programme guide. Set one with Programme guide."
         else -> "The programme guide loads shortly after TV starts playing."
@@ -1091,11 +1091,16 @@ private fun ChannelsSection(state: UiState, vm: AppViewModel) {
             BasicText("Favorites of “${it.name}”: each playlist keeps its own.", style = TextStyle(color = FluxMuted, fontSize = 18.sp))
         }
         FluxToggleRow(
-            "Easy Mode shows favorites only",
+            "Show only favorite channels",
             state.settings.favoritesOnly,
             Modifier.formWidth(0.7f),
             focusRequester = first
         ) { vm.setFavoritesOnly(it) }
+        BasicText(
+            "TV then lists only the channels marked ★. With none marked, it still shows them all.",
+            modifier = Modifier.formWidth(0.8f),
+            style = TextStyle(color = FluxMuted, fontSize = 16.sp)
+        )
         BasicText(
             if (touch) "Tap a channel to add or remove a favorite ★" else "OK: add or remove a favorite ★",
             style = TextStyle(color = FluxMuted, fontSize = 18.sp)
@@ -1137,12 +1142,6 @@ private fun TouchPreferences(state: UiState, vm: AppViewModel) {
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         SectionTitle("Preferences")
-        FluxToggleRow(
-            "Easy Mode shows favorites only",
-            state.settings.favoritesOnly,
-            Modifier.formWidth(0.7f)
-        ) { vm.setFavoritesOnly(it) }
-
         BasicText("Text size", style = TextStyle(color = FluxMuted, fontSize = 18.sp))
         ButtonRow(spacing = 12.dp) {
             FluxChip("Normal", state.settings.textSizePercent == TEXT_SIZE_NORMAL) { vm.setTextSize(TEXT_SIZE_NORMAL) }
@@ -1263,14 +1262,6 @@ private fun TvPreferences(state: UiState, vm: AppViewModel) {
     val qualities = listOf(0, 720, 1080)
     val refreshHours = listOf(6, 12, 24)
     val items = listOf(
-        TvSettingItem(
-            key = "favoritesOnly",
-            label = "Favorites only",
-            title = "Easy Mode shows favorites only",
-            description = "TV lists only the channels marked ★ in Channels & favorites. A playlist with no " +
-                "favorites still shows all its channels, rather than none.",
-            kind = TvSettingKind.Toggle(settings.favoritesOnly) { vm.setFavoritesOnly(it) }
-        ),
         TvSettingItem(
             key = "textSize",
             label = "Text size on TV",
@@ -1546,7 +1537,7 @@ private fun UpdatesSection(state: UiState, vm: AppViewModel) {
                 "Newest",
                 updates.latest?.label ?: if (updates.phase == UpdatePhase.UP_TO_DATE) "The same" else "—"
             )
-            InfoRow("Last looked", if (updates.lastCheckMs > 0) formatTime(updates.lastCheckMs) else "Not yet")
+            InfoRow("Last looked", if (updates.lastCheckMs > 0) saidTime(updates.lastCheckMs).capitalized() else "Not yet")
         }
         BasicText(
             updateStatusText(updates, route, state.settings.autoUpdate),
@@ -1554,7 +1545,7 @@ private fun UpdatesSection(state: UiState, vm: AppViewModel) {
         )
         updates.problem?.let { problem ->
             val retry = if (!updates.blocked && updates.nextTryMs > System.currentTimeMillis()) {
-                " Next try: ${formatTime(updates.nextTryMs)}."
+                " Next try: ${saidTime(updates.nextTryMs)}."
             } else {
                 ""
             }
@@ -1721,5 +1712,11 @@ private fun decodeLabel(d: DiagnosticsSnapshot): String {
 private fun formatMbps(bitsPerSecond: Long): String =
     String.format(Locale.getDefault(), "%.1f Mbps", bitsPerSecond / 1_000_000.0)
 
+/** A moment in Settings, in words: "today 17:43" ([whenText]). */
+private fun saidTime(ms: Long): String = whenText(ms, System.currentTimeMillis())
+
+private fun String.capitalized(): String = replaceFirstChar { it.uppercase() }
+
+/** Diagnostics' history: to the second, as a log is read. */
 private fun formatTime(ms: Long): String =
     if (ms <= 0) "—" else SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(ms))

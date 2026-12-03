@@ -78,7 +78,8 @@ implementation.
 - **REQ-CH-005/006** — virtualised `LazyColumn` + direct number entry for far jumps.
 - **REQ-CH-007** — a dead channel is just a row; the list stays usable.
 - **REQ-FAV-001/002** — favorites via hold-OK (Easy Mode) or the admin Channels screen.
-- **REQ-FAV-003** — *favorites-only* Easy Mode (`SettingsRepository.favoritesOnly`, lineup filter).
+- **REQ-FAV-003** — *favorites-only* Easy Mode (`SettingsRepository.favoritesOnly`, lineup filter), set in
+  one place, Settings → Channels & favorites (*Show only favorite channels*).
   Favorites belong to the playlist in use; one with none shows all its channels (`lineupOf`) rather
   than an empty screen.
 

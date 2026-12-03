@@ -79,11 +79,23 @@ internal fun updatedText(
     zone: TimeZone = TimeZone.getDefault(),
     time: (Long) -> String = ::shortTime,
     date: (Long) -> String = ::mediumDate
-): String = when (daysBetween(updatedMs, nowMs, zone)) {
-    0L -> "Updated today ${time(updatedMs)}"
-    1L -> "Updated yesterday ${time(updatedMs)}"
+): String = "Updated " + whenText(updatedMs, nowMs, zone, time, date)
+
+/**
+ * A moment as a person says it, for Settings: "today 04:38", "yesterday 22:10", "12 Mar 2027, 04:38",
+ * rather than "03-12 04:38:12". Only Diagnostics' history keeps the seconds, being a log.
+ */
+internal fun whenText(
+    ms: Long,
+    nowMs: Long,
+    zone: TimeZone = TimeZone.getDefault(),
+    time: (Long) -> String = ::shortTime,
+    date: (Long) -> String = ::mediumDate
+): String = when (daysBetween(ms, nowMs, zone)) {
+    0L -> "today ${time(ms)}"
+    1L -> "yesterday ${time(ms)}"
     // Older, or ahead of the clock (a TV's clock can be wrong until it has synced): the date says it.
-    else -> "Updated ${date(updatedMs)}, ${time(updatedMs)}"
+    else -> "${date(ms)}, ${time(ms)}"
 }
 
 /** Calendar days from [fromMs] to [toMs] where [zone] is: 0 on the same day, 1 on the next. */

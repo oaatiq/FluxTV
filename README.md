@@ -503,11 +503,12 @@ panel (**▶**). Sections:
   from a phone), see the saved ones with the one in use marked **IN USE** and how each login's
   subscription stands, and open one to **Use this playlist**, refresh it, rename it, change its link,
   set its programme guide link, or delete it. See [Playlists](#playlists) below.
-- **Channels & favorites** — curate favorites (OK toggles ★) and enable *favorites-only* Easy Mode,
-  so a 2,000-channel subscription can show your grandfather just the handful he watches. Favorites
+- **Channels & favorites** — curate favorites (OK toggles ★) and **Show only favorite channels**, the
+  one place it is set, so a 2,000-channel subscription can show your grandfather just the handful he
+  watches. Favorites
   belong to the playlist in use; a playlist with none shows all its channels even in favorites-only
   mode, rather than nothing.
-- **Preferences** — favorites-only, text size on TV (Normal / Large / Extra large), even volume
+- **Preferences** — text size on TV (Normal / Large / Extra large), even volume
   between channels, max quality (Auto / 720p / 1080p), refresh-rate matching (switching it off puts
   the TV back in its own mode at once), auto-refresh interval, the **player
   name** sent to the provider (User-Agent: some providers only serve players they know; empty means

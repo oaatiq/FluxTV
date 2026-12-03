@@ -75,6 +75,16 @@ class PlaylistTextTest {
     }
 
     @Test
+    fun settingsSaysAMomentInWordsNotAsATimestamp() {
+        val time = { ms: Long -> "T${(ms - now) / (60 * 60 * 1000L)}" }
+        assertEquals("today T-2", whenText(now - 2 * 60 * 60 * 1000L, now, utc, time, ::date))
+        assertEquals("yesterday T-24", whenText(now - day, now, utc, time, ::date))
+        assertEquals("D-3, T-72", whenText(now - 3 * day, now, utc, time, ::date))
+        // A retry later today is today; one on another day says its date.
+        assertEquals("today T1", whenText(now + 60 * 60 * 1000L, now, utc, time, ::date))
+    }
+
+    @Test
     fun theKindOfPlaylistIsSaidInTheProvidersWords() {
         val login = SavedPlaylist("1", "xtr1", "http://p.example:8080/get.php?username=a&password=b&type=m3u_plus&output=ts")
         val link = SavedPlaylist("2", "MyTV", "https://p.example/list.m3u")
