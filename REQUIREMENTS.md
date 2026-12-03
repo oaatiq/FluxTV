@@ -142,7 +142,10 @@ implementation.
 ## Multiple-playlist management (added section)
 - **Save, name and manage several playlists in Administrator Mode → Settings → Playlists only** —
   `SavedPlaylist` list in `SettingsRepository`; `PlaylistsSection` (`ui/admin/PlaylistsUi.kt`) lists
-  them with the one in use marked *IN USE*; `PlaylistSection` offers *Use this playlist*, *Rename*, *Change link* and *Delete*.
+  them with the one in use marked *IN USE* and *Use this playlist* under each other one (`UseButton`);
+  `PlaylistSection` offers *Use this playlist*, *Rename*, *Change link* and *Delete*. Once a switch has
+  loaded, `SwitchedCard` offers *Watch now* (and *Films* / *Series* for a login) and counts down to TV
+  (`rememberAutoStart`, shared with the first playlist's card).
   Added from the phone (or typed), with a name chosen there or the provider's address by default.
 - **One playlist in use; never combined** — `FluxSettings.activePlaylist`; `ChannelRepository` holds
   one playlist's channels (`playlistId`) and refuses to refresh any other into them.

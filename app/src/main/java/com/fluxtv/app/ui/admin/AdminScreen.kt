@@ -578,6 +578,10 @@ private fun PlaylistSection(state: UiState, vm: AppViewModel, id: String, onGone
                 editing = PlaylistEdit.GUIDE
             }
         }
+        // Right under the buttons, where they are pressed: the load, how it went, and once Use this
+        // playlist has put it in use, TV in a moment.
+        PlaylistMessages(state)
+        SwitchedCard(state, vm)
         when (editing) {
             PlaylistEdit.NAME -> {
                 FluxTextField(
@@ -668,7 +672,6 @@ private fun PlaylistSection(state: UiState, vm: AppViewModel, id: String, onGone
                 }
             }
         }
-        PlaylistMessages(state)
     }
 }
 

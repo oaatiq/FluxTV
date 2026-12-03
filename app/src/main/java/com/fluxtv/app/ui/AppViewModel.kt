@@ -123,6 +123,12 @@ data class PhoneSetup(
     val ended: Boolean = false
 )
 
+/**
+ * "Use this playlist" has loaded [name] ([count] channels) and put it in use: Settings offers to watch
+ * it, and starts TV by itself after a moment, as for the first playlist.
+ */
+data class Switched(val playlistId: String, val name: String, val count: Int)
+
 data class UiState(
     val mode: AppMode = AppMode.STARTING,
     val overlay: EasyOverlay = EasyOverlay.NONE,
@@ -151,6 +157,8 @@ data class UiState(
     val firstLoadFailed: Boolean = false,
     /** How adding the last playlist went (Settings, and the phone page). */
     val addStatus: AddStatus? = null,
+    /** The playlist "Use this playlist" last put in use, while Settings is still open on it. */
+    val switched: Switched? = null,
     /** How the account of the playlist open in Settings stands, for an account with a provider. */
     val accountCheck: AccountCheck? = null,
     val phoneSetup: PhoneSetup? = null,
@@ -881,7 +889,7 @@ class AppViewModel(
         numberJob?.cancel()
         if (st.currentChannel != null && !st.playerClosed) retuneWhenOnScreen = true
         container.playerController.stopForOtherPlayback(if (kind == LibraryKind.MOVIES) "Movies" else "Series")
-        _state.update { it.copy(mode = AppMode.LIBRARY, overlay = EasyOverlay.NONE, numberEntry = "") }
+        _state.update { it.copy(mode = AppMode.LIBRARY, overlay = EasyOverlay.NONE, numberEntry = "", switched = null) }
         library.open(login, playlist.id, kind, st.settings.effectiveUserAgent)
     }
 
@@ -904,13 +912,13 @@ class AppViewModel(
 
     fun requestAdmin() {
         numberJob?.cancel()
-        _state.update { it.copy(mode = AppMode.ADMIN, overlay = EasyOverlay.NONE) }
+        _state.update { it.copy(mode = AppMode.ADMIN, overlay = EasyOverlay.NONE, switched = null) }
         container.playerController.onPause()
     }
 
     fun exitAdmin() {
         stopPhoneSetup()
-        _state.update { it.copy(mode = AppMode.EASY) }
+        _state.update { it.copy(mode = AppMode.EASY, switched = null) }
         if (retuneIfReturning()) return
         // Settings took the video surface away, so the channel is re-tuned once the new one is in
         // place; resuming the paused stream before that only played a moment of stale sound.
@@ -925,7 +933,7 @@ class AppViewModel(
 
     /** A screen of Settings → Playlists has opened: what the last one said is not carried over. */
     fun clearPlaylistMessages() = _state.update { st ->
-        st.copy(lastRefreshMessage = null, addStatus = st.addStatus.takeIf { it == AddStatus.Checking })
+        st.copy(lastRefreshMessage = null, addStatus = st.addStatus.takeIf { it == AddStatus.Checking }, switched = null)
     }
 
     /** A link (or a file path) typed on the TV. */
@@ -1029,25 +1037,27 @@ class AppViewModel(
         val playlist = s.playlists.firstOrNull { it.id == id } ?: return
         // Busy, here, before anything is launched: OK pressed twice must not switch twice.
         if (_state.value.isRefreshing || playlist.id == s.activePlaylistId) return
-        _state.update { it.copy(isRefreshing = true, lastRefreshMessage = null) }
+        _state.update { it.copy(isRefreshing = true, lastRefreshMessage = null, switched = null) }
         viewModelScope.launch {
             val outcome = withLoadProgress { onProgress ->
                 container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent, onProgress = onProgress)
             }
-            val message = when (outcome) {
+            when (outcome) {
                 is RefreshOutcome.Success -> {
                     container.settingsRepository.setActivePlaylist(playlist.id)
                     log("Now using “${playlist.name}” (${outcome.count} channels)")
                     tuneActivePlaylist()
-                    "Now using “${playlist.name}”: ${outcome.count} channels."
+                    // Said by the card that offers to watch it (SwitchedCard), rather than in a line.
+                    val done = Switched(playlist.id, playlist.name, outcome.count)
+                    _state.update { it.copy(isRefreshing = false, switched = done) }
                 }
                 is RefreshOutcome.Failed -> {
                     log("Could not switch to “${playlist.name}”: ${outcome.reason}")
-                    describeProblem(outcome, isAccountLink(playlist.url, playlist.type)) +
+                    val message = describeProblem(outcome, isAccountLink(playlist.url, playlist.type)) +
                         (s.activePlaylist?.let { " Still using “${it.name}”." } ?: "")
+                    _state.update { it.copy(isRefreshing = false, lastRefreshMessage = message) }
                 }
             }
-            _state.update { it.copy(isRefreshing = false, lastRefreshMessage = message) }
         }
     }
 

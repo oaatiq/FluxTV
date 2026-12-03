@@ -1,6 +1,7 @@
 package com.fluxtv.app.ui.admin
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -21,6 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,8 +32,8 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -40,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -133,6 +138,8 @@ internal fun PlaylistsSection(
         if (!touch) runCatching { first.requestFocus() }
     }
     val settings = state.settings
+    // The playlist whose Use this playlist was pressed in the list, which says it is loading.
+    var switchingId by remember { mutableStateOf<String?>(null) }
     // Days to an end are counted from when the screen opened: near enough, and it opens often.
     val now = remember { System.currentTimeMillis() }
     Column(
@@ -194,14 +201,19 @@ internal fun PlaylistsSection(
                             updated = if (inUse && state.lastUpdatedMs > 0) updatedText(state.lastUpdatedMs, System.currentTimeMillis()) else null,
                             refreshing = inUse && state.isRefreshing,
                             onOpen = { onOpen(playlist.id) },
-                            onRefresh = if (inUse) vm::refreshNow else null
+                            onRefresh = if (inUse) vm::refreshNow else null,
+                            onUse = if (inUse) null else {
+                                { switchingId = playlist.id; vm.usePlaylist(playlist.id) }
+                            },
+                            switching = state.isRefreshing && switchingId == playlist.id
                         )
                     }
                 }
             }
+            SwitchedCard(state, vm)
             BasicText(
-                if (touch) "Tap a playlist to use it, rename it or delete it. TV shows one playlist at a time."
-                else "Choose a playlist to use it, refresh it, rename it or delete it. TV shows one playlist at a time.",
+                if (touch) "Use this playlist puts it on TV. Tap a playlist to rename it, change it or delete it. TV shows one playlist at a time."
+                else "Use this playlist puts it on TV. Choose a playlist to refresh it, rename it, change it or delete it. TV shows one playlist at a time.",
                 style = TextStyle(color = FluxMuted, fontSize = 16.sp)
             )
         }
@@ -466,7 +478,9 @@ private fun SavedPlaylistRow(
     updated: String?,
     refreshing: Boolean,
     onOpen: () -> Unit,
-    onRefresh: (() -> Unit)?
+    onRefresh: (() -> Unit)?,
+    onUse: (() -> Unit)? = null,
+    switching: Boolean = false
 ) {
     val touch = LocalTouchUi.current
     var focused by remember { mutableStateOf(false) }
@@ -552,6 +566,57 @@ private fun SavedPlaylistRow(
                 )
             }
         }
+        // Not in use: put in use from the list itself, without opening it first. With a remote, ▼
+        // from the playlist reaches it.
+        if (!inUse && onUse != null) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 66.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BasicText(
+                    if (switching) "Loading the channels…" else "Not in use",
+                    modifier = Modifier.weight(1f),
+                    style = TextStyle(color = if (switching) FluxAccent else FluxMuted, fontSize = 14.sp)
+                )
+                UseButton(busy = switching, onClick = onUse)
+            }
+        }
+    }
+}
+
+/**
+ * "Use this playlist" under a saved playlist. Filled when it has the focus, as any button with a
+ * remote; it stays focusable while the playlist loads, so the focus does not jump away.
+ */
+@Composable
+private fun UseButton(busy: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    val color = when {
+        focused -> OnAccent
+        busy -> FluxMuted
+        else -> FluxAccent
+    }
+    Row(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(shape)
+            .clickable(role = Role.Button) { if (!busy) onClick() }
+            .background(if (focused) FluxAccent else Color.Transparent)
+            .border(3.dp, if (focused) FluxFocus else Color.Transparent, shape)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(
+            rememberVectorPainter(Icons.Filled.PlayArrow),
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            colorFilter = ColorFilter.tint(color)
+        )
+        Spacer(Modifier.width(6.dp))
+        BasicText("Use this playlist", style = TextStyle(color = color, fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
     }
 }
 
@@ -803,9 +868,10 @@ internal fun AddStatusCard(
 
 /**
  * Added: what the new playlist brings (its channels, and for a login films and series), and what to do
- * next. With a remote, the focus goes to that, so OK does it.
+ * next. With a remote, the focus goes to that, so OK does it. The first playlist is in use at once,
+ * and so is one put in use from here with Use this playlist: TV then starts by itself after a moment
+ * ([rememberAutoStart]).
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AddedCard(state: UiState, vm: AppViewModel, status: AddStatus.Added, onNotNow: (() -> Unit)?) {
     val touch = LocalTouchUi.current
@@ -814,24 +880,106 @@ private fun AddedCard(state: UiState, vm: AppViewModel, status: AddStatus.Added,
     val login = saved != null && playlistKind(saved) == PlaylistKind.LOGIN
     val next = remember { FocusRequester() }
     LaunchedEffect(status.playlistId) { if (!touch) runCatching { next.requestFocus() } }
-    // The very first playlist: nothing else to set up, so TV starts by itself after a moment, unless
-    // the administrator stays (Stay in Settings on a phone, Back, or with a remote, moving off Watch
-    // now). Read each time: the settings that put it in use can arrive just after the status does.
-    var stayed by remember(status.playlistId) { mutableStateOf(false) }
-    val autoStart = status.inUse && inUse && status.count > 0 && !stayed
-    var waitedMs by remember(status.playlistId) { mutableLongStateOf(0L) }
-    LaunchedEffect(status.playlistId, autoStart) {
-        if (!autoStart) return@LaunchedEffect
-        while (waitedMs < AUTO_START_MS) {
-            delay(AUTO_START_TICK_MS)
-            waitedMs += AUTO_START_TICK_MS
+    // Read each time: the settings that put it in use can arrive just after the status does.
+    val switchedHere = state.switched?.playlistId == status.playlistId
+    val auto = rememberAutoStart(
+        key = status.playlistId to switchedHere,
+        eligible = inUse && status.count > 0 && (status.inUse || switchedHere),
+        onStart = vm::exitAdmin
+    )
+    ResultCard(
+        title = "Added “${status.name}”",
+        subtitle = when {
+            auto.active -> "Your channels are ready."
+            inUse -> "In use: TV shows it when you leave Settings."
+            else -> "Saved. It is not in use yet."
+        },
+        count = status.count,
+        login = login
+    ) {
+        if (auto.active) StartingSoon(remainingMs = auto.remainingMs, remote = !touch)
+        ButtonRow {
+            // One button whose job follows the playlist, so the focus stays on it once it is in use.
+            WatchButton(
+                text = when {
+                    auto.active -> "Watch now"
+                    inUse -> "Watch TV"
+                    else -> "Use this playlist"
+                },
+                focusRequester = next,
+                onLeave = auto.stay
+            ) {
+                if (inUse) vm.exitAdmin() else vm.usePlaylist(status.playlistId)
+            }
+            if (inUse) LibraryButtons(state, vm, login)
+            if (auto.active && touch) FluxButton("Stay in Settings") { auto.stay() }
+            if (!inUse && onNotNow != null) FluxButton("Not now") { onNotNow() }
         }
-        vm.exitAdmin()
+        if (!inUse) {
+            state.settings.activePlaylist?.let {
+                BasicText(
+                    "TV keeps showing “${it.name}” until you choose Use this playlist.",
+                    style = TextStyle(color = FluxMuted, fontSize = 15.sp)
+                )
+            }
+        }
+        PlaylistMessages(state)
     }
-    var watchFocused by remember { mutableStateOf(false) }
+}
+
+/**
+ * Use this playlist has loaded a saved playlist and put it in use: what it brings, and TV in a moment,
+ * as after adding the first playlist, rather than a line saying so and three presses of Back. Not where
+ * the card of the playlist just added says it already.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun SwitchedCard(state: UiState, vm: AppViewModel) {
+    val switched = state.switched ?: return
+    if (switched.playlistId != state.settings.activePlaylistId) return
+    if ((state.addStatus as? AddStatus.Added)?.playlistId == switched.playlistId) return
+    val touch = LocalTouchUi.current
+    val saved = state.settings.playlists.firstOrNull { it.id == switched.playlistId }
+    val login = saved != null && playlistKind(saved) == PlaylistKind.LOGIN
+    val watch = remember { FocusRequester() }
+    val sight = remember { BringIntoViewRequester() }
+    LaunchedEffect(switched) {
+        // With a remote, the focus scrolls it into sight; on a phone it is brought there.
+        if (!touch) runCatching { watch.requestFocus() } else runCatching { sight.bringIntoView() }
+    }
+    val auto = rememberAutoStart(key = switched, eligible = switched.count > 0, onStart = vm::exitAdmin)
+    ResultCard(
+        title = "Now using “${switched.name}”",
+        subtitle = if (auto.active) "Your channels are ready." else "TV shows it when you leave Settings.",
+        count = switched.count,
+        login = login,
+        modifier = Modifier.bringIntoViewRequester(sight)
+    ) {
+        if (auto.active) StartingSoon(remainingMs = auto.remainingMs, remote = !touch)
+        ButtonRow {
+            WatchButton(if (auto.active) "Watch now" else "Watch TV", focusRequester = watch, onLeave = auto.stay) {
+                vm.exitAdmin()
+            }
+            LibraryButtons(state, vm, login)
+            if (auto.active && touch) FluxButton("Stay in Settings") { auto.stay() }
+        }
+    }
+}
+
+/** The card a playlist's result is said in: a tick, a title and a line, then what it brings. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ResultCard(
+    title: String,
+    subtitle: String,
+    count: Int,
+    login: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
     val shape = RoundedCornerShape(18.dp)
     Column(
-        modifier = Modifier
+        modifier = modifier
             .formWidth(0.7f)
             .clip(shape)
             .background(FluxSurface)
@@ -850,66 +998,72 @@ private fun AddedCard(state: UiState, vm: AppViewModel, status: AddStatus.Added,
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                BasicText(
-                    "Added “${status.name}”",
-                    style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                )
-                BasicText(
-                    when {
-                        autoStart -> "Your channels are ready."
-                        inUse -> "In use: TV shows it when you leave Settings."
-                        else -> "Saved. It is not in use yet."
-                    },
-                    style = TextStyle(color = FluxMuted, fontSize = 16.sp)
-                )
+                BasicText(title, style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold))
+                BasicText(subtitle, style = TextStyle(color = FluxMuted, fontSize = 16.sp))
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            WhatChip(painterResource(R.drawable.ic_live_tv), if (status.count == 1) "1 channel" else "${status.count} channels")
+            WhatChip(painterResource(R.drawable.ic_live_tv), if (count == 1) "1 channel" else "$count channels")
             if (login) {
                 WhatChip(painterResource(R.drawable.ic_movies), "Films")
                 WhatChip(painterResource(R.drawable.ic_series), "Series")
             }
         }
-        if (autoStart) StartingSoon(remainingMs = AUTO_START_MS - waitedMs, remote = !touch)
-        ButtonRow {
-            // One button whose job follows the playlist, so the focus stays on it once it is in use.
-            FluxButton(
-                when {
-                    autoStart -> "Watch now"
-                    inUse -> "Watch TV"
-                    else -> "Use this playlist"
-                },
-                // With a remote, moving off it is taking over: TV no longer starts by itself.
-                modifier = Modifier.onFocusChanged {
-                    if (watchFocused && !it.isFocused) stayed = true
-                    watchFocused = it.isFocused
-                },
-                focusRequester = next,
-                icon = rememberVectorPainter(Icons.Filled.PlayArrow),
-                primary = true
-            ) {
-                if (inUse) vm.exitAdmin() else vm.usePlaylist(status.playlistId)
-            }
-            // A login brings films and series too: straight to them, from here.
-            if (inUse && login && state.libraryAvailable) {
-                FluxButton("Films", icon = painterResource(R.drawable.ic_movies)) { vm.openLibrary(LibraryKind.MOVIES) }
-                FluxButton("Series", icon = painterResource(R.drawable.ic_series)) { vm.openLibrary(LibraryKind.SERIES) }
-            }
-            // With a remote, focusing it would be moving off Watch now, which already stays.
-            if (autoStart && touch) FluxButton("Stay in Settings") { stayed = true }
-            if (!inUse && onNotNow != null) FluxButton("Not now") { onNotNow() }
-        }
-        if (!inUse) {
-            state.settings.activePlaylist?.let {
-                BasicText(
-                    "TV keeps showing “${it.name}” until you choose Use this playlist.",
-                    style = TextStyle(color = FluxMuted, fontSize = 15.sp)
-                )
-            }
-        }
-        PlaylistMessages(state)
+        content()
     }
+}
+
+/**
+ * The card's main button. With a remote, moving off it is taking over, so [onLeave] stops TV from
+ * starting by itself.
+ */
+@Composable
+private fun WatchButton(text: String, focusRequester: FocusRequester, onLeave: () -> Unit, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    FluxButton(
+        text,
+        modifier = Modifier.onFocusChanged {
+            if (focused && !it.isFocused) onLeave()
+            focused = it.isFocused
+        },
+        focusRequester = focusRequester,
+        icon = rememberVectorPainter(Icons.Filled.PlayArrow),
+        primary = true,
+        onClick = onClick
+    )
+}
+
+/** A login brings films and series too: straight to them, from the card. */
+@Composable
+private fun LibraryButtons(state: UiState, vm: AppViewModel, login: Boolean) {
+    if (!login || !state.libraryAvailable) return
+    FluxButton("Films", icon = painterResource(R.drawable.ic_movies)) { vm.openLibrary(LibraryKind.MOVIES) }
+    FluxButton("Series", icon = painterResource(R.drawable.ic_series)) { vm.openLibrary(LibraryKind.SERIES) }
+}
+
+/** Whether TV is about to start by itself, how long is left, and how to stay in Settings instead. */
+private class AutoStart(val active: Boolean, val remainingMs: Long, val stay: () -> Unit)
+
+/**
+ * Counts [AUTO_START_MS] while [eligible], then [onStart]s TV, unless [AutoStart.stay] was called
+ * (Stay in Settings, or moving off Watch now). Starts again from nothing for a new [key]. Back leaves
+ * the screen, which ends the count with it.
+ */
+@Composable
+private fun rememberAutoStart(key: Any, eligible: Boolean, onStart: () -> Unit): AutoStart {
+    var stayed by remember(key) { mutableStateOf(false) }
+    var waitedMs by remember(key) { mutableLongStateOf(0L) }
+    val active = eligible && !stayed
+    val start by rememberUpdatedState(onStart)
+    LaunchedEffect(key, active) {
+        if (!active) return@LaunchedEffect
+        while (waitedMs < AUTO_START_MS) {
+            delay(AUTO_START_TICK_MS)
+            waitedMs += AUTO_START_TICK_MS
+        }
+        start()
+    }
+    return AutoStart(active, AUTO_START_MS - waitedMs, stay = { stayed = true })
 }
 
 /** One thing a new playlist brings ("28 channels", "Films"). */

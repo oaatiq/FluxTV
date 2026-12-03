@@ -565,8 +565,15 @@ each with an example of what it looks like in their message:
   use either, except the very first playlist, which has nothing to replace. Switching is always the
   administrator's explicit **Use this playlist**.
 - **Switching is checked first.** **Use this playlist** loads the playlist before it replaces
-  anything; if it cannot be loaded, the playlist in use stays as it was. Once it loads, leaving
-  Settings resumes that playlist's own last channel, or its first.
+  anything; if it cannot be loaded, the playlist in use stays as it was. Once it loads, a card says
+  *Now using “…”* with what it brought, and TV starts by itself after five seconds, on that
+  playlist's own last channel, or its first: **Watch now** goes at once, **Films** and **Series** go
+  straight to those for a login, and Back, moving off **Watch now** with a remote, or **Stay in
+  Settings** on a phone stays.
+- **One step from the list.** Under each saved playlist not in use is **Use this playlist** (with a
+  remote, ▼ from the playlist), which says *Loading the channels…* while it loads; a switch is ⚙ →
+  **Playlists** → **Use this playlist**. Opening a playlist gives its own screen, to refresh, rename,
+  change or delete it.
 - **Each playlist keeps its own** favorites and last channel, so switching away and back finds them
   as they were. The playlist in use is remembered across restarts, and only it is refreshed.
 - **Channel numbers stay put.** A refresh keeps each channel's number, favorite and last-channel
