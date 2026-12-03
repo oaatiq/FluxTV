@@ -72,7 +72,7 @@ FLUXTV_KEYSTORE=/path/to/fluxtv-release.p12 FLUXTV_KEYSTORE_PASSWORD=… tools/s
 
 **Version numbers.** The build number (`versionCode`) is the number of commits up to the one built,
 so every later commit builds a higher one; that is how a TV knows a build is newer than its own. The
-version name is `fluxtv.versionName` in `gradle.properties` followed by it (`1.1.64`), or what
+version name is `fluxtv.versionName` in `gradle.properties` followed by it (`1.2.117`), or what
 `-PversionName=1.2.0` says. A shallow clone counts too few commits: fetch the whole history
 (`git fetch --unshallow`) before building a release. `-PversionCode=…` overrides the count.
 
