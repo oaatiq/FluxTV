@@ -877,7 +877,7 @@ private fun SignInSection(state: UiState, vm: AppViewModel, onDone: () -> Unit) 
         AddStatusCard(state, vm, checking = "Signing in…", onNotNow = onDone)
         BasicText(
             "TV loads the account's live channels and their programme guide, and its films and series. " +
-                "The password stays hidden from the Viewer.",
+                "The password is never shown while watching.",
             modifier = Modifier.formWidth(0.9f),
             style = TextStyle(color = FluxMuted, fontSize = 15.sp)
         )
@@ -961,7 +961,7 @@ private fun AddByTypingSection(state: UiState, vm: AppViewModel, onDone: () -> U
         }
         AddStatusCard(state, vm, onNotNow = onDone)
         BasicText(
-            "Credentials in the address stay hidden from the Viewer during normal use.",
+            "A user name and password in the link are never shown while watching.",
             style = TextStyle(color = FluxMuted, fontSize = 15.sp)
         )
     }

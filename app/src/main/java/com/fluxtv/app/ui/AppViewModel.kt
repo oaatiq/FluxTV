@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.fluxtv.app.AppContainer
 import com.fluxtv.app.AppName
+import com.fluxtv.app.thisDevice
 import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.FluxTvApplication
 import com.fluxtv.app.ScreenOffPlaybackService
@@ -1096,9 +1097,7 @@ class AppViewModel(
      */
     private suspend fun addPlaylist(link: String, name: String, type: String, fromPhone: Boolean): AddStatus {
         if (link.isEmpty()) return AddStatus.Failed("Enter the playlist link first.")
-        if (fromPhone && !link.startsWith("http://", ignoreCase = true) && !link.startsWith("https://", ignoreCase = true)) {
-            return AddStatus.Failed("That is not a playlist link: a playlist link starts with http:// or https://.")
-        }
+        linkProblem(link, type, fromPhone)?.let { return AddStatus.Failed(it) }
         val s = container.settingsRepository.settings.first()
         s.playlists.firstOrNull { sameLink(it, link, type) }?.let { return AddStatus.AlreadySaved(it.id, it.name) }
 
@@ -1541,7 +1540,7 @@ class AppViewModel(
      */
     private fun describeProblem(outcome: RefreshOutcome.Failed, signIn: Boolean = false): String = when {
         signIn || outcome.account != null -> signInProblemText(outcome)
-        outcome.tooLarge -> "The playlist is too large for this TV's memory."
+        outcome.tooLarge -> "The playlist is too large for this $thisDevice's memory."
         outcome.noChannels -> "The link opened, but there are no channels in it. Check that it is an M3U playlist link."
         outcome.httpCode == 401 || outcome.httpCode == 403 ->
             "The provider refused the link. Check the user name and password in it, and that the subscription is active."
@@ -1549,7 +1548,8 @@ class AppViewModel(
             "The provider has no playlist at this link. Check that the link is complete."
         outcome.httpCode != null ->
             "The provider's server did not send the playlist (error ${outcome.httpCode}). Try again later."
-        else -> "The TV could not open the link. Check that it is complete, and that the TV is connected to the internet."
+        else -> "The $thisDevice could not open the link. Check that it is complete, and that the $thisDevice is connected " +
+            "to the internet."
     }
 
     private fun describe(outcome: RefreshOutcome): String = when (outcome) {
@@ -1559,7 +1559,7 @@ class AppViewModel(
             outcome.account != null ->
                 accountProblemText(outcome.account) + if (outcome.keptExisting) " Keeping the existing channels." else ""
             outcome.tooLarge ->
-                "The playlist is too large for this TV's memory." +
+                "The playlist is too large for this $thisDevice's memory." +
                     if (outcome.keptExisting) " Keeping the existing channels." else ""
             outcome.keptExisting -> "Could not update. Keeping the existing channels."
             else -> "Could not load the playlist. Check the address and your connection."

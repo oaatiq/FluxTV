@@ -4,6 +4,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.HttpDataSource
 import com.fluxtv.app.AppName
+import com.fluxtv.app.thisDevice
 
 enum class ErrorKind { NETWORK, SOURCE, DECODER, DRM, NO_NETWORK, UNKNOWN }
 
@@ -16,11 +17,13 @@ enum class ErrorKind { NETWORK, SOURCE, DECODER, DRM, NO_NETWORK, UNKNOWN }
  *
  * The last three are about a channel that does play, but not fully: they are said in the middle of
  * the picture while they last, never on the recovery screen.
+ *
+ * Their words call the device by [thisDevice] ("this TV", "this phone"), known before anything plays.
  */
 enum class PlaybackProblem(val title: String, val hint: String, val healing: Boolean = true) {
     NO_NETWORK(
         "No network connection.",
-        "Check this TV's internet connection. The channel comes back on its own when it returns."
+        "Check this $thisDevice's internet connection. The channel comes back on its own when it returns."
     ),
     CONNECTION(
         "The connection to this channel keeps failing.",
@@ -39,12 +42,12 @@ enum class PlaybackProblem(val title: String, val hint: String, val healing: Boo
         "The provider is not sending it right now. ${AppName} keeps trying."
     ),
     CANNOT_PLAY(
-        "This TV can't play this channel.",
-        "It is protected, or in a format this TV cannot decode.",
+        "This $thisDevice can't play this channel.",
+        "It is protected, or in a format this $thisDevice cannot decode.",
         healing = false
     ),
     DECODER(
-        "This TV could not play this channel.",
+        "This $thisDevice could not play this channel.",
         "Its decoder may only be busy for now. ${AppName} keeps trying."
     ),
     FROZEN(
@@ -53,7 +56,7 @@ enum class PlaybackProblem(val title: String, val hint: String, val healing: Boo
     ),
     SOUND_ONLY(
         "Sound only.",
-        "This TV can't show the picture of this channel.",
+        "This $thisDevice can't show the picture of this channel.",
         healing = false
     ),
     PAUSED(

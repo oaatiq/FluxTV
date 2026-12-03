@@ -4,6 +4,7 @@ import com.fluxtv.app.data.repository.RefreshOutcome
 import com.fluxtv.app.data.xtream.AccountProblem
 import com.fluxtv.app.data.xtream.XtreamAccount
 import com.fluxtv.app.data.xtream.XtreamLogin
+import com.fluxtv.app.thisDevice
 import java.text.DateFormat
 import java.util.Date
 
@@ -24,6 +25,20 @@ sealed interface AccountCheck {
 /** Whether a saved playlist is an account with a provider, signed in to with a user name and password. */
 fun isAccountLink(url: String, type: String): Boolean = type != "file" && XtreamLogin.fromLink(url) != null
 
+/**
+ * Why [link] cannot be a playlist at all, said at once rather than after trying to open it, or null
+ * when it can. A playlist is read from a web address (http:// or https://), or, when it was typed
+ * here ([fromPhone] false), from a file on this device: [type] "file", or a path, file: or content:.
+ * A phone sending to this one can only send a web address.
+ */
+fun linkProblem(link: String, type: String, fromPhone: Boolean): String? {
+    val web = link.startsWith("http://", ignoreCase = true) || link.startsWith("https://", ignoreCase = true)
+    val local = type == "file" || link.startsWith("/") ||
+        link.startsWith("file:", ignoreCase = true) || link.startsWith("content:", ignoreCase = true)
+    return if (web || (local && !fromPhone)) null
+    else "That is not a playlist link: a playlist link starts with http:// or https://."
+}
+
 /** What is wrong with an account, in plain words, for Settings and the phone page alike. */
 fun accountProblemText(problem: AccountProblem): String = when (problem) {
     AccountProblem.WrongLogin ->
@@ -32,7 +47,8 @@ fun accountProblemText(problem: AccountProblem): String = when (problem) {
         ?: "The subscription has ended. Renew it with the provider."
     is AccountProblem.Stopped -> "The provider has stopped this account (it says “${problem.status}”). Contact the provider."
     AccountProblem.Unreachable ->
-        "The TV could not reach the provider's server. Check the server address, and that the TV is connected to the internet."
+        "The $thisDevice could not reach the provider's server. Check the server address, and that the $thisDevice is " +
+            "connected to the internet."
     AccountProblem.NoLiveChannels -> "The sign-in works, but this account has no live TV channels."
 }
 
@@ -44,7 +60,7 @@ fun signInProblemText(outcome: RefreshOutcome.Failed): String {
     outcome.account?.let { return accountProblemText(it) }
     val code = outcome.httpCode
     return when {
-        outcome.tooLarge -> "The account's channel list is too large for this TV's memory."
+        outcome.tooLarge -> "The account's channel list is too large for this $thisDevice's memory."
         code == 401 || code == 403 ->
             "The provider refused the sign-in. Check the user name and password, and that the subscription is active."
         code == 404 || code == 410 ->

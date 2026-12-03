@@ -8,7 +8,7 @@ everything in it suits all ages (the store rating is PEGI 7; keep it so).
 
 | Section | What it holds |
 |---|---|
-| Live TV | 4 channels (public HLS test streams), with an hour-by-hour pretend guide |
+| Live TV | 3 channels (public HLS test streams), with an hour-by-hour pretend guide |
 | Movies | *Big Buck Bunny*, *Elephants Dream*, and *Big Buck Bunny* again as HLS |
 | Series | *Caminandes*: *Llama Drama*, *Gran Dillama*, *Llamigos* |
 

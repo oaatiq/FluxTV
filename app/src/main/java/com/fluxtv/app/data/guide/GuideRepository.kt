@@ -5,6 +5,7 @@ import android.os.Process
 import android.util.AtomicFile
 import android.util.Xml
 import com.fluxtv.app.AppName
+import com.fluxtv.app.thisDevice
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.util.localFile
 import kotlinx.coroutines.Dispatchers
@@ -180,13 +181,13 @@ class GuideRepository(
                 } catch (_: OutOfMemoryError) {
                     all.clear()
                     failure = GuideOutcome.Failed(
-                        "The programme guide is too large for this TV's memory.",
+                        "The programme guide is too large for this $thisDevice's memory.",
                         "too large for the memory available"
                     )
                     break
                 } catch (e: Exception) {
                     failure = failure ?: GuideOutcome.Failed(
-                        "The TV could not open the programme guide. Check its link and the internet connection.",
+                        "The $thisDevice could not open the programme guide. Check its link and the internet connection.",
                         e.message ?: e.javaClass.simpleName
                     )
                 }

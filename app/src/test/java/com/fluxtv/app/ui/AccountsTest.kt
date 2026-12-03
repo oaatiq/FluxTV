@@ -11,6 +11,25 @@ import org.junit.Test
 /** What Settings and the phone page say about an account with a provider. */
 class AccountsTest {
 
+    @Test
+    fun aLinkThatIsNotAWebAddressIsTurnedDownAtOnce() {
+        val problem = "That is not a playlist link: a playlist link starts with http:// or https://."
+        assertEquals(problem, linkProblem("not a link", "url", fromPhone = false))
+        assertEquals(problem, linkProblem("provider.example/get.php?username=a&password=b", "url", fromPhone = false))
+        assertEquals(problem, linkProblem("not a link", "url", fromPhone = true))
+        assertEquals(null, linkProblem("http://provider.example/list.m3u", "url", fromPhone = false))
+        assertEquals(null, linkProblem("HTTPS://provider.example/list.m3u", "url", fromPhone = true))
+    }
+
+    @Test
+    fun aFileOnThisDeviceIsAPlaylistButNotFromAnotherPhone() {
+        assertEquals(null, linkProblem("Download/list.m3u", "file", fromPhone = false))
+        assertEquals(null, linkProblem("/sdcard/Download/list.m3u", "url", fromPhone = false))
+        assertEquals(null, linkProblem("file:///sdcard/list.m3u", "url", fromPhone = false))
+        assertEquals(null, linkProblem("content://downloads/1", "url", fromPhone = false))
+        assertTrue(linkProblem("/sdcard/Download/list.m3u", "url", fromPhone = true) != null)
+    }
+
     private val march2027 = 1_804_852_800_000L // 12 March 2027, at noon (UTC)
 
     private fun account(
