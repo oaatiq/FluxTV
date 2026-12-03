@@ -994,7 +994,7 @@ private fun SeriesPage(
                 item { seasonRow() }
                 season?.let { s ->
                     items(s.episodes, key = { it.id }) { e ->
-                        EpisodeRow(e, progressOf[e.id], Modifier) { model.playEpisode(item, details!!, e) }
+                        EpisodeRow(e, details?.name ?: item.name, progressOf[e.id], Modifier) { model.playEpisode(item, details!!, e) }
                     }
                 }
             }
@@ -1029,6 +1029,7 @@ private fun SeriesPage(
                             itemsIndexed(s.episodes, key = { _, e -> e.id }) { _, e ->
                                 EpisodeRow(
                                     e,
+                                    details?.name ?: item.name,
                                     progressOf[e.id],
                                     if (e.id == focusId) Modifier.focusRequester(episodeFocus) else Modifier
                                 ) { model.playEpisode(item, details!!, e) }
@@ -1060,7 +1061,7 @@ private fun SeriesStatus(detail: LibraryDetail.Series, details: SeriesDetails?, 
 /** One episode: its number, title and length, and a bar for how much of it has been watched. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun EpisodeRow(episode: Episode, entry: WatchEntry?, modifier: Modifier, onClick: () -> Unit) {
+private fun EpisodeRow(episode: Episode, seriesName: String, entry: WatchEntry?, modifier: Modifier, onClick: () -> Unit) {
     val touch = LocalTouchUi.current
     var focused by remember { mutableStateOf(false) }
     val fraction = WatchRules.fraction(entry)
@@ -1075,18 +1076,21 @@ private fun EpisodeRow(episode: Episode, entry: WatchEntry?, modifier: Modifier,
             .padding(horizontal = 16.dp, vertical = if (touch) 12.dp else 14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicText(
-                "E${episode.number}",
-                modifier = Modifier.width(if (touch) 44.dp else 60.dp),
-                style = TextStyle(color = if (focused) OnAccent else FluxAccent, fontSize = if (touch) 15.sp else 19.sp, fontWeight = FontWeight.Bold)
-            )
-            BasicText(
-                episode.title,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = if (focused) OnAccent else FluxOnSurface, fontSize = if (touch) 15.sp else 20.sp)
-            )
+            // A name that only repeats the series and numbers is left out: just "Episode N".
+            val name = remember(episode.title, seriesName) { EpisodeTitles.shown(episode.title, seriesName, episode.number) }
+            val numberStyle = TextStyle(color = if (focused) OnAccent else FluxAccent, fontSize = if (touch) 15.sp else 19.sp, fontWeight = FontWeight.Bold)
+            if (name == null) {
+                BasicText("Episode ${episode.number}", modifier = Modifier.weight(1f), maxLines = 1, style = numberStyle)
+            } else {
+                BasicText("E${episode.number}", modifier = Modifier.width(if (touch) 44.dp else 60.dp), style = numberStyle)
+                BasicText(
+                    name,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = if (focused) OnAccent else FluxOnSurface, fontSize = if (touch) 15.sp else 20.sp)
+                )
+            }
             val note = when {
                 entry?.finished == true -> "Watched"
                 resumeAt > 0 -> "Resume ${formatClock(resumeAt)}"
