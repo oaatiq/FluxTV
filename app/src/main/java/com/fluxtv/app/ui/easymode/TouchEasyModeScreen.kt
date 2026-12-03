@@ -162,8 +162,11 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** How long the controls stay on the full-screen picture after the last touch. */
-private const val CONTROLS_MS = 5_000L
+/**
+ * How long the controls stay on the full-screen picture after the last touch: long enough to read
+ * them and reach for the right button without hurrying.
+ */
+private const val CONTROLS_MS = 8_000L
 
 /** How far a finger travels up or down the picture to change channel. */
 private val SWIPE_DISTANCE = 56.dp
@@ -475,6 +478,20 @@ fun TouchEasyModeScreen(
                             modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
                             size = 44.dp
                         ) { Glyph(Icons.Filled.KeyboardArrowDown, FluxOnSurface, 30.dp) }
+                    }
+
+                    // Upright, Settings in the picture's top right corner, where it is sideways too.
+                    if (portrait && state.channels.isNotEmpty()) {
+                        RoundButton(
+                            "Settings",
+                            onClick = {
+                                focusManager.clearFocus()
+                                vm.requestAdmin()
+                            },
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                            size = 44.dp,
+                            background = Scrim
+                        ) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
                     }
 
                     if (portrait && channel != null) {
@@ -892,8 +909,9 @@ private fun ChannelPanel(
                         ) {
                             PillButton("Previous", Icons.AutoMirrored.Filled.KeyboardArrowLeft, Modifier.weight(1f), onClick = vm::channelDown)
                             PillButton("Next", Icons.AutoMirrored.Filled.KeyboardArrowRight, Modifier.weight(1f), iconAtEnd = true, onClick = vm::channelUp)
+                            // Settings is not among them: it is on the picture's top right corner, as
+                            // sideways, out of the way of the buttons used all the time.
                             if (channel != null) FavoriteButton(isFavorite) { onToggleFavorite(channel) }
-                            RoundButton("Settings", onClick = vm::requestAdmin) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
                         }
                     }
                 } else {
@@ -1238,7 +1256,7 @@ private fun TouchChannelRow(
                     programme,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = FluxMuted, fontSize = 14.sp)
+                    style = TextStyle(color = FluxMuted, fontSize = 15.sp)
                 )
             }
         }
@@ -1276,8 +1294,8 @@ private fun CategoryChips(
             val isSelected = entry.key == selected
             Row(
                 Modifier
-                    .heightIn(min = 40.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(24.dp))
                     .background(if (isSelected) FluxAccent else FluxSurfaceVariant)
                     .clickable(role = Role.Tab) { onPick(entry.key) }
                     .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1290,14 +1308,14 @@ private fun CategoryChips(
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(
                         color = if (isSelected) OnAccent else FluxOnSurface,
-                        fontSize = 15.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 )
                 Spacer(Modifier.width(6.dp))
                 BasicText(
                     entry.count.toString(),
-                    style = TextStyle(color = if (isSelected) OnAccent.copy(alpha = 0.7f) else FluxMuted, fontSize = 13.sp)
+                    style = TextStyle(color = if (isSelected) OnAccent.copy(alpha = 0.7f) else FluxMuted, fontSize = 15.sp)
                 )
             }
         }
@@ -1309,9 +1327,9 @@ private fun CategoryChips(
 private fun LibraryChip(label: String, icon: Int, onClick: () -> Unit) {
     Row(
         Modifier
-            .heightIn(min = 40.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .border(2.dp, FluxAccent, RoundedCornerShape(20.dp))
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .border(2.dp, FluxAccent, RoundedCornerShape(24.dp))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1427,7 +1445,7 @@ private fun NowPlaying(channel: Channel, guide: Guide, isFavorite: Boolean, modi
     }
 }
 
-private val ProgrammeLabelWidth = 44.sp
+private val ProgrammeLabelWidth = 48.sp
 
 @Composable
 private fun ProgrammeRow(label: String, title: String, time: String, current: Boolean) {
@@ -1436,17 +1454,17 @@ private fun ProgrammeRow(label: String, title: String, time: String, current: Bo
         BasicText(
             label,
             modifier = Modifier.width(with(density) { ProgrammeLabelWidth.toDp() }),
-            style = TextStyle(color = if (current) FluxAccent else FluxMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            style = TextStyle(color = if (current) FluxAccent else FluxMuted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         )
         BasicText(
             title,
             modifier = Modifier.weight(1f, fill = false),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = FluxOnSurface, fontSize = 15.sp, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal)
+            style = TextStyle(color = FluxOnSurface, fontSize = 16.sp, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal)
         )
         Spacer(Modifier.width(8.dp))
-        BasicText(time, maxLines = 1, style = TextStyle(color = FluxMuted, fontSize = 13.sp))
+        BasicText(time, maxLines = 1, style = TextStyle(color = FluxMuted, fontSize = 14.sp))
     }
 }
 
@@ -1544,7 +1562,7 @@ private fun LandscapeControls(
             Spacer(Modifier.height(6.dp))
             BasicText(
                 "Swipe up or down on the picture to change channel",
-                style = TextStyle(color = FluxMuted, fontSize = 13.sp)
+                style = TextStyle(color = FluxMuted, fontSize = 15.sp)
             )
         }
     }
@@ -1734,22 +1752,25 @@ private fun FullscreenGlyph(leave: Boolean, color: Color, modifier: Modifier) {
         val side = size.minDimension
         val stroke = side * 0.13f
         val edge = stroke / 2f
-        val arm = side * 0.36f
-        fun corner(x: Float, y: Float, dx: Float, dy: Float) {
+        fun corner(x: Float, y: Float, dx: Float, dy: Float, arm: Float) {
             drawLine(color, Offset(x, y), Offset(x + dx * arm, y), stroke, StrokeCap.Square)
             drawLine(color, Offset(x, y), Offset(x, y + dy * arm), stroke, StrokeCap.Square)
         }
         if (!leave) {
-            corner(edge, edge, 1f, 1f)
-            corner(side - edge, edge, -1f, 1f)
-            corner(edge, side - edge, 1f, -1f)
-            corner(side - edge, side - edge, -1f, -1f)
+            val arm = side * 0.36f
+            corner(edge, edge, 1f, 1f, arm)
+            corner(side - edge, edge, -1f, 1f, arm)
+            corner(edge, side - edge, 1f, -1f, arm)
+            corner(side - edge, side - edge, -1f, -1f, arm)
         } else {
-            val inner = arm + edge
-            corner(inner, inner, -1f, -1f)
-            corner(side - inner, inner, 1f, -1f)
-            corner(inner, side - inner, -1f, 1f)
-            corner(side - inner, side - inner, 1f, 1f)
+            // Shorter arms, with the corners kept apart in the middle: with the arms above, they met
+            // there and the sign read as a plus, as if the button added something.
+            val arm = side * 0.22f
+            val inner = side * 0.28f
+            corner(inner, inner, -1f, -1f, arm)
+            corner(side - inner, inner, 1f, -1f, arm)
+            corner(inner, side - inner, -1f, 1f, arm)
+            corner(side - inner, side - inner, 1f, 1f, arm)
         }
     }
 }

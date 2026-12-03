@@ -328,15 +328,16 @@ box without a touchscreen is always treated as a TV) and lays Easy Mode out for 
 favorites, programme guide, text size and Settings are the same as on the TV.
 
 **Held upright**, the picture is at the top. Under it are the channel playing (number, logo, name,
-and what is on now and next with a progress bar), big **Previous** and **Next** buttons, a ★ for the
-favorites and a ⚙ for Settings, and below them the channel list, always on screen: **tap a channel to
-watch it**. Above the list are a **Find a channel** field (by name, accents ignored, or by number,
+and what is on now and next with a progress bar), big **Previous** and **Next** buttons and a ★ for
+the favorites, and below them the channel list, always on screen: **tap a channel to watch it**. ⚙
+Settings is in the top right corner of the picture, as it is sideways, out of the way of the buttons
+used all the time. Above the list are a **Find a channel** field (by name, accents ignored, or by number,
 across all channels) and the categories as a row of chips (Favorites, All channels, then the
 playlist's own), starting on the category of the channel playing. When the channel changes, the list
 scrolls to keep it in sight.
 
 **Sideways** (turn the phone, or press the full-screen button in the corner of the picture), the
-picture fills the screen. A tap shows the controls for a few seconds: **‹ Previous**, **Channels** and
+picture fills the screen. A tap shows the controls for eight seconds after the last touch: **‹ Previous**, **Channels** and
 **Next ›** in the middle, the channel playing with its ★ at the bottom, and the clock, ⚙ Settings and
 the button back to upright at the top. **Channels** opens the same list as upright from the left; tap
 a channel to watch it, or tap the picture beside the list to close it. Each channel change shows the
