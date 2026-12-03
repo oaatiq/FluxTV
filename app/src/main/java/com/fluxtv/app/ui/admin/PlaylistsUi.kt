@@ -87,6 +87,7 @@ import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.UiState
 import com.fluxtv.app.ui.components.ButtonRow
 import com.fluxtv.app.ui.components.FluxButton
+import com.fluxtv.app.ui.components.FluxToggleRow
 import com.fluxtv.app.ui.components.LoadProgressLine
 import com.fluxtv.app.ui.components.SectionTitle
 import com.fluxtv.app.ui.components.formWidth
@@ -211,6 +212,25 @@ internal fun PlaylistsSection(
                 }
             }
             SwitchedCard(state, vm)
+            // Off unless chosen: the Viewer then sees the names given here, so they should say what
+            // each one is ("Sports", "Family").
+            if (settings.playlists.size >= 2) {
+                FluxToggleRow(
+                    "Let viewers switch playlists",
+                    settings.viewerSwitching,
+                    Modifier.formWidth(0.7f)
+                ) { vm.setViewerSwitching(it) }
+                BasicText(
+                    if (settings.viewerSwitching) {
+                        if (touch) "The channel list starts with Playlists: a tap shows these playlists by their names, to choose from."
+                        else "The channel list has Playlists at its left, under Settings: it shows these playlists by their names, to choose from."
+                    } else {
+                        "Off: playlists are chosen here only. On: the channel list offers them too, by these names."
+                    },
+                    modifier = Modifier.formWidth(0.8f),
+                    style = TextStyle(color = FluxMuted, fontSize = 16.sp)
+                )
+            }
             BasicText(
                 if (touch) "Use this playlist puts it on TV. Tap a playlist to rename it, change it or delete it. TV shows one playlist at a time."
                 else "Use this playlist puts it on TV. Choose a playlist to refresh it, rename it, change it or delete it. TV shows one playlist at a time.",

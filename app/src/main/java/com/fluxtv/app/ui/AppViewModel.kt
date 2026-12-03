@@ -74,7 +74,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** [LIBRARY]: Movies or Series, a provider account's films and series, with live TV stopped meanwhile. */
 enum class AppMode { STARTING, EASY, ADMIN, LIBRARY }
-enum class EasyOverlay { NONE, CHANNEL_LIST, NUMBER_ENTRY }
+/** [PLAYLISTS]: the Viewer's choice of playlist ([UiState.switchablePlaylists]), when Settings allows it. */
+enum class EasyOverlay { NONE, CHANNEL_LIST, NUMBER_ENTRY, PLAYLISTS }
+
+/** Where the Viewer's choice of another playlist is: loading it, or it could not be loaded. */
+sealed interface PlaylistSwitch {
+    val playlistId: String
+
+    data class Loading(override val playlistId: String) : PlaylistSwitch
+
+    data class Failed(override val playlistId: String, val message: String) : PlaylistSwitch
+}
 /**
  * Which column of the channel list has the D-pad focus: the channels, their categories, or the
  * Settings button at the far left (◀ from the categories).
@@ -159,6 +169,8 @@ data class UiState(
     val addStatus: AddStatus? = null,
     /** The playlist "Use this playlist" last put in use, while Settings is still open on it. */
     val switched: Switched? = null,
+    /** The Viewer's choice of another playlist, while it loads or after it failed. */
+    val playlistSwitch: PlaylistSwitch? = null,
     /** How the account of the playlist open in Settings stands, for an account with a provider. */
     val accountCheck: AccountCheck? = null,
     val phoneSetup: PhoneSetup? = null,
@@ -188,6 +200,13 @@ data class UiState(
     }
 
     val libraryAvailable: Boolean get() = libraryLogin != null
+
+    /**
+     * The playlists the Viewer may choose between in Easy Mode: all of them, once Settings → Playlists
+     * allows it and there are two or more; otherwise none, and Easy Mode names no playlist.
+     */
+    val switchablePlaylists: List<SavedPlaylist>
+        get() = if (settings.viewerSwitching && settings.playlists.size >= 2) settings.playlists else emptyList()
 
     /** Channels the Viewer may reach in Easy Mode (favorites-only aware), ordered by number. */
     val lineup: List<Channel>
@@ -768,7 +787,64 @@ class AppViewModel(
 
     fun closeOverlay() {
         numberJob?.cancel()
-        _state.update { it.copy(overlay = EasyOverlay.NONE, numberEntry = "") }
+        // A playlist still loading carries on, and is said when it is on; a failure is said once only.
+        _state.update {
+            it.copy(overlay = EasyOverlay.NONE, numberEntry = "", playlistSwitch = it.playlistSwitch as? PlaylistSwitch.Loading)
+        }
+    }
+
+    // ---------- the Viewer's choice of playlist ----------
+
+    /** The channel list's Playlists: the saved playlists to choose from, when Settings allows it. */
+    fun openPlaylists() {
+        if (_state.value.switchablePlaylists.isEmpty()) return
+        numberJob?.cancel()
+        _state.update {
+            it.copy(overlay = EasyOverlay.PLAYLISTS, numberEntry = "", playlistSwitch = it.playlistSwitch as? PlaylistSwitch.Loading)
+        }
+    }
+
+    /**
+     * The Viewer chose a playlist. As Use this playlist in Settings: it is loaded first, and replaces
+     * the one on TV only once it has loaded, so one that will not load leaves TV as it was. Then TV
+     * goes on with that playlist's own last channel, and says which playlist is on.
+     */
+    fun watchPlaylist(id: String) {
+        val st = _state.value
+        val s = st.settings
+        val playlist = st.switchablePlaylists.firstOrNull { it.id == id } ?: return
+        if (id == s.activePlaylistId) {
+            closeOverlay()
+            return
+        }
+        // Busy, here, before anything is launched: OK pressed twice must not switch twice.
+        if (st.isRefreshing) return
+        _state.update { it.copy(isRefreshing = true, playlistSwitch = PlaylistSwitch.Loading(id)) }
+        viewModelScope.launch {
+            when (switchTo(playlist, s)) {
+                is RefreshOutcome.Success -> {
+                    _state.update {
+                        it.copy(
+                            isRefreshing = false,
+                            playlistSwitch = null,
+                            overlay = if (it.overlay == EasyOverlay.PLAYLISTS) EasyOverlay.NONE else it.overlay
+                        )
+                    }
+                    showTransient("Now watching “${playlist.name}”")
+                }
+                is RefreshOutcome.Failed -> {
+                    // The Viewer is told plainly; why is in Diagnostics, for whoever looks after the TV.
+                    val still = s.activePlaylist?.let { " Still watching “${it.name}”." } ?: ""
+                    val message = "“${playlist.name}” could not be loaded just now.$still"
+                    // In the panel while it is open; closed meanwhile, for a moment over the picture.
+                    val failed = PlaylistSwitch.Failed(id, message)
+                    _state.update {
+                        it.copy(isRefreshing = false, playlistSwitch = failed.takeIf { _ -> it.overlay == EasyOverlay.PLAYLISTS })
+                    }
+                    if (_state.value.overlay != EasyOverlay.PLAYLISTS) showTransient(message)
+                }
+            }
+        }
     }
 
     // ---------- the phone's small player (MotionTV) ----------
@@ -1039,26 +1115,38 @@ class AppViewModel(
         if (_state.value.isRefreshing || playlist.id == s.activePlaylistId) return
         _state.update { it.copy(isRefreshing = true, lastRefreshMessage = null, switched = null) }
         viewModelScope.launch {
-            val outcome = withLoadProgress { onProgress ->
-                container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent, onProgress = onProgress)
-            }
-            when (outcome) {
+            when (val outcome = switchTo(playlist, s)) {
                 is RefreshOutcome.Success -> {
-                    container.settingsRepository.setActivePlaylist(playlist.id)
-                    log("Now using “${playlist.name}” (${outcome.count} channels)")
-                    tuneActivePlaylist()
                     // Said by the card that offers to watch it (SwitchedCard), rather than in a line.
                     val done = Switched(playlist.id, playlist.name, outcome.count)
                     _state.update { it.copy(isRefreshing = false, switched = done) }
                 }
                 is RefreshOutcome.Failed -> {
-                    log("Could not switch to “${playlist.name}”: ${outcome.reason}")
                     val message = describeProblem(outcome, isAccountLink(playlist.url, playlist.type)) +
                         (s.activePlaylist?.let { " Still using “${it.name}”." } ?: "")
                     _state.update { it.copy(isRefreshing = false, lastRefreshMessage = message) }
                 }
             }
         }
+    }
+
+    /**
+     * Loads [playlist] and, once it has loaded, puts it in use in place of the one on TV, and tunes its
+     * own last channel (at once in Easy Mode, else once Settings is left). Nothing changes if it fails.
+     */
+    private suspend fun switchTo(playlist: SavedPlaylist, s: FluxSettings): RefreshOutcome {
+        val outcome = withLoadProgress { onProgress ->
+            container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent, onProgress = onProgress)
+        }
+        when (outcome) {
+            is RefreshOutcome.Success -> {
+                container.settingsRepository.setActivePlaylist(playlist.id)
+                log("Now using “${playlist.name}” (${outcome.count} channels)")
+                tuneActivePlaylist()
+            }
+            is RefreshOutcome.Failed -> log("Could not switch to “${playlist.name}”: ${outcome.reason}")
+        }
+        return outcome
     }
 
     /** Chooses the channel to resume once Settings is left: the one last watched in the playlist in use. */
@@ -1352,6 +1440,10 @@ class AppViewModel(
 
     fun setProgrammeInList(value: Boolean) {
         viewModelScope.launch { container.settingsRepository.setProgrammeInList(value) }
+    }
+
+    fun setViewerSwitching(value: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setViewerSwitching(value) }
     }
 
     /** A programme guide link for a saved playlist; blank goes back to the ones the playlist names. */

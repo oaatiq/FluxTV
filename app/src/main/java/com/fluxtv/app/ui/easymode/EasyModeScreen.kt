@@ -116,9 +116,20 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
                     onOpenSettings = vm::requestAdmin,
                     guide = guide.takeIf { state.settings.programmeInList },
                     connection = connection,
-                    onOpenLibrary = if (state.libraryAvailable) vm::openLibrary else null
+                    onOpenLibrary = if (state.libraryAvailable) vm::openLibrary else null,
+                    onOpenPlaylists = if (state.switchablePlaylists.isNotEmpty()) vm::openPlaylists else null
                 )
             }
+        }
+
+        if (state.overlay == EasyOverlay.PLAYLISTS) {
+            PlaylistChooser(
+                playlists = state.switchablePlaylists,
+                activeId = state.settings.activePlaylistId,
+                switch = state.playlistSwitch,
+                onPick = vm::watchPlaylist,
+                onClose = vm::closeOverlay
+            )
         }
 
         if (state.overlay == EasyOverlay.NUMBER_ENTRY) {

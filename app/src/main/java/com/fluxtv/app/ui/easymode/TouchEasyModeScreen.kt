@@ -101,7 +101,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInWindow
@@ -258,6 +260,14 @@ fun TouchEasyModeScreen(
         vm.selectChannel(it)
     }
     val toggleFavorite: (Channel) -> Unit = { vm.toggleFavorite(it, announce = true) }
+    // The channel list's Playlists chip, when Settings lets the Viewer choose another playlist.
+    val openPlaylists: (() -> Unit)? = if (state.switchablePlaylists.isEmpty()) null else {
+        {
+            focusManager.clearFocus()
+            browse.searching = false
+            vm.openPlaylists()
+        }
+    }
 
     val pip = state.pictureInPicture
     // Into the small window: nothing of the full screen is left open behind it, the keyboard least.
@@ -266,6 +276,7 @@ fun TouchEasyModeScreen(
             controlsShown = false
             browse.searching = false
             focusManager.clearFocus()
+            if (vm.uiState.value.overlay == EasyOverlay.PLAYLISTS) vm.closeOverlay()
         }
     }
 
@@ -515,7 +526,8 @@ fun TouchEasyModeScreen(
                                 focusManager.clearFocus()
                                 vm.closeOverlay()
                             },
-                            onLibrary = if (state.libraryAvailable) vm::openLibrary else null
+                            onLibrary = if (state.libraryAvailable) vm::openLibrary else null,
+                            onPlaylists = openPlaylists
                         )
                     }
 
@@ -610,6 +622,16 @@ fun TouchEasyModeScreen(
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                 )
             }
+        }
+        // The Viewer's choice of playlist, over everything, either way up.
+        if (!pip && state.overlay == EasyOverlay.PLAYLISTS) {
+            PlaylistChooser(
+                playlists = state.switchablePlaylists,
+                activeId = state.settings.activePlaylistId,
+                switch = state.playlistSwitch,
+                onPick = vm::watchPlaylist,
+                onClose = vm::closeOverlay
+            )
         }
     }
 
@@ -927,7 +949,8 @@ private fun ChannelPanel(
                 Modifier.weight(1f).fillMaxWidth(),
                 endSpace = playerSpace,
                 onSettings = if (compact) vm::requestAdmin else null,
-                onLibrary = if (state.libraryAvailable) vm::openLibrary else null
+                onLibrary = if (state.libraryAvailable) vm::openLibrary else null,
+                onPlaylists = if (state.switchablePlaylists.isNotEmpty()) vm::openPlaylists else null
             )
         }
     }
@@ -959,7 +982,8 @@ private fun LandscapeChannelPanel(
     onSelect: (Channel) -> Unit,
     onToggleFavorite: (Channel) -> Unit,
     onClose: () -> Unit,
-    onLibrary: ((LibraryKind) -> Unit)? = null
+    onLibrary: ((LibraryKind) -> Unit)? = null,
+    onPlaylists: (() -> Unit)? = null
 ) {
     val focusManager = LocalFocusManager.current
     // Wider with larger text, so names keep their length; the picture always keeps a strip to tap.
@@ -992,7 +1016,16 @@ private fun LandscapeChannelPanel(
                 RoundButton("Close", onClick = onClose, size = 44.dp) { Glyph(Icons.Filled.Close, FluxOnSurface, 24.dp) }
             }
             Spacer(Modifier.height(8.dp))
-            ChannelBrowser(state, guide, browse, onSelect, onToggleFavorite, Modifier.weight(1f).fillMaxWidth(), onLibrary = onLibrary)
+            ChannelBrowser(
+                state,
+                guide,
+                browse,
+                onSelect,
+                onToggleFavorite,
+                Modifier.weight(1f).fillMaxWidth(),
+                onLibrary = onLibrary,
+                onPlaylists = onPlaylists
+            )
         }
     }
 }
@@ -1014,7 +1047,8 @@ private fun ChannelBrowser(
     modifier: Modifier,
     endSpace: Dp = 0.dp,
     onSettings: (() -> Unit)? = null,
-    onLibrary: ((LibraryKind) -> Unit)? = null
+    onLibrary: ((LibraryKind) -> Unit)? = null,
+    onPlaylists: (() -> Unit)? = null
 ) {
     val all = state.channels
     val favorites = state.favorites
@@ -1058,7 +1092,7 @@ private fun ChannelBrowser(
                     modifier = Modifier.weight(0.4f)
                 )
                 if (query.isEmpty()) {
-                    CategoryChips(entries, key, onPick = { browse.key = it }, Modifier.weight(0.6f), onLibrary)
+                    CategoryChips(entries, key, onPick = { browse.key = it }, Modifier.weight(0.6f), onLibrary, onPlaylists)
                 } else {
                     FoundCount(shown.size, Modifier.weight(0.6f).padding(horizontal = 16.dp))
                 }
@@ -1074,7 +1108,7 @@ private fun ChannelBrowser(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             )
             if (query.isEmpty()) {
-                CategoryChips(entries, key, onPick = { browse.key = it }, Modifier.fillMaxWidth().padding(vertical = 10.dp), onLibrary)
+                CategoryChips(entries, key, onPick = { browse.key = it }, Modifier.fillMaxWidth().padding(vertical = 10.dp), onLibrary, onPlaylists)
             } else {
                 FoundCount(shown.size, Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
             }
@@ -1273,10 +1307,11 @@ private fun CategoryChips(
     selected: String,
     onPick: (String) -> Unit,
     modifier: Modifier,
-    onLibrary: ((LibraryKind) -> Unit)? = null
+    onLibrary: ((LibraryKind) -> Unit)? = null,
+    onPlaylists: (() -> Unit)? = null
 ) {
-    // Opens with the category shown in sight (past Movies and Series, when they lead the row).
-    val leading = if (onLibrary != null) 2 else 0
+    // Opens with the category shown in sight (past Playlists, Movies and Series, when they lead the row).
+    val leading = (if (onLibrary != null) 2 else 0) + (if (onPlaylists != null) 1 else 0)
     val start = remember { entries.indexOfFirst { it.key == selected }.coerceAtLeast(0) + leading }
     val rowState = rememberLazyListState(initialFirstVisibleItemIndex = (start - 1).coerceAtLeast(0))
     LazyRow(
@@ -1285,10 +1320,16 @@ private fun CategoryChips(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // An account with a provider: its films and series, first in the row, with their icons.
+        // The other playlists, when Settings lets the Viewer choose one: first in the row.
+        if (onPlaylists != null) {
+            item(key = "\u0000playlists") {
+                LibraryChip("Playlists", rememberVectorPainter(Icons.AutoMirrored.Filled.List), onClick = onPlaylists)
+            }
+        }
+        // An account with a provider: its films and series, with their icons.
         if (onLibrary != null) {
-            item(key = "\u0000movies") { LibraryChip("Movies", R.drawable.ic_movies) { onLibrary(LibraryKind.MOVIES) } }
-            item(key = "\u0000series") { LibraryChip("Series", R.drawable.ic_series) { onLibrary(LibraryKind.SERIES) } }
+            item(key = "\u0000movies") { LibraryChip("Movies", painterResource(R.drawable.ic_movies)) { onLibrary(LibraryKind.MOVIES) } }
+            item(key = "\u0000series") { LibraryChip("Series", painterResource(R.drawable.ic_series)) { onLibrary(LibraryKind.SERIES) } }
         }
         items(entries, key = { it.key }) { entry ->
             val isSelected = entry.key == selected
@@ -1324,7 +1365,7 @@ private fun CategoryChips(
 
 /** Movies or Series at the start of the category row: outlined in the accent colour, with its icon. */
 @Composable
-private fun LibraryChip(label: String, icon: Int, onClick: () -> Unit) {
+private fun LibraryChip(label: String, icon: Painter, onClick: () -> Unit) {
     Row(
         Modifier
             .heightIn(min = 48.dp)
@@ -1334,9 +1375,9 @@ private fun LibraryChip(label: String, icon: Int, onClick: () -> Unit) {
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp), colorFilter = ColorFilter.tint(FluxAccent))
+        Image(icon, contentDescription = null, modifier = Modifier.size(20.dp), colorFilter = ColorFilter.tint(FluxAccent))
         Spacer(Modifier.width(6.dp))
-        BasicText(label, style = TextStyle(color = FluxOnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
+        BasicText(label, style = TextStyle(color = FluxOnSurface, fontSize = 17.sp, fontWeight = FontWeight.SemiBold))
     }
 }
 

@@ -128,7 +128,8 @@ internal enum class AdminSection {
  * holds "Exit FluxTV" (Back from the Categories view and Home also leave the app).
  *
  * Playlists are managed here and only here: Easy Mode never names a playlist or offers a choice of
- * one, and shows the channels of the one in use.
+ * one, and shows the channels of the one in use, unless Settings → Playlists lets the Viewer switch
+ * (PlaylistChooser), with the names given here.
  *
  * On a TV, the first screen is a menu with a panel about the line in focus beside it
  * ([TvSettingsHome]), and every other screen says where it is above its title ("Settings ›") and what

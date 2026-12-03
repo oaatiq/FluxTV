@@ -74,6 +74,7 @@ private object Keys {
     val AUTO_UPDATE = booleanPreferencesKey("auto_update")
     val UPDATE_URL = stringPreferencesKey("update_url")
     val PLAY_WITH_SCREEN_OFF = booleanPreferencesKey("play_with_screen_off")
+    val VIEWER_SWITCHING = booleanPreferencesKey("viewer_switching")
 }
 
 /** Where versions before multiple playlists kept their one playlist; read once by [SinglePlaylistMigration]. */
@@ -179,7 +180,12 @@ data class FluxSettings(
      * On a phone or tablet: whether the channel's sound plays on when the screen goes off. Never on a
      * TV, whatever this says (a backup restored from a phone could carry it there).
      */
-    val playWithScreenOff: Boolean = false
+    val playWithScreenOff: Boolean = false,
+    /**
+     * Whether the Viewer may put another saved playlist on TV from the channel list (Playlists), by
+     * the names given in Settings. Off: playlists are chosen in Settings only, as always before.
+     */
+    val viewerSwitching: Boolean = false
 ) {
     /** The User-Agent for the playlists and for channels whose playlist entry names none. */
     val effectiveUserAgent: String get() = headerValue(userAgent).ifBlank { DEFAULT_USER_AGENT }
@@ -228,7 +234,8 @@ class SettingsRepository(private val context: Context) {
             programmeInList = p[Keys.PROGRAMME_IN_LIST] ?: true,
             autoUpdate = p[Keys.AUTO_UPDATE] ?: true,
             updateUrl = p[Keys.UPDATE_URL] ?: "",
-            playWithScreenOff = p[Keys.PLAY_WITH_SCREEN_OFF] ?: false
+            playWithScreenOff = p[Keys.PLAY_WITH_SCREEN_OFF] ?: false,
+            viewerSwitching = p[Keys.VIEWER_SWITCHING] ?: false
         )
     }
 
@@ -327,6 +334,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setProgrammeInList(value: Boolean) {
         context.dataStore.edit { it[Keys.PROGRAMME_IN_LIST] = value }
+    }
+
+    suspend fun setViewerSwitching(value: Boolean) {
+        context.dataStore.edit { it[Keys.VIEWER_SWITCHING] = value }
     }
 
     suspend fun setAutoUpdate(value: Boolean) {

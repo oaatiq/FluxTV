@@ -165,7 +165,11 @@ implementation.
   refuses it, and Settings offers no Delete for it.
 - **Easy Mode protection** — no playlist names, links or choices outside Settings; channel navigation
   stays within the playlist in use; failed playback and first-load retries only ever retry the
-  playlist in use; the Viewer is never asked to choose.
+  playlist in use; the Viewer is never asked to choose. One exception, off by default and only by the
+  administrator's choice: *Let viewers switch playlists* (`FluxSettings.viewerSwitching`) adds
+  Playlists to the channel list (`PlaylistChooser`, `AppViewModel.watchPlaylist`), with the names
+  given in Settings and what each brings, never a link; a choice is loaded before it replaces the one
+  in use, as in Settings (`switchTo`), and one that fails changes nothing.
 - **Upgrade** — `SinglePlaylistMigration` turns the single playlist of earlier versions into the
   first saved playlist, in use, with its favorites and last channel (REQ-UPD-001/002).
 - **Acceptance test** — README → Acceptance testing → *Multiple playlists*.
@@ -328,7 +332,8 @@ implementation.
   channels, the list scrolled to keep the channel playing in sight; press and hold a channel for a
   favorite, said in words (`AppViewModel.toggleFavorite(announce = true)`, REQ-SEN-013). Back closes
   what is open, then leaves the app (MotionTV first shrinks the picture into its small player).
-- **Same Easy Mode protections** — no playlist names, links or choices outside Settings; Settings
+- **Same Easy Mode protections** — no playlist names, links or choices outside Settings (but for
+  *Let viewers switch playlists*, a Playlists chip, when the administrator turns it on); Settings
   behind a button in the controls and the optional PIN (REQ-CFG); the same text sizes, guide, clock
   and recovery (Try again, with Previous / Next / Channels sideways).
 - **Settings by touch** — a Back button on each screen, buttons that wrap on a narrow screen

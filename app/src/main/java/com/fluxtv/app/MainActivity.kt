@@ -408,7 +408,7 @@ class MainActivity : ComponentActivity() {
                         if (firstDown) viewModel.confirmNumberEntry()
                         return true
                     }
-                    EasyOverlay.CHANNEL_LIST -> return false // Compose list handles selection
+                    EasyOverlay.CHANNEL_LIST, EasyOverlay.PLAYLISTS -> return false // Compose list handles selection
                 }
             }
 

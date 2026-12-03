@@ -534,7 +534,8 @@ panel (**▶**). Sections:
 FluxTV keeps any number of saved playlists, each with a name the administrator chooses, and shows the
 channels of **one** of them, the one in use. Channels of different playlists are never combined, and
 everything about choosing between them lives in **Settings → Playlists**: Easy Mode never shows a
-playlist name, link or choice, and the Viewer is never asked to pick one.
+playlist name, link or choice, and the Viewer is never asked to pick one, unless the administrator
+lets them (below, *Letting viewers switch*).
 
 **Settings → Playlists** first asks *What did your provider give you?*, in the words providers use,
 each with an example of what it looks like in their message:
@@ -588,6 +589,25 @@ each with an example of what it looks like in their message:
   most every 30 minutes), in case the provider moved it to a new address or renewed its token.
 - Updating from a version with a single playlist keeps it, as the first saved playlist and the one in
   use, with its favorites and last channel.
+
+### Letting viewers switch
+
+A household with two or more playlists (a main package and a sports one, say) can let whoever is
+watching choose between them without Settings: **Settings → Playlists → Let viewers switch
+playlists**, shown once there are two or more, and off until it is turned on.
+
+- **Where.** On a TV, **Playlists** is on the rail at the left of the channel list, under ⚙ Settings
+  (◀ from the categories, then ▼). On a phone, a **Playlists** chip starts the row of categories.
+- **What the Viewer sees.** A panel, *Choose what to watch*, with the playlists by the names given in
+  Settings (so name them for the Viewer: *Sports*, *Family*), each with what it brings, *Live TV* or
+  *Live TV, films and series*, and the one on TV marked *Watching now*. Never a link, a server, a user
+  name or "M3U". With a remote, the focus starts on the one on TV; Back closes it.
+- **Choosing one** says *Loading…* on its row, then the panel closes, TV goes on with that playlist's
+  own last channel (or its first), and *Now watching “Sports”* shows for a moment. As in Settings, it
+  replaces the one on TV only once it has loaded: one that cannot be loaded says *“Sports” could not
+  be loaded just now. Still watching “Main”.*, and nothing changes; why is in **Settings →
+  Diagnostics → History**.
+- Turning it off takes Playlists away again; the PIN, if one is set, still guards Settings itself.
 
 ### Signing in to a provider
 
@@ -952,7 +972,11 @@ quiet one and a negative gain on the loud one.
 
 **Multiple playlists.** Save two playlists, put the second in use in **Settings → Playlists**, then
 restart FluxTV (or the TV). TV comes back on the second playlist's channels, on its last channel,
-with no playlist prompt or choice anywhere outside Settings.
+with no playlist prompt or choice anywhere outside Settings. Turn on **Let viewers switch
+playlists**: the channel list has **Playlists** (on the rail on a TV, the first chip on a phone), and
+choosing the first playlist there brings its channels back, on its last channel, with *Now watching*
+and its name for a moment. Point one at a link that does not load: choosing it says it could not be
+loaded, and TV stays on the playlist it was on.
 
 **Every streaming problem on screen.** While a channel plays, unplug the TV's network cable (or switch
 off the Wi-Fi router): within a few seconds *No network connection* shows at the top right while the

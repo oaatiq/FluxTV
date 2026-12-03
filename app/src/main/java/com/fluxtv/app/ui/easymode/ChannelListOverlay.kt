@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -122,8 +123,9 @@ private const val PREVIEW_DELAY_MS = 140L
  * At the far left, ◀ from the categories reaches a Settings button ([onOpenSettings]): Settings with
  * nothing but the arrows and OK, for the remotes that send no MENU key and no long press of OK (a
  * TV's own remote through HDMI-CEC, an LG or Samsung one among them). It is the same Settings as
- * hold OK and MENU, behind the same PIN. Under it, for a playlist that is an account with a provider,
- * Movies and Series ([onOpenLibrary]): its films and series. ▲ ▼ go from one rail button to another.
+ * hold OK and MENU, behind the same PIN. Under it, Playlists ([onOpenPlaylists]) when Settings lets the
+ * Viewer choose another playlist, and for a playlist that is an account with a provider, Movies and
+ * Series ([onOpenLibrary]): its films and series. ▲ ▼ go from one rail button to another.
  *
  * [guide]: when given, each channel that has it shows what is on now after its name (EPG-06); null
  * when Preferences turns that off. Only the rows on screen look it up, once a minute.
@@ -145,7 +147,8 @@ fun ChannelListOverlay(
     onOpenSettings: () -> Unit,
     guide: Guide? = null,
     connection: ConnectionNotice? = null,
-    onOpenLibrary: ((LibraryKind) -> Unit)? = null
+    onOpenLibrary: ((LibraryKind) -> Unit)? = null,
+    onOpenPlaylists: (() -> Unit)? = null
 ) {
     // byGroup: the real categories in first-appearance order, grouped by the view model when the
     // playlist changes rather than here, on the main thread, every time the list opens.
@@ -184,9 +187,22 @@ fun ChannelListOverlay(
     }
     val categoryFocus = remember { FocusRequester() }
     val channelFocus = remember { FocusRequester() }
-    // The rail's buttons: Settings, then Movies and Series for an account with a provider.
-    val railFocus = remember { List(3) { FocusRequester() } }
-    val railCount = if (onOpenLibrary != null) 3 else 1
+    // The rail's buttons: Settings, then Playlists when the Viewer may choose one, then Movies and
+    // Series for an account with a provider.
+    val moviesPainter = painterResource(R.drawable.ic_movies)
+    val seriesPainter = painterResource(R.drawable.ic_series)
+    val settingsPainter = rememberVectorPainter(Icons.Filled.Settings)
+    val playlistsPainter = rememberVectorPainter(Icons.AutoMirrored.Filled.List)
+    val rail = buildList {
+        add(RailEntry("Settings", settingsPainter, onOpenSettings))
+        if (onOpenPlaylists != null) add(RailEntry("Playlists", playlistsPainter, onOpenPlaylists))
+        if (onOpenLibrary != null) {
+            add(RailEntry("Movies", moviesPainter) { onOpenLibrary(LibraryKind.MOVIES) })
+            add(RailEntry("Series", seriesPainter) { onOpenLibrary(LibraryKind.SERIES) })
+        }
+    }
+    val railFocus = remember { List(4) { FocusRequester() } }
+    val railCount = rail.size
     var railIndex by remember { mutableStateOf(0) }
 
     LaunchedEffect(pane) {
@@ -293,27 +309,13 @@ fun ChannelListOverlay(
             Spacer(Modifier.height(16.dp))
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.width(railWidth), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    RailButton(
-                        painter = rememberVectorPainter(Icons.Filled.Settings),
-                        label = "Settings",
-                        focusRequester = railFocus[0],
-                        onFocused = { railIndex = 0 },
-                        onClick = onOpenSettings
-                    )
-                    if (onOpenLibrary != null) {
+                    rail.forEachIndexed { index, entry ->
                         RailButton(
-                            painter = painterResource(R.drawable.ic_movies),
-                            label = "Movies",
-                            focusRequester = railFocus[1],
-                            onFocused = { railIndex = 1 },
-                            onClick = { onOpenLibrary(LibraryKind.MOVIES) }
-                        )
-                        RailButton(
-                            painter = painterResource(R.drawable.ic_series),
-                            label = "Series",
-                            focusRequester = railFocus[2],
-                            onFocused = { railIndex = 2 },
-                            onClick = { onOpenLibrary(LibraryKind.SERIES) }
+                            painter = entry.painter,
+                            label = entry.label,
+                            focusRequester = railFocus[index],
+                            onFocused = { railIndex = index },
+                            onClick = entry.onClick
                         )
                     }
                 }
@@ -366,7 +368,7 @@ fun ChannelListOverlay(
                     BrowsePane.CHANNELS -> "OK: watch   •   Hold OK: favorite   •   ◀: categories   •   Back: exit"
                     BrowsePane.CATEGORIES -> "OK / ▶: open   •   ◀: Settings   •   Back: exit"
                     BrowsePane.SETTINGS ->
-                        if (onOpenLibrary != null) "OK: open   •   ▲ ▼: Settings, Movies, Series   •   ▶: categories   •   Back: exit"
+                        if (rail.size > 1) "OK: open   •   ▲ ▼: ${rail.joinToString(", ") { it.label }}   •   ▶: categories   •   Back: exit"
                         else "OK: open Settings   •   ▶: categories   •   Back: exit"
                 },
                 style = TextStyle(color = FluxMuted, fontSize = 16.sp)
@@ -374,6 +376,9 @@ fun ChannelListOverlay(
         }
     }
 }
+
+/** A button of the rail: what it says under it, its sign, and what it opens. */
+private class RailEntry(val label: String, val painter: Painter, val onClick: () -> Unit)
 
 /** Between the Settings rail and the categories column. */
 private val RAIL_GAP = 14.dp
