@@ -1,6 +1,7 @@
 package com.fluxtv.app.ui.library
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -119,7 +120,8 @@ private val NAVIGATION_KEYS = setOf(
  * With a remote: any arrow or OK brings them up, with the focus on Play / Pause, and does nothing
  * else; ◀ ▶ move from button to button, ▲ goes to the time bar, where ◀ ▶ move the place by 10 s (the
  * film goes there once the presses stop, so a long move asks the provider once), and ▼ comes back. The
- * remote's play, pause, rewind, fast-forward, previous and next keys work whether they show or not.
+ * remote's play, pause, rewind, fast-forward, previous and next keys work whether they show or not,
+ * and so does Back, which leaves the film (or closes the sound and subtitles) at the first press.
  * By touch: a tap on the picture brings them up or takes them away; the time bar is tapped or
  * dragged.
  *
@@ -234,6 +236,12 @@ internal fun FilmControls(
         }
     }
 
+    // Back goes straight to the back handlers, on its way up as Android's own Back does: the sound and
+    // subtitles' while they are open, or the one that leaves the film. Left to Compose, Back on a
+    // button first moves the focus out of it, to this Box (FocusDirection.Exit), so that it took two
+    // presses to leave the film while the controls showed, the first only taking the focus off them.
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+
     // A key this took on its way down: its way up is taken too, or the button that has the focus by
     // then would take it for a press of its own.
     var swallowUp by remember { mutableStateOf<Key?>(null) }
@@ -241,6 +249,7 @@ internal fun FilmControls(
         if (event.type == KeyEventType.KeyUp) {
             if (event.key == swallowUp) {
                 swallowUp = null
+                if (event.key == Key.Back || event.key == Key.Escape) backDispatcher?.onBackPressed()
                 return@onKey true
             }
             return@onKey false
@@ -263,8 +272,12 @@ internal fun FilmControls(
             swallowUp = key
             return@onKey true
         }
-        // Back leaves the film, or closes the sound and subtitles (their own handlers).
-        if (key == Key.Back || key == Key.Escape) return@onKey false
+        // Back leaves the film, or closes the sound and subtitles (their own handlers), once it is let go.
+        if (key == Key.Back || key == Key.Escape) {
+            if (backDispatcher == null) return@onKey false
+            swallowUp = key
+            return@onKey true
+        }
         touches++
         if (panelOpen || key !in NAVIGATION_KEYS) return@onKey false
         if (shown && controlsHaveFocus) return@onKey false
