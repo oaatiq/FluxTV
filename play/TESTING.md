@@ -44,7 +44,8 @@ Keep it to yourself: do not post it anywhere public, and do not put it in a revi
      provider sent** at the top: the boxes fill in by themselves. Check them.
 4. Tap **Sign in and add**. After a few seconds a card says how many channels it found, with
    **Films** and **Series**.
-5. Tap **Watch TV** (or press **Back**): TV starts on the first channel.
+5. TV starts on the first channel by itself after five seconds. **Watch now** goes at once, **Films**
+   and **Series** go straight to those, and **Stay in Settings** stays.
 
 To fill it in on another phone instead (handy for a tablet): tap **Send it from another phone**,
 scan the QR code with the other phone, tap **Sign in with them** on the page that opens, and **Send
@@ -58,7 +59,8 @@ to Device**. Both must be on the same Wi-Fi.
    - choose **A login** and type the server, user name and password with the remote; or
    - choose **Use your phone**, scan the QR code with your phone, tap **Sign in with them** on the
      page that opens, and type them on the phone (much quicker).
-3. **Sign in and add**, then **Back**.
+3. **Sign in and add** (or **Send to TV** on the phone). TV starts by itself a few seconds after the
+   channels load; **Watch now** goes at once.
 
 ### Something went wrong?
 

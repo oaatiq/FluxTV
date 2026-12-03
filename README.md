@@ -102,7 +102,8 @@ apps.
 
 ## First run
 
-1. Launch FluxTV. With no playlist configured it opens **Settings → Playlists** automatically.
+1. Launch FluxTV. With no playlist configured it opens **Settings → Playlists** automatically, headed
+   *Welcome to FluxTV*.
 2. Choose **Use your phone** (marked *Easiest*) and scan the QR code with the phone's camera. The
    phone opens a page from the TV itself (nothing to install): paste the provider's **M3U link**,
    press **Send to TV**, and both the phone and the TV say whether it worked. The phone has to be on
@@ -110,9 +111,13 @@ apps.
    the remote or a keyboard, and has a **Use sample test playlist** button for a quick public test
    feed. A provider that gave a **server address, user name and password** instead of a link is
    added with **A login**, on the TV or on the phone page (see
-   [Signing in to a provider](#signing-in-to-a-provider)).
-3. Press **Back** repeatedly, or **Watch TV**, to return to TV. From now on, launching goes straight
-   to live TV on the last channel, with no phone needed.
+   [Signing in to a provider](#signing-in-to-a-provider)). Without a provider yet, **No provider
+   yet? Try the demo channels** adds the sample playlist in one press.
+3. Once the first playlist has loaded, TV starts by itself: the card that says what it brought counts
+   down five seconds (*TV starts in 5 s*, over a filling bar), with **Watch now** to go at once and,
+   for a login, **Films** and **Series** to go straight to those. To stay in Settings instead, press
+   Back or move off **Watch now** with the remote, or tap **Stay in Settings** on a phone. From now
+   on, launching goes straight to live TV on the last channel, with no phone needed.
 
 If the playlist cannot be loaded and none was saved before (the TV started before its network was
 up, or the provider is down), TV shows *Can't load the channels* and FluxTV keeps trying: as soon as
@@ -549,7 +554,10 @@ each with an example of what it looks like in their message:
   asks no provider when it opens.
 - **After adding**, a card says what the new playlist brought (*28 channels*, and for a login *Films*
   and *Series*), with **Use this playlist** (with a remote, it has the focus) and **Not now**. One that
-  could not be added says why, in the warning colour, and that nothing was changed.
+  could not be added says why, in the warning colour, and that nothing was changed. The very first
+  playlist is in use already, so its card has **Watch now** instead and starts TV by itself after five
+  seconds (see [First run](#first-run)), wherever it was added from: typed, signed in, the demo, or
+  sent from a phone.
 
 - **Adding never switches.** A new playlist is checked (downloaded and read) and saved only if it
   works; a link that does not work changes nothing and gets a plain-language reason. It is not put in

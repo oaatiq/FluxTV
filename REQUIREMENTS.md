@@ -229,7 +229,9 @@ implementation.
   is a provider's login (`XtreamLogin.fromLink`), which brings films and series too.
   `FoundSignIn.toString` leaves the password out.
 - **A clear result** — `AddStatusCard`: added, with what it brought (its channels; *Films* and *Series*
-  for a login), *Use this playlist* (the focus, with a remote) and *Not now*; already saved; or not
+  for a login), *Use this playlist* (the focus, with a remote) and *Not now*; for the first playlist,
+  in use already, *Watch now* with a five-second count to TV (`StartingSoon`), *Films* and *Series* for
+  a login, and *Stay in Settings* on a phone (Back, or moving off *Watch now*, with a remote); already saved; or not
   added, in the warning colour, with its reason and *Nothing was changed*. Each with an icon and a
   title in words, not the colour alone (REQ-SEN-013).
 - **Subscription status in the list** — `SavedPlaylist.account` (`data/settings/AccountNote.kt`) keeps

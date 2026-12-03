@@ -46,7 +46,8 @@ MotionTV connects only to the addresses you give it, and only to do what you ask
   device's IP address and the name MotionTV gives itself (or the one you set in Settings →
   Preferences). What your provider does with that is covered by your provider's own terms and
   privacy policy, not by this policy.
-- **The demo playlist**, if you choose "Use sample test playlist": it is downloaded from GitHub, and
+- **The demo playlist**, if you choose "Try the demo channels" or "Use sample test playlist": it is
+  downloaded from GitHub, and
   its films and test streams from the servers that publish them (Unified Streaming, the DASH Industry
   Forum, Mux and Akamai).
 - **Adding a playlist from your phone.** While the "Add channels using your phone" screen (on a

@@ -197,8 +197,8 @@ drawn by the GPU: an AVD with `hw.screen=no-touch`, `hw.lcd.width=1920`, `hw.lcd
 - **Ads**: no ads.
 - **App access**: *All or some functionality is restricted* → add an instruction named *Demo
   playlist*, no user name or password, with: *MotionTV plays the user's own M3U playlist and ships
-  no channels. On first start it opens Settings → Playlists: choose A link → Use sample test
-  playlist → Check and add, then Back. The demo playlist
+  no channels. On first start it opens Settings → Playlists: choose No provider yet? Try the
+  demo channels, and TV starts on them by itself a few seconds after they load. The demo playlist
   (https://raw.githubusercontent.com/oaatiq/FluxTV/main/play/demo-playlist.m3u) holds openly licensed
   films and public test streams.* An IPTV player that shows reviewers nothing to play is often turned
   down for "minimum functionality", which is why this matters.

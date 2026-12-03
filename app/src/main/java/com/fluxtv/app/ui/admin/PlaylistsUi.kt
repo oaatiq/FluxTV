@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,8 +72,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fluxtv.app.AppName
+import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.R
 import com.fluxtv.app.data.settings.SavedPlaylist
+import com.fluxtv.app.data.xtream.LibraryKind
 import com.fluxtv.app.setup.AddStatus
 import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.UiState
@@ -89,6 +93,7 @@ import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.FluxWarning
 import com.fluxtv.app.ui.theme.LocalTouchUi
+import kotlinx.coroutines.delay
 
 /** The dark of text on the accent, as the theme's onPrimary. */
 private val OnAccent = Color(0xFF00131C)
@@ -134,9 +139,20 @@ internal fun PlaylistsSection(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(if (touch) 20.dp else 14.dp)
     ) {
-        SectionTitle("Playlists")
-        if (settings.activePlaylist == null) {
-            BasicText("No playlist yet. Add one to start watching.", style = TextStyle(color = FluxMuted, fontSize = 18.sp))
+        val firstRun = settings.playlists.isEmpty()
+        if (firstRun) {
+            // Nothing to watch yet: say what this screen is for, and that TV follows by itself.
+            SectionTitle("Welcome to $AppName")
+            BasicText(
+                "Add the channels your provider gave you. TV starts playing as soon as they have loaded.",
+                modifier = Modifier.formWidth(0.8f),
+                style = TextStyle(color = FluxMuted, fontSize = 18.sp)
+            )
+        } else {
+            SectionTitle("Playlists")
+            if (settings.activePlaylist == null) {
+                BasicText("No playlist yet. Add one to start watching.", style = TextStyle(color = FluxMuted, fontSize = 18.sp))
+            }
         }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             BasicText(
@@ -151,6 +167,15 @@ internal fun PlaylistsSection(
                 TvAddTiles(first, onPhone = onAddByPhone, onLink = onAddByTyping, onLogin = onSignIn)
                 BothHint()
             }
+            // No provider yet: the sample channels, in one press, so there is something to watch now.
+            // A small link on a phone; with a remote a button, which shows when it has the focus.
+            if (firstRun) {
+                val tryDemo = { vm.addTypedPlaylist(BuildConfig.SAMPLE_PLAYLIST_URL, BuildConfig.SAMPLE_PLAYLIST_NAME, "url") }
+                if (touch) SmallTextButton("No provider yet? Try the demo channels", rememberVectorPainter(Icons.Filled.PlayArrow), onClick = tryDemo)
+                else FluxButton("No provider yet? Try the demo channels", icon = rememberVectorPainter(Icons.Filled.PlayArrow), onClick = tryDemo)
+            }
+            // What became of a playlist still being added (the demo, or one a phone sent before Done).
+            AddStatusCard(state, vm)
         }
         if (settings.playlists.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -789,6 +814,21 @@ private fun AddedCard(state: UiState, vm: AppViewModel, status: AddStatus.Added,
     val login = saved != null && playlistKind(saved) == PlaylistKind.LOGIN
     val next = remember { FocusRequester() }
     LaunchedEffect(status.playlistId) { if (!touch) runCatching { next.requestFocus() } }
+    // The very first playlist: nothing else to set up, so TV starts by itself after a moment, unless
+    // the administrator stays (Stay in Settings on a phone, Back, or with a remote, moving off Watch
+    // now). Read each time: the settings that put it in use can arrive just after the status does.
+    var stayed by remember(status.playlistId) { mutableStateOf(false) }
+    val autoStart = status.inUse && inUse && status.count > 0 && !stayed
+    var waitedMs by remember(status.playlistId) { mutableLongStateOf(0L) }
+    LaunchedEffect(status.playlistId, autoStart) {
+        if (!autoStart) return@LaunchedEffect
+        while (waitedMs < AUTO_START_MS) {
+            delay(AUTO_START_TICK_MS)
+            waitedMs += AUTO_START_TICK_MS
+        }
+        vm.exitAdmin()
+    }
+    var watchFocused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(18.dp)
     Column(
         modifier = Modifier
@@ -815,7 +855,11 @@ private fun AddedCard(state: UiState, vm: AppViewModel, status: AddStatus.Added,
                     style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 )
                 BasicText(
-                    if (inUse) "In use: TV shows it when you leave Settings." else "Saved. It is not in use yet.",
+                    when {
+                        autoStart -> "Your channels are ready."
+                        inUse -> "In use: TV shows it when you leave Settings."
+                        else -> "Saved. It is not in use yet."
+                    },
                     style = TextStyle(color = FluxMuted, fontSize = 16.sp)
                 )
             }
@@ -827,16 +871,33 @@ private fun AddedCard(state: UiState, vm: AppViewModel, status: AddStatus.Added,
                 WhatChip(painterResource(R.drawable.ic_series), "Series")
             }
         }
+        if (autoStart) StartingSoon(remainingMs = AUTO_START_MS - waitedMs, remote = !touch)
         ButtonRow {
             // One button whose job follows the playlist, so the focus stays on it once it is in use.
             FluxButton(
-                if (inUse) "Watch TV" else "Use this playlist",
+                when {
+                    autoStart -> "Watch now"
+                    inUse -> "Watch TV"
+                    else -> "Use this playlist"
+                },
+                // With a remote, moving off it is taking over: TV no longer starts by itself.
+                modifier = Modifier.onFocusChanged {
+                    if (watchFocused && !it.isFocused) stayed = true
+                    watchFocused = it.isFocused
+                },
                 focusRequester = next,
                 icon = rememberVectorPainter(Icons.Filled.PlayArrow),
                 primary = true
             ) {
                 if (inUse) vm.exitAdmin() else vm.usePlaylist(status.playlistId)
             }
+            // A login brings films and series too: straight to them, from here.
+            if (inUse && login && state.libraryAvailable) {
+                FluxButton("Films", icon = painterResource(R.drawable.ic_movies)) { vm.openLibrary(LibraryKind.MOVIES) }
+                FluxButton("Series", icon = painterResource(R.drawable.ic_series)) { vm.openLibrary(LibraryKind.SERIES) }
+            }
+            // With a remote, focusing it would be moving off Watch now, which already stays.
+            if (autoStart && touch) FluxButton("Stay in Settings") { stayed = true }
             if (!inUse && onNotNow != null) FluxButton("Not now") { onNotNow() }
         }
         if (!inUse) {
@@ -866,6 +927,47 @@ private fun WhatChip(icon: Painter, text: String) {
         BasicText(text, style = TextStyle(color = FluxOnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
     }
 }
+
+/**
+ * "TV starts in 3 s", over a bar that fills as the moment comes, so it is plain that nothing more is
+ * needed and how long is left to stay in Settings instead. With a [remote], how to stay is said, as
+ * there is no button for it.
+ */
+@Composable
+private fun StartingSoon(remainingMs: Long, remote: Boolean) {
+    val seconds = ((remainingMs.coerceAtLeast(0L) + 999L) / 1000L).toInt()
+    val fraction = (1f - remainingMs.toFloat() / AUTO_START_MS).coerceIn(0f, 1f)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BasicText(
+            if (seconds <= 0) "Starting TV…" else "TV starts in $seconds s",
+            style = TextStyle(color = FluxOnSurface, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(CircleShape)
+                .background(FluxSurfaceVariant)
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(fraction)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(FluxAccent)
+            )
+        }
+        if (remote) BasicText("To stay in Settings, press Back.", style = TextStyle(color = FluxMuted, fontSize = 15.sp))
+    }
+}
+
+/**
+ * How long the first playlist's card waits before TV starts by itself, and how often it counts. Long
+ * enough to read what was added, and for a phone that sent it to see "Done" (its page asks every 2 s)
+ * before leaving Settings ends the phone setup.
+ */
+private const val AUTO_START_MS = 5_000L
+private const val AUTO_START_TICK_MS = 100L
 
 /** Not added, or saved already: a title in words beside its icon, and what happened. */
 @Composable
