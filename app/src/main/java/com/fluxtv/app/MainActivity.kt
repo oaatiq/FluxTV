@@ -150,7 +150,16 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // A dialog or the keyboard can bring the bars back; they go again once FluxTV has the focus.
-        if (hasFocus) applySystemBars()
+        if (hasFocus) applySystemBars() else forgetOkHold()
+    }
+
+    /**
+     * OK may be let go where FluxTV no longer hears it (another window took the keys): its hold is not
+     * left running, with the ring on the picture filled and waiting for a release that will not come.
+     */
+    private fun forgetOkHold() {
+        okDownTime = 0L
+        viewModel.setOkHeldSince(0L)
     }
 
     /**
@@ -269,6 +278,7 @@ class MainActivity : ComponentActivity() {
     // the window, so playback stops here and the channel is re-tuned when FluxTV comes back.
     override fun onStop() {
         super.onStop()
+        forgetOkHold()
         viewModel.onActivityStop()
         // Off screen is when an update that was waiting can go in without anyone seeing it; not while
         // a phone plays on with its screen off, whose end is that moment instead (ScreenOffPlaybackService).
@@ -314,6 +324,8 @@ class MainActivity : ComponentActivity() {
     private fun handleRemoteKey(event: KeyEvent): Boolean {
         val state = viewModel.uiState.value
         val code = event.keyCode
+        // OK let go, wherever FluxTV is by then: the ring of a hold on the picture goes with it.
+        if (event.action == KeyEvent.ACTION_UP && code in OK_KEYS) viewModel.setOkHeldSince(0L)
         // "Updating FluxTV…": FluxTV closes and comes back by itself in a moment. A key now would only
         // tune a channel behind that screen, or Back leave FluxTV; the volume still works.
         if (viewModel.updates.value.updatingOnScreen) {
@@ -347,9 +359,10 @@ class MainActivity : ComponentActivity() {
                 zap(event, false)
                 return true
             }
-            // Remotes that have it: back to the channel watched before.
+            // Remotes that have it: back to the channel watched before (the banner while there is
+            // none), as ◀ on the picture does.
             KeyEvent.KEYCODE_LAST_CHANNEL -> {
-                if (firstDown) viewModel.previousChannel()
+                if (firstDown && !viewModel.previousChannel()) viewModel.showChannelInfo()
                 return true
             }
 
@@ -372,6 +385,24 @@ class MainActivity : ComponentActivity() {
                 }
                 return false
             }
+            // ◀ ▶ on the picture do what the last-channel and Info keys do, which most remotes lack.
+            // ◀: back to the channel watched before; while there is none, the banner, so that the
+            // key is never seen to do nothing.
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (state.overlay == EasyOverlay.NONE) {
+                    if (firstDown && !viewModel.previousChannel()) viewModel.showChannelInfo()
+                    return true
+                }
+                return false
+            }
+            // ▶: what is on, without changing channel; again to hide it.
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (state.overlay == EasyOverlay.NONE) {
+                    if (firstDown) viewModel.toggleChannelInfo()
+                    return true
+                }
+                return false
+            }
 
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
@@ -379,7 +410,10 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_A -> {
                 when (state.overlay) {
                     EasyOverlay.NONE -> {
-                        if (firstDown) okDownTime = SystemClock.elapsedRealtime()
+                        if (firstDown) {
+                            okDownTime = SystemClock.elapsedRealtime()
+                            viewModel.setOkHeldSince(okDownTime)
+                        }
                         if (up) {
                             val start = okDownTime
                             okDownTime = 0L
@@ -389,7 +423,9 @@ class MainActivity : ComponentActivity() {
                             if (start == 0L) return true
                             val held = SystemClock.elapsedRealtime() - start
                             when {
-                                held >= 2000L -> viewModel.requestAdmin()
+                                // On letting go, not as the time is reached: Settings would get the
+                                // rest of the hold, its repeats pressing whatever has the focus there.
+                                held >= AppViewModel.HOLD_FOR_SETTINGS_MS -> viewModel.requestAdmin()
                                 state.playback.showRecoveryPrompt -> viewModel.retryCurrent()
                                 // Paused for another app's sound: the screen shows OK as "Play".
                                 viewModel.controller.pausedBySystem.value && state.currentChannel != null ->
@@ -405,6 +441,7 @@ class MainActivity : ComponentActivity() {
                     EasyOverlay.NUMBER_ENTRY -> {
                         // An OK held since before the digits is not a press on the picture any more.
                         okDownTime = 0L
+                        viewModel.setOkHeldSince(0L)
                         if (firstDown) viewModel.confirmNumberEntry()
                         return true
                     }
@@ -432,6 +469,14 @@ class MainActivity : ComponentActivity() {
     private companion object {
         /** How long a new frame rate has to hold before the display mode follows it. */
         const val FRAME_RATE_SETTLE_MS = 3_000L
+
+        /** The keys that are OK on one remote or another. */
+        val OK_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_A
+        )
 
         /** The keys still handled here on a phone, from a remote paired with it: none of them types text. */
         val TOUCH_KEYS = setOf(

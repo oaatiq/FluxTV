@@ -289,15 +289,15 @@ A channel this TV cannot play at all (protected, or in a format it cannot decode
 |---|---|---|
 | **▲ / Channel +** | Next channel | — |
 | **▼ / Channel −** | Previous channel | — |
-| **◀ ▶** | — | **◀** moves from the channels to the categories, and from the categories to **⚙ Settings**; **▶** goes back |
+| **◀ ▶** | **◀** Back to the channel watched before, as **Last channel** does (the channel banner while there is none yet); **▶** Show the channel banner, as **Info** does | **◀** moves from the channels to the categories, and from the categories to **⚙ Settings**; **▶** goes back |
 | **▲ ▼** | — | Move through the channels, or through the categories (the channels on the right follow) |
 | **OK** | Open the channel list (with no channels yet: open **Settings**) | Watch the highlighted channel; on a category, open its channels; on ⚙, open **Settings** |
-| **Hold OK (2s)** | Open **Settings** | — |
-| **OK (long-press on a row)** | — | Add/remove favorite ★ |
+| **Hold OK (2s)** | Open **Settings**: a ring fills around ⚙ while OK is held (*Keep holding OK for Settings*), then says *Let go of OK to open Settings* | — |
+| **OK (long-press on a row)** | — | Add/remove favorite ★; a message at the top says which |
 | **Back** | Show the channel list (the current channel's category, e.g. Maroc) | Step up: channels → categories (or ⚙) → leave FluxTV |
-| **0–9** | Go directly to a channel number | Go directly to a channel number |
-| **Last channel** (on remotes that have it) | Back to the channel watched before; again to return | Same |
-| **Info / Guide** (on remotes that have it) | Show the channel banner with what is on now and next; again to hide it | — |
+| **0–9** | Go directly to a channel number: the channel's logo and name show as the digits are typed (or *No channel 55*) | Same |
+| **Last channel** (on remotes that have it) | Back to the channel watched before; again to return (as **◀**) | Same |
+| **Info / Guide** (on remotes that have it) | Show the channel banner with what is on now and next; again to hide it (as **▶**) | — |
 | **Volume** | Standard TV volume | Standard TV volume |
 | **MENU / SETTINGS** | Open **Settings** | — |
 
@@ -312,7 +312,22 @@ neither: when an Android TV box is worked with the TV's remote through HDMI-CEC 
 remote, among others), the TV keeps the MENU or ⚙ key for its own menu, and holding a key can reach
 FluxTV as several short presses. **OK, ◀, ◀, OK** — open the list, go to the categories, then to ⚙ —
 uses only the arrows and OK, which every remote sends, and takes the same four presses from any
-category. While there are no channels to list (*Loading channels…*, *Can't load the channels*, *No
+category.
+
+**Every remote has what the others' extra keys do.** Many remotes have no Last channel, Info or Guide
+key. So while watching, **◀** goes back to the channel watched before (and again, back
+again) and **▶** shows the banner with what is on now and next, without changing channel. Before any
+channel change, there is no channel to go back to: **◀** shows the banner then, so that the key is
+never seen to do nothing. Typed channel numbers show where they lead as each digit comes: the
+channel's logo and name under the number, and *OK to watch*; or *No channel 55*, at once, while one
+more digit can still lead to a channel. After 2.5 s without a digit, or with OK, the channel shown
+is the one that plays.
+
+**Holding OK shows what it does.** After a moment, a ring around ⚙ fills over the rest of the two
+seconds, with *Keep holding OK for Settings*; once it is full, *Let go of OK to open Settings*, and
+Settings opens when OK is let go (not as the ring fills, so that the rest of the hold does not press
+what has the focus in Settings). Let go sooner, OK is an ordinary press: the channel list. A plain
+press never shows the ring. While there are no channels to list (*Loading channels…*, *Can't load the channels*, *No
 channels yet*), the screen shows **Open Settings** and OK opens it.
 
 Back takes two presses: watching → the channel list → leave FluxTV (◀ in the list is what reaches
@@ -415,8 +430,9 @@ Each channel change shows a banner at the bottom with the channel's number, logo
 When there is a programme guide, the banner also has two lines, **Now** (with when it started and
 when it ends, and a thin bar under it for how much of it has gone) and **Next** (with when it
 starts), and stays on a little longer (7 s instead of 4.5 s) to be read.
-A large clock with the day and date shows at the top right together with the banner. The Info or
-Guide key on remotes that have one shows the banner again without changing channel.
+A large clock with the day and date shows at the top right together with the banner. **▶** on any
+remote, and the Info or Guide key on remotes that have one, show the banner again without changing
+channel.
 
 The guide is the XMLTV file the playlist names in its first line (`#EXTM3U url-tvg="…"`, or
 `x-tvg-url`), or the link set for the playlist in **Settings → Playlists → (playlist) → Programme
@@ -958,8 +974,13 @@ channels in the current category (Back); and keep watching after a brief network
 
 **Banner, guide and clock.** With a playlist that names a guide (or a guide link set for it), change
 channel about a minute after FluxTV starts: the banner shows Now and Next with their times, and the
-clock and date show at the top right. Press Info (or choose the channel already playing in the list)
-to see the banner again. Open the channel list: channels in the guide show their current programme
+clock and date show at the top right. Press ▶ or Info (or choose the channel already playing in the
+list) to see the banner again; ▶ again hides it. Press ◀: the channel watched before comes back, and
+◀ again returns. Type a channel number: its logo and name show under the digits before it plays; a
+number no channel has says *No channel* at once. Hold OK: after a moment a ring fills around ⚙, then
+says to let go, and Settings opens when OK is let go; a plain press of OK still opens the channel
+list, with no ring. In the channel list, hold OK on a channel: a message at the top says it was added
+to (or removed from) Favorites. Open the channel list: channels in the guide show their current programme
 after the name; the others show the name alone. With the guide link set to an address that does
 not answer, channels change as quickly as without a guide. **Settings → Playlists → (playlist)** says how many channels have Now and
 Next.

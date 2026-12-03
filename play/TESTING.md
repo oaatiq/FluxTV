@@ -53,8 +53,9 @@ to Device**. Both must be on the same Wi-Fi.
 
 ### On an Android TV or Google TV
 
-1. Open MotionTV. The first time, it opens **Settings → Playlists**. Later, hold **OK** (or press
-   **MENU**) on the remote, or press ◀ in the channel list until you reach **Settings**.
+1. Open MotionTV. The first time, it opens **Settings → Playlists**. Later, hold **OK** until the
+   ring around ⚙ is full and let go (or press **MENU**) on the remote, or press ◀ in the channel list
+   until you reach **Settings**.
 2. Either:
    - choose **A login** and type the server, user name and password with the remote; or
    - choose **Use your phone**, scan the QR code with your phone, tap **Sign in with them** on the
@@ -74,7 +75,9 @@ Tick what works, and note what does not (see section 5).
 
 **Live TV**
 
-- [ ] Change channel: swipe up or down on the picture (phone), ▲ ▼ or CH+ CH− (TV).
+- [ ] Change channel: swipe up or down on the picture (phone), ▲ ▼ or CH+ CH− (TV). On a TV, ◀ goes
+      back to the channel before, ▶ shows what is on, and typing a number shows the channel it
+      leads to before it plays.
 - [ ] Open the channel list: categories, search (phone), favorites (press and hold a channel).
 - [ ] The programme guide: what is on now and next under the channel.
 - [ ] Settings → Playlists: under your test account, *Xtream login* with its channels, and *Active

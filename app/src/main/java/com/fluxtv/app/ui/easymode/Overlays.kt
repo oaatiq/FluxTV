@@ -1,6 +1,9 @@
 package com.fluxtv.app.ui.easymode
 
+import android.os.SystemClock
 import android.text.format.DateFormat
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,19 +14,32 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fluxtv.app.data.guide.Guide
 import com.fluxtv.app.data.model.Channel
+import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.components.NetworkImage
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
@@ -215,12 +232,19 @@ private fun ProgrammeProgress(fraction: Float) {
     }
 }
 
-/** Direct channel-number entry overlay (REQ-REM-005). */
+/**
+ * Direct channel-number entry overlay (REQ-REM-005): the number typed so far, and under it the
+ * [channel] it leads to, its logo and name, as each digit comes, so the Viewer sees where OK goes
+ * before going there ([UiState.channelNumbered][com.fluxtv.app.ui.UiState.channelNumbered]). With no
+ * channel at that number, it says so at once, while another digit can still lead to one. Its lines
+ * keep their height either way, so the card does not jump about as the digits come.
+ */
 @Composable
-fun NumberEntryOverlay(entry: String) {
+fun NumberEntryOverlay(entry: String, channel: Channel?) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier
+                .widthIn(min = 360.dp, max = 640.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(Color(0xDD0A0F18))
                 .padding(horizontal = 48.dp, vertical = 36.dp),
@@ -233,7 +257,118 @@ fun NumberEntryOverlay(entry: String) {
                 style = TextStyle(color = FluxAccent, fontSize = 72.sp, fontWeight = FontWeight.Bold)
             )
             Spacer(Modifier.height(12.dp))
-            BasicText("OK to watch", style = TextStyle(color = FluxMuted, fontSize = 18.sp))
+            Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                val logoUrl = channel?.logoUrl
+                if (channel == null) {
+                    BasicText(
+                        "No channel ${entry.toIntOrNull() ?: entry}",
+                        style = TextStyle(color = FluxMuted, fontSize = 26.sp)
+                    )
+                } else {
+                    if (!logoUrl.isNullOrBlank()) {
+                        NetworkImage(model = logoUrl, modifier = Modifier.size(52.dp))
+                        Spacer(Modifier.width(16.dp))
+                    }
+                    BasicText(
+                        channel.name,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = FluxOnSurface, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            // Kept in place, unseen, when there is no channel to watch: OK only closes this then.
+            BasicText(
+                "OK to watch",
+                modifier = Modifier.alpha(if (channel != null) 1f else 0f),
+                style = TextStyle(color = FluxMuted, fontSize = 22.sp)
+            )
+        }
+    }
+}
+
+/** How long OK is held on the picture before the ring shows: a plain press never flashes it. */
+private const val HOLD_HINT_AFTER_MS = 400L
+
+/**
+ * How far OK held on the TV's picture has got towards opening Settings, from 0 to 1 at
+ * [AppViewModel.HOLD_FOR_SETTINGS_MS], where letting go of it opens Settings; null while it is not
+ * held, and for the first [HOLD_HINT_AFTER_MS], so a plain press (the channel list) shows nothing.
+ * [heldSince]: [AppViewModel.okHeldSince]. Moved on every frame while the ring fills: read it where
+ * it is drawn, so only the ring is drawn again.
+ */
+@Composable
+fun rememberHoldProgress(heldSince: Long): State<Float?> =
+    produceState<Float?>(null, heldSince) {
+        value = null
+        if (heldSince == 0L) return@produceState
+        val shownAt = heldSince + HOLD_HINT_AFTER_MS
+        val wait = shownAt - SystemClock.elapsedRealtime()
+        if (wait > 0) delay(wait)
+        val span = (AppViewModel.HOLD_FOR_SETTINGS_MS - HOLD_HINT_AFTER_MS).toFloat()
+        while (true) {
+            val fraction = ((SystemClock.elapsedRealtime() - shownAt) / span).coerceIn(0f, 1f)
+            value = fraction
+            if (fraction >= 1f) break
+            withFrameMillis { }
+        }
+    }
+
+/**
+ * OK held on the TV's picture: a ring filling around the Settings sign, and in words what holding
+ * does, then, once it is full, that letting go opens Settings. Holding OK is one of the ways into
+ * Settings for whoever looks after the TV; without this, nothing showed until it was let go, and a
+ * Viewer who rested a thumb on OK was taken into Settings with no warning.
+ */
+@Composable
+fun HoldForSettingsHint(progress: State<Float?>) {
+    val full by remember(progress) { derivedStateOf { (progress.value ?: 0f) >= 1f } }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xDD0A0F18))
+                .padding(horizontal = 48.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.matchParentSize()) {
+                    val stroke = 8.dp.toPx()
+                    val inset = stroke / 2
+                    val arcSize = Size(size.width - stroke, size.height - stroke)
+                    drawArc(
+                        color = Color(0x33FFFFFF),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(stroke)
+                    )
+                    drawArc(
+                        color = FluxAccent,
+                        startAngle = -90f,
+                        sweepAngle = 360f * (progress.value ?: 0f),
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(stroke, cap = StrokeCap.Round)
+                    )
+                }
+                Image(
+                    Icons.Filled.Settings,
+                    contentDescription = null,
+                    modifier = Modifier.size(48.dp),
+                    colorFilter = ColorFilter.tint(if (full) FluxAccent else FluxOnSurface)
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            BasicText(
+                if (full) "Let go of OK to open Settings" else "Keep holding OK for Settings",
+                style = TextStyle(color = FluxOnSurface, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            )
         }
     }
 }

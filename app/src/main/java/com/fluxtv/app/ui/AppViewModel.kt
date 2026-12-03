@@ -223,6 +223,14 @@ data class UiState(
     val browseStartKey: String
         get() = if (favoritesOnly && channels.any { it.stableId in favorites }) BROWSE_FAVORITES
         else currentGroup ?: BROWSE_ALL
+
+    /**
+     * The channel a number typed with the remote tunes to (REQ-REM-005): one the Viewer can reach
+     * first, else any channel with that number. Number entry shows it as the digits come, and OK goes
+     * to it, so what is shown is where OK goes.
+     */
+    fun channelNumbered(number: Int): Channel? =
+        lineup.firstOrNull { it.number == number } ?: channels.firstOrNull { it.number == number }
 }
 
 /**
@@ -722,6 +730,30 @@ class AppViewModel(
     }
 
     /**
+     * The banner of the channel on screen, without hiding it if it shows already: ◀ on the picture
+     * while there is no channel to go back to, so that the key is still seen to answer.
+     */
+    fun showChannelInfo() {
+        val st = _state.value
+        val channel = st.currentChannel ?: return
+        if (st.overlay != EasyOverlay.NONE) return
+        showBanner(channel)
+    }
+
+    private val _okHeldSince = MutableStateFlow(0L)
+
+    /**
+     * When OK went down on the TV's picture ([android.os.SystemClock.elapsedRealtime]), while it is
+     * held down; 0 otherwise. Let go after [HOLD_FOR_SETTINGS_MS], it opens Settings (`MainActivity`).
+     * Easy Mode fills a ring meanwhile, so that holding is seen to do something.
+     */
+    val okHeldSince: StateFlow<Long> = _okHeldSince.asStateFlow()
+
+    fun setOkHeldSince(at: Long) {
+        _okHeldSince.value = at
+    }
+
+    /**
      * Remembers the current channel for the next start, after [delayMs]. Saved straight away on every
      * zap, each step through the channels rewrote (and synced) the settings file and sent the
      * settings round the app again; a channel only zapped past is not worth either.
@@ -760,10 +792,16 @@ class AppViewModel(
     fun channelUp() = step(1)
     fun channelDown() = step(-1)
 
-    /** The remote's last-channel key: back to the channel watched before this one, and again forth. */
-    fun previousChannel() {
-        val id = previousChannelId ?: return
-        _state.value.channels.firstOrNull { it.stableId == id }?.let(::tuneTo)
+    /**
+     * The remote's last-channel key, and ◀ on the picture: back to the channel watched before, and
+     * pressed again, back to the one left. False when there is none to go back to (nothing has been
+     * changed yet, or that channel is gone from the playlist).
+     */
+    fun previousChannel(): Boolean {
+        val id = previousChannelId ?: return false
+        val channel = _state.value.channels.firstOrNull { it.stableId == id } ?: return false
+        tuneTo(channel)
+        return true
     }
 
     private fun step(direction: Int) {
@@ -908,8 +946,7 @@ class AppViewModel(
             closeOverlay()
             return
         }
-        val target = _state.value.lineup.firstOrNull { it.number == number }
-            ?: _state.value.channels.firstOrNull { it.number == number }
+        val target = _state.value.channelNumbered(number)
         if (target != null) {
             tuneTo(target)
         } else {
@@ -930,8 +967,9 @@ class AppViewModel(
     // ---------- favorites ----------
 
     /**
-     * Favorites belong to the playlist the channel is from. [announce]: say what changed, in words, for
-     * a touch screen, where a long press changes it with nothing else to show it happened.
+     * Favorites belong to the playlist the channel is from. [announce]: say what changed, in words,
+     * after a long press, which changes it with little else to show it happened: nothing at all on a
+     * touch screen, and on the TV only the ★ at the end of the row in focus.
      */
     fun toggleFavorite(channel: Channel, announce: Boolean = false) {
         val playlistId = container.channelRepository.playlistId ?: return
@@ -1773,6 +1811,9 @@ class AppViewModel(
 
         /** How long the phone page answers after the QR code is shown. */
         private const val PHONE_SETUP_MS = 15 * 60_000L
+
+        /** How long OK is held on the TV's picture for Settings to open when it is let go. */
+        const val HOLD_FOR_SETTINGS_MS = 2_000L
 
         fun factory(app: FluxTvApplication) = viewModelFactory {
             initializer { AppViewModel(app, app.container) }

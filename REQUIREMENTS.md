@@ -68,16 +68,36 @@ implementation.
   for remotes that send no MENU key and no long press: a TV's own remote through HDMI-CEC (LG,
   Samsung and others keep MENU for the TV, and a hold can arrive as several short presses). A held ◀
   stops at the categories; ▲ ▼ stay on ⚙.
-- **REQ-REM-005** — number keys tune directly (`NumberEntryOverlay`, `AppViewModel.onDigit`); the
-  remote's last-channel key, where there is one, goes back to the previous channel.
+- **REQ-REM-005** — number keys tune directly (`NumberEntryOverlay`, `AppViewModel.onDigit`), and show
+  where they lead as each digit comes: the channel's logo and name, or *No channel 55* at once, from
+  the same lookup OK tunes with (`UiState.channelNumbered`, unit-tested), so what shows is what plays.
+  The remote's last-channel key, where there is one, goes back to the previous channel.
 - **REQ-REM-006** — ▲/▼ change channel without opening the list.
+- **No key that does nothing on the picture** — most remotes have no last-channel, Info or Guide key, so
+  ◀ and ▶ do what they do (`MainActivity.handleRemoteKey`): ◀ goes back to the channel watched before
+  (`AppViewModel.previousChannel`), or shows the banner while there is none (`showChannelInfo`), as
+  the last-channel key now does too; ▶ shows or hides the banner (`toggleChannelInfo`). Only on the
+  picture: in the channel list, ◀ ▶ move between its columns as before. Not on a phone, whose remote
+  is its screen (`TOUCH_KEYS`).
+- **Holding OK is seen to do something** — `AppViewModel.okHeldSince`, set by `MainActivity` while OK is
+  down on the picture and cleared when it is let go anywhere, when the window loses the focus and on
+  `onStop`, so the ring cannot stay waiting for a release that will not come. After 0.4 s
+  (`rememberHoldProgress`; a plain press shows nothing) a ring around ⚙ fills until
+  `HOLD_FOR_SETTINGS_MS` (`HoldForSettingsHint`, `ui/easymode/Overlays.kt`), saying *Keep holding OK
+  for Settings*, then *Let go of OK to open Settings*. Settings still opens on the release, not as the
+  ring fills: in Settings the rest of the hold, and its key repeats, would press what has the focus.
+  Only the ring is drawn again at each frame; a stream notice in the middle gives way to it while OK
+  is held. Not with no channels, where any press of OK opens Settings.
 
 ## 8–9. Channel list & favorites
 - **REQ-CH-001/002/004** — `ChannelListOverlay` shows number/name/logo/★/current.
 - **REQ-CH-003** — list is a side panel; playback keeps running underneath.
 - **REQ-CH-005/006** — virtualised `LazyColumn` + direct number entry for far jumps.
 - **REQ-CH-007** — a dead channel is just a row; the list stays usable.
-- **REQ-FAV-001/002** — favorites via hold-OK (Easy Mode) or the admin Channels screen.
+- **REQ-FAV-001/002** — favorites via hold-OK (Easy Mode) or the admin Channels screen. A hold-OK in the
+  TV's channel list says what it did in words at the top (*… added to Favorites*), as the phone does
+  (`AppViewModel.toggleFavorite(announce = true)`, REQ-SEN-013): the ★ alone, on the row in focus, was
+  easy to miss.
 - **REQ-FAV-003** — *favorites-only* Easy Mode (`SettingsRepository.favoritesOnly`, lineup filter), set in
   one place, Settings → Channels & favorites (*Show only favorite channels*).
   Favorites belong to the playlist in use; one with none shows all its channels (`lineupOf`) rather
@@ -256,8 +276,9 @@ implementation.
 ## Programme guide, clock, text size and even volume (added section)
 - **Now / Next on the channel banner** — `ui/easymode/Overlays.kt` (`ChannelInfoBanner`,
   `ProgrammeLine`) from `data/guide/Guide.kt` (`Guide.nowAndNext`). Two lines only, no guide grid
-  (§26). The banner stays 7 s when it has them (`AppViewModel.showBanner`); the Info / Guide key
-  (`MainActivity`, `toggleChannelInfo`) and choosing the channel already playing show it again.
+  (§26). The banner stays 7 s when it has them (`AppViewModel.showBanner`); the Info / Guide key or ▶
+  on the picture (`MainActivity`, `toggleChannelInfo`) and choosing the channel already playing show
+  it again.
 - **Now in the channel list** — `ChannelListOverlay` gives each row on screen its current programme
   (`Guide.nowAndNext`, looked up once a minute); `ChannelRow` writes it smaller and grey after the
   name on the same line, so rows keep their height and the name is never cut short for it. Settings →
@@ -305,8 +326,8 @@ implementation.
   (`ChannelInfoBanner`).
 - **EPG-06** — the current programme after each name in the channel list, secondary and on the same
   line (`ChannelRow`); can be turned off in Preferences.
-- **EPG-07** — no guide grid and no new screen or navigation in Easy Mode; the Info / Guide key only
-  shows the banner again.
+- **EPG-07** — no guide grid and no new screen or navigation in Easy Mode; the Info / Guide key, and ▶
+  on the picture for remotes without one, only show the banner again.
 - **EPG-08** — playback never waits on the guide: it is read from its own cache file, fetched 20 s
   after the first channel plays, and a channel without guide data shows exactly what it did before.
 - **EPG-09** — refreshed in the background every 12 h (checked hourly), and when the playlist or link

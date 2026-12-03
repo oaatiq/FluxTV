@@ -18,7 +18,9 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +62,10 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
     val pausedBySystem by vm.controller.pausedBySystem.collectAsStateWithLifecycle()
     val surfaceGeneration by vm.surfaceGeneration.collectAsStateWithLifecycle()
     val guide by vm.guide.collectAsStateWithLifecycle()
+    val okHeldSince by vm.okHeldSince.collectAsStateWithLifecycle()
+    // Moves on every frame while OK is held: only whether it shows is read here.
+    val hold = rememberHoldProgress(okHeldSince)
+    val holding by remember(hold) { derivedStateOf { hold.value != null } }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         PlayerSurface(
@@ -88,7 +94,11 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
         val cornerConnection = connection.takeIf { state.overlay != EasyOverlay.CHANNEL_LIST }
         if (showBanner || cornerConnection != null) TopRightOverlay(clock = showBanner, connection = cornerConnection)
 
-        if (watching && !showRecovery && notice != null) StreamNoticeOverlay(notice)
+        // OK held on the picture: a ring filling towards Settings, in the middle, where a notice
+        // would be (the notice comes back once OK is let go). With no channels, OK opens Settings
+        // anyway, and the screen says so.
+        val showHold = holding && watching && state.channels.isNotEmpty()
+        if (watching && !showRecovery && notice != null && !showHold) StreamNoticeOverlay(notice)
 
         if (showRecovery) {
             val problem = state.playback.problem ?: PlaybackProblem.UNAVAILABLE
@@ -112,7 +122,8 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
                     pane = state.browsePane,
                     onPaneChange = vm::setBrowsePane,
                     onSelect = vm::selectChannel,
-                    onToggleFavorite = vm::toggleFavorite,
+                    // Said in words, at the top: the ★ alone, on the row in focus, was easy to miss.
+                    onToggleFavorite = { vm.toggleFavorite(it, announce = true) },
                     onOpenSettings = vm::requestAdmin,
                     guide = guide.takeIf { state.settings.programmeInList },
                     connection = connection,
@@ -133,8 +144,13 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
         }
 
         if (state.overlay == EasyOverlay.NUMBER_ENTRY) {
-            NumberEntryOverlay(state.numberEntry)
+            val target = remember(state.numberEntry, state.channels, state.favorites, state.favoritesOnly) {
+                state.numberEntry.toIntOrNull()?.let(state::channelNumbered)
+            }
+            NumberEntryOverlay(state.numberEntry, target)
         }
+
+        if (showHold) HoldForSettingsHint(hold)
 
         state.transientMessage?.let { TransientMessage(it) }
     }
