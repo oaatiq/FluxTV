@@ -12,7 +12,8 @@ no advertising, no analytics and no tracking, and it never sends anything to us.
 MotionTV keeps these on your device, in its own private storage, so that it can work:
 
 - the playlists you add (their names and addresses, which may include the user name and password
-  your TV provider gave you), and the channels, favorites and last channel of each;
+  your TV provider gave you), and the channels, favorites and last channel of each, and, for an
+  account with a provider, when its subscription ends, as the provider last said;
 - for a provider's films and series, how far you watched each one (for Resume and Continue
   watching), which is deleted with its playlist;
 - the programme guide it downloads for those channels;
@@ -22,6 +23,10 @@ MotionTV keeps these on your device, in its own private storage, so that it can 
 
 None of this leaves your device, except as described below. Uninstalling MotionTV, or clearing its
 storage in Android's settings, deletes all of it.
+
+When you tap **Paste** while adding a playlist, MotionTV reads what you copied, on your device, only
+to find a playlist link or your provider's server address, user name and password in it. It keeps
+only what it fills in, and only once you add the playlist. It never reads what you copied otherwise.
 
 If you have turned on Android's backup to your Google account, Android may include MotionTV's
 settings and playlists in that backup, so they can come back on a new device. That backup is

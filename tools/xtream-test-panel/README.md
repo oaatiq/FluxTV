@@ -65,8 +65,7 @@ From the Android emulator, sign in with server `http://10.0.2.2:8080`, user name
    answers *MotionTV test panel*.
 
 5. Sign in from MotionTV on a phone on mobile data, as a reviewer would: **Settings → Playlists →
-   Sign in with user name and password**, the address above as the server, the user name and
-   password. Live TV plays; **Movies** and **Series** (the chips at the start of the categories)
+   A login**, the address above as the server, the user name and password. Live TV plays; **Movies** and **Series** (the chips at the start of the categories)
    list and play the films.
 
 After a change to `worker.js`, `npx wrangler deploy` again. To change the password,

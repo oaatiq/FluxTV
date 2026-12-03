@@ -29,6 +29,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -48,7 +52,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fluxtv.app.AppName
 import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.FluxTvApplication
+import com.fluxtv.app.R
 import com.fluxtv.app.ShizukuWake
 import com.fluxtv.app.canStartItself
 import com.fluxtv.app.data.model.DiagnosticsSnapshot
@@ -68,9 +76,10 @@ import com.fluxtv.app.data.settings.SavedPlaylist
 import com.fluxtv.app.data.settings.TEXT_SIZE_EXTRA_LARGE
 import com.fluxtv.app.data.settings.TEXT_SIZE_LARGE
 import com.fluxtv.app.data.settings.TEXT_SIZE_NORMAL
+import com.fluxtv.app.data.xtream.FoundSignIn
+import com.fluxtv.app.data.xtream.ProviderMessage
 import com.fluxtv.app.data.xtream.XtreamLogin
 import com.fluxtv.app.openSelfStartPermission
-import com.fluxtv.app.setup.AddStatus
 import com.fluxtv.app.ui.AccountCheck
 import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.UiState
@@ -81,7 +90,6 @@ import com.fluxtv.app.ui.components.FluxChip
 import com.fluxtv.app.ui.components.FluxTextField
 import com.fluxtv.app.ui.components.FluxToggleRow
 import com.fluxtv.app.ui.components.InfoRow
-import com.fluxtv.app.ui.components.PlaylistRow
 import com.fluxtv.app.ui.components.QrCode
 import com.fluxtv.app.ui.components.SectionTitle
 import com.fluxtv.app.ui.components.TouchBackButton
@@ -201,8 +209,8 @@ fun AdminScreen(state: UiState, vm: AppViewModel, onExitApp: () -> Unit) {
                     onGone = { section = AdminSection.PLAYLISTS }
                 )
                 AdminSection.ADD_BY_PHONE -> PhoneSetupSection(state, vm, onDone = { section = AdminSection.PLAYLISTS })
-                AdminSection.ADD_BY_TYPING -> AddByTypingSection(state, vm)
-                AdminSection.SIGN_IN -> SignInSection(state, vm)
+                AdminSection.ADD_BY_TYPING -> AddByTypingSection(state, vm, onDone = { section = AdminSection.PLAYLISTS })
+                AdminSection.SIGN_IN -> SignInSection(state, vm, onDone = { section = AdminSection.PLAYLISTS })
                 AdminSection.CHANNELS -> ChannelsSection(state, vm)
                 AdminSection.PREFERENCES -> PreferencesSection(state, vm)
                 AdminSection.DIAGNOSTICS -> DiagnosticsSection(state, vm)
@@ -447,66 +455,6 @@ private fun updateShortStatus(u: UpdateStatus): String = when (u.phase) {
     UpdatePhase.INSTALLING -> "Installing…"
 }
 
-/** Settings → Playlists: the saved playlists, the one in use marked, and the ways to add one. */
-@Composable
-private fun PlaylistsSection(
-    state: UiState,
-    vm: AppViewModel,
-    onOpen: (String) -> Unit,
-    onAddByPhone: () -> Unit,
-    onAddByTyping: () -> Unit,
-    onSignIn: () -> Unit
-) {
-    val first = remember { FocusRequester() }
-    val touch = LocalTouchUi.current
-    LaunchedEffect(Unit) {
-        vm.clearPlaylistMessages()
-        if (!touch) runCatching { first.requestFocus() }
-    }
-    val active = state.settings.activePlaylist
-    Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        SectionTitle("Playlists")
-        BasicText(
-            if (active == null) "No playlist yet. Add one to start watching."
-            else "TV shows “${active.name}”: ${state.channels.size} channels" +
-                if (state.lastUpdatedMs > 0) ", updated ${formatTime(state.lastUpdatedMs)}." else ".",
-            style = TextStyle(color = FluxMuted, fontSize = 18.sp)
-        )
-        if (touch) {
-            // This is the phone: the link is pasted or the sign-in typed here, or sent from another
-            // phone (to a tablet, say) by the QR code, as on a TV.
-            ButtonRow {
-                FluxButton("Add a playlist link") { onAddByTyping() }
-                FluxButton(SIGN_IN_TITLE) { onSignIn() }
-                FluxButton("Add channels from another phone") { onAddByPhone() }
-            }
-        } else {
-            ButtonRow {
-                FluxButton("Add channels using your phone", focusRequester = first) { onAddByPhone() }
-                FluxButton(SIGN_IN_TITLE) { onSignIn() }
-                FluxButton("Type a link on the TV") { onAddByTyping() }
-            }
-        }
-        if (state.settings.playlists.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
-            BasicText("Saved playlists", style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold))
-            Column(Modifier.formWidth(0.7f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                state.settings.playlists.forEach { playlist ->
-                    PlaylistRow(playlist.name, inUse = playlist.id == state.settings.activePlaylistId) { onOpen(playlist.id) }
-                }
-            }
-            BasicText(
-                "Choose a playlist to use it, rename it, change its link or delete it. TV shows one playlist at a time.",
-                style = TextStyle(color = FluxMuted, fontSize = 16.sp)
-            )
-        }
-        PlaylistMessages(state)
-    }
-}
-
 private enum class PlaylistEdit { NAME, LINK, SIGN_IN, GUIDE }
 
 /**
@@ -599,7 +547,12 @@ private fun PlaylistSection(state: UiState, vm: AppViewModel, id: String, onGone
         GuideStatus(vm, playlist, inUse, account = login != null)
         ButtonRow {
             // One button whose job follows the playlist, so the focus stays on it once it is in use.
-            FluxButton(if (inUse) "Refresh now" else "Use this playlist", focusRequester = first) {
+            FluxButton(
+                if (inUse) "Refresh now" else "Use this playlist",
+                focusRequester = first,
+                icon = rememberVectorPainter(if (inUse) Icons.Filled.Refresh else Icons.Filled.PlayArrow),
+                primary = !inUse
+            ) {
                 if (inUse) vm.refreshNow() else vm.usePlaylist(id)
             }
             FluxButton("Rename", focusRequester = renameButton) { nameDraft = playlist.name; editing = PlaylistEdit.NAME }
@@ -745,8 +698,6 @@ private fun GuideStatus(vm: AppViewModel, playlist: SavedPlaylist, inUse: Boolea
     BasicText(text, style = TextStyle(color = FluxOnSurface, fontSize = 18.sp))
 }
 
-private const val SIGN_IN_TITLE = "Sign in with user name and password"
-
 /**
  * How an account's subscription stands ([AccountCheck]): the line under its server and user name. A
  * problem (it has ended, the password changed) shows in the warning colour.
@@ -765,8 +716,10 @@ private fun AccountStatus(check: AccountCheck?) {
 }
 
 /**
- * The server address, user name and password of an account, with a way to see the password as it is
- * typed: with a remote, a mistyped character is easy to miss behind dots.
+ * The server address, user name and password of an account, each with its icon, and a way to see the
+ * password as it is typed: with a remote, a mistyped character is easy to miss behind dots. On a phone
+ * that is the eye inside the password's field; on a TV, whose remote cannot reach inside a field, a
+ * switch under it.
  */
 @Composable
 private fun SignInFields(
@@ -780,6 +733,7 @@ private fun SignInFields(
     onShowPassword: (Boolean) -> Unit,
     focusRequester: FocusRequester? = null
 ) {
+    val touch = LocalTouchUi.current
     FluxTextField(
         label = "Server address",
         value = server,
@@ -787,14 +741,16 @@ private fun SignInFields(
         modifier = Modifier.formWidth(0.8f),
         placeholder = "http://provider.example:8080",
         focusRequester = focusRequester,
-        keyboardType = KeyboardType.Uri
+        keyboardType = KeyboardType.Uri,
+        icon = painterResource(R.drawable.ic_dns)
     )
     FluxTextField(
         label = "User name",
         value = username,
         onValueChange = onUsername,
         modifier = Modifier.formWidth(0.6f),
-        autoCorrect = false
+        autoCorrect = false,
+        icon = rememberVectorPainter(Icons.Filled.Person)
     )
     FluxTextField(
         label = "Password",
@@ -802,46 +758,99 @@ private fun SignInFields(
         onValueChange = onPassword,
         modifier = Modifier.formWidth(0.6f),
         password = !showPassword,
-        autoCorrect = false
+        autoCorrect = false,
+        icon = rememberVectorPainter(Icons.Filled.Lock),
+        trailing = if (touch) {
+            { EyeButton(showPassword, onShowPassword) }
+        } else {
+            null
+        }
     )
-    FluxToggleRow("Show the password", showPassword, Modifier.formWidth(0.6f)) { onShowPassword(it) }
+    if (!touch) FluxToggleRow("Show the password", showPassword, Modifier.formWidth(0.6f)) { onShowPassword(it) }
 }
+
+/** What the three fields of the sign-in held before a paste filled them in, which Undo puts back. */
+private data class SignInDraft(val server: String, val username: String, val password: String)
 
 /**
  * An account with a provider, signed in to with the server address, user name and password the
  * provider gave: far less to type with a remote than a whole playlist link. Saved as the account's
- * playlist link, it is then a playlist like any other, of the account's live channels.
+ * playlist link, it is then a playlist like any other, of the account's live channels, and it brings
+ * the account's films and series.
+ *
+ * On a phone, the provider's message can be pasted whole: the three are found in it and filled in
+ * ([ProviderMessage]), to be checked and then signed in with. A paste never signs in by itself.
  */
 @Composable
-private fun SignInSection(state: UiState, vm: AppViewModel) {
+private fun SignInSection(state: UiState, vm: AppViewModel, onDone: () -> Unit) {
     var server by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
+    // What the last paste found and what the fields held before it; or why it found nothing.
+    var found by remember { mutableStateOf<FoundSignIn?>(null) }
+    var beforePaste by remember { mutableStateOf<SignInDraft?>(null) }
+    var pasteProblem by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
+    val touch = LocalTouchUi.current
+    val clipboard = LocalClipboardManager.current
     LaunchedEffect(Unit) {
         vm.clearPlaylistMessages()
-        runCatching { first.requestFocus() }
+        // On a phone, the keyboard would cover the paste box: the fields wait to be touched.
+        if (!touch) runCatching { first.requestFocus() }
+    }
+    val paste: () -> Unit = {
+        val text = clipboard.getText()?.text.orEmpty()
+        val result = ProviderMessage.signIn(text)
+        when {
+            text.isBlank() -> pasteProblem = "Nothing to paste. Copy your provider's message first, then tap the box again."
+            result != null -> {
+                beforePaste = SignInDraft(server, username, password)
+                result.server?.let { server = it }
+                result.username?.let { username = it }
+                result.password?.let { password = it }
+                found = result
+                pasteProblem = null
+            }
+            ProviderMessage.firstLink(text) != null ->
+                pasteProblem = "What you copied is a playlist link, with no login in it. Go back and choose A link to add it."
+            else -> pasteProblem = "No server, user name or password in what you copied. Type them below."
+        }
+    }
+    val undo: () -> Unit = {
+        beforePaste?.let {
+            server = it.server
+            username = it.username
+            password = it.password
+        }
+        beforePaste = null
+        found = null
     }
 
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        SectionTitle(SIGN_IN_TITLE)
+        FormTitle(painterResource(R.drawable.ic_key), "Provider login", "XTREAM CODES")
         BasicText(
-            "Enter the details your provider gave you for apps: the server address, your user name and your password.",
+            "The server address, user name and password your provider gave you for apps.",
             modifier = Modifier.formWidth(0.9f),
             style = TextStyle(color = FluxMuted, fontSize = 18.sp)
         )
+        if (touch) {
+            PasteBox(onClick = paste)
+            found?.let { PastedBanner(foundText(it), all = it.complete, onUndo = undo) }
+            pasteProblem?.let { PasteProblem(it) }
+            OrTypeThem()
+        }
         SignInFields(
             server = server,
-            onServer = { server = it },
+            onServer = { server = it; pasteProblem = null },
             username = username,
-            onUsername = { username = it },
+            onUsername = { username = it; pasteProblem = null },
             password = password,
-            onPassword = { password = it },
+            onPassword = { password = it; pasteProblem = null },
             showPassword = showPassword,
             onShowPassword = { showPassword = it },
             focusRequester = first
@@ -851,65 +860,100 @@ private fun SignInSection(state: UiState, vm: AppViewModel) {
             value = name,
             onValueChange = { name = it.take(60) },
             modifier = Modifier.formWidth(0.6f),
-            placeholder = "For example: Sports package"
+            placeholder = "For example: Sports package",
+            icon = rememberVectorPainter(Icons.Filled.Edit)
         )
         ButtonRow {
-            FluxButton("Sign in and add") { vm.addSignIn(server, username, password, name) }
+            FluxButton("Sign in and add", icon = painterResource(R.drawable.ic_login), primary = true) {
+                vm.addSignIn(server, username, password, name)
+            }
         }
-        AddStatusCard(state, vm)
+        AddStatusCard(state, vm, checking = "Signing in…", onNotNow = onDone)
         BasicText(
-            "TV loads the account's live channels and their programme guide. Providers sometimes call these " +
-                "details an Xtream Codes login. The password stays hidden from the Viewer.",
+            "TV loads the account's live channels and their programme guide, and its films and series. " +
+                "The password stays hidden from the Viewer.",
             modifier = Modifier.formWidth(0.9f),
             style = TextStyle(color = FluxMuted, fontSize = 15.sp)
         )
     }
 }
 
-/** A playlist link or file typed with the remote (or a keyboard), for when there is no phone at hand. */
+/**
+ * A playlist link or file, typed with the remote (or a keyboard) when there is no phone at hand, or
+ * pasted on a phone, whose Paste finds the link among whatever was copied with it. Under the field: a
+ * provider's login link (get.php) brings films and series too, which a plain playlist link does not.
+ */
 @Composable
-private fun AddByTypingSection(state: UiState, vm: AppViewModel) {
+private fun AddByTypingSection(state: UiState, vm: AppViewModel, onDone: () -> Unit) {
     var url by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var isFile by remember { mutableStateOf(false) }
+    var pasteProblem by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
+    val touch = LocalTouchUi.current
+    val clipboard = LocalClipboardManager.current
     LaunchedEffect(Unit) {
         vm.clearPlaylistMessages()
-        runCatching { first.requestFocus() }
+        // On a phone, the keyboard would cover what is said under the field: it waits to be touched.
+        if (!touch) runCatching { first.requestFocus() }
+    }
+    val isLogin = remember(url) { XtreamLogin.fromLink(url) != null }
+    val paste: () -> Unit = {
+        val text = clipboard.getText()?.text.orEmpty()
+        val link = ProviderMessage.firstLink(text)
+        if (link != null) {
+            url = link
+            isFile = false
+            pasteProblem = null
+        } else {
+            pasteProblem = if (text.isBlank()) "Nothing to paste. Copy the link first, then tap Paste." else "No link in what you copied."
+        }
     }
 
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        SectionTitle(if (LocalTouchUi.current) "Add a playlist link" else "Type a playlist link")
+        FormTitle(painterResource(R.drawable.ic_link), if (touch) "A playlist link" else "Type a playlist link", "M3U")
         FluxTextField(
             label = "Playlist address (M3U URL) or file path",
             value = url,
-            onValueChange = { url = it },
+            onValueChange = { url = it; pasteProblem = null },
             modifier = Modifier.formWidth(0.9f),
             placeholder = "https://provider.example/playlist.m3u",
             focusRequester = first,
-            keyboardType = KeyboardType.Uri
+            keyboardType = KeyboardType.Uri,
+            icon = painterResource(R.drawable.ic_link),
+            trailing = if (touch) {
+                { PasteButton(onClick = paste) }
+            } else {
+                null
+            }
         )
+        pasteProblem?.let { PasteProblem(it) }
+        if (!isFile) LinkKindHint(isLogin)
         FluxTextField(
             label = "Name (optional)",
             value = name,
             onValueChange = { name = it.take(60) },
             modifier = Modifier.formWidth(0.6f),
-            placeholder = "For example: Sports package"
+            placeholder = "For example: Sports package",
+            icon = rememberVectorPainter(Icons.Filled.Edit)
         )
         FluxToggleRow("Source is a local file", isFile, Modifier.formWidth(0.6f)) { isFile = it }
         ButtonRow {
-            FluxButton("Check and add") { vm.addTypedPlaylist(url, name, if (isFile) "file" else "url") }
+            FluxButton("Check and add", icon = rememberVectorPainter(Icons.Filled.Check), primary = true) {
+                vm.addTypedPlaylist(url, name, if (isFile) "file" else "url")
+            }
             FluxButton("Use sample test playlist") {
                 // The Google Play edition's is a short list of openly licensed test streams (play/).
                 url = BuildConfig.SAMPLE_PLAYLIST_URL
                 name = BuildConfig.SAMPLE_PLAYLIST_NAME
                 isFile = false
+                pasteProblem = null
             }
         }
-        AddStatusCard(state, vm)
+        AddStatusCard(state, vm, onNotNow = onDone)
         BasicText(
             "Credentials in the address stay hidden from the Viewer during normal use.",
             style = TextStyle(color = FluxMuted, fontSize = 15.sp)
@@ -1021,37 +1065,9 @@ private fun PhoneSetupSection(state: UiState, vm: AppViewModel, onDone: () -> Un
     }
 }
 
-/**
- * How adding a playlist went. A new playlist is not put in use by itself while another one is (only
- * the first is): "Use this playlist" is the administrator's explicit choice to replace it.
- */
-@Composable
-private fun AddStatusCard(state: UiState, vm: AppViewModel) {
-    val body = TextStyle(color = FluxOnSurface, fontSize = 20.sp)
-    when (val status = state.addStatus) {
-        null -> Unit
-        AddStatus.Checking -> BasicText("Checking the playlist…", style = TextStyle(color = FluxAccent, fontSize = 20.sp))
-        is AddStatus.Added -> {
-            val inUse = status.playlistId == state.settings.activePlaylistId
-            BasicText(
-                if (inUse) "“${status.name}” is in use: ${status.count} channels. TV shows them when you leave Settings."
-                else "Added “${status.name}”: ${status.count} channels. It is not in use yet.",
-                style = body
-            )
-            // One button whose job follows the playlist, so the focus stays on it once it is in use.
-            FluxButton(if (inUse) "Watch TV" else "Use this playlist") {
-                if (inUse) vm.exitAdmin() else vm.usePlaylist(status.playlistId)
-            }
-            PlaylistMessages(state)
-        }
-        is AddStatus.AlreadySaved -> BasicText("This TV already has this playlist, saved as “${status.name}”.", style = body)
-        is AddStatus.Failed -> BasicText("Not added. ${status.message} Nothing was changed.", style = body)
-    }
-}
-
 /** "Loading…" while a playlist loads, then how it went. */
 @Composable
-private fun PlaylistMessages(state: UiState) {
+internal fun PlaylistMessages(state: UiState) {
     if (state.isRefreshing) BasicText("Loading…", style = TextStyle(color = FluxAccent, fontSize = 20.sp))
     state.lastRefreshMessage?.let {
         BasicText(it, style = TextStyle(color = FluxOnSurface, fontSize = 20.sp))

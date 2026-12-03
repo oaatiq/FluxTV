@@ -6,6 +6,7 @@ import com.fluxtv.app.data.m3u.M3uEntry
 import com.fluxtv.app.data.m3u.M3uParser
 import com.fluxtv.app.data.m3u.M3uPlaylist
 import com.fluxtv.app.data.xtream.AccountProblem
+import com.fluxtv.app.data.xtream.XtreamAccount
 import com.fluxtv.app.data.xtream.XtreamClient
 import com.fluxtv.app.data.xtream.XtreamLogin
 import com.fluxtv.app.util.localFile
@@ -14,8 +15,16 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 sealed class FetchResult {
-    /** [guideUrls]: the programme guides the playlist names (see [M3uPlaylist]). */
-    data class Success(val entries: List<M3uEntry>, val guideUrls: List<String>) : FetchResult()
+    /**
+     * [guideUrls]: the programme guides the playlist names (see [M3uPlaylist]). [account]: for an
+     * account with a provider, how the provider described it on signing in; null for any other
+     * playlist, and when the provider's server does not say.
+     */
+    data class Success(
+        val entries: List<M3uEntry>,
+        val guideUrls: List<String>,
+        val account: XtreamAccount? = null
+    ) : FetchResult()
     /**
      * [httpCode]: the provider's server answered, with this error. [account]: the playlist is an
      * account with a provider (see [XtreamLogin]), and this is what is wrong with it.

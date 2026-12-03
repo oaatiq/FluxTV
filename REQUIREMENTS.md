@@ -112,7 +112,7 @@ implementation.
 
 ## Smartphone playlist setup (added section)
 - **Add or replace a playlist from a phone, never typing the link on the TV** — Settings →
-  Playlists → *Add channels using your phone* (`ui/admin/AdminScreen.kt`, `PhoneSetupSection`) shows
+  Playlists → *Use your phone* (`ui/admin/AdminScreen.kt`, `PhoneSetupSection`) shows
   a QR code ("Scan with your phone to add channels.") for a page served by the TV itself
   (`setup/PhoneSetupServer.kt`): *Playlist link*, optional *Name*, *Send to TV*, and the TV's name
   and a four-digit TV code that the TV screen also shows.
@@ -141,8 +141,8 @@ implementation.
 
 ## Multiple-playlist management (added section)
 - **Save, name and manage several playlists in Administrator Mode → Settings → Playlists only** —
-  `SavedPlaylist` list in `SettingsRepository`; `PlaylistsSection` lists them with the one in use
-  marked *IN USE*; `PlaylistSection` offers *Use this playlist*, *Rename*, *Change link* and *Delete*.
+  `SavedPlaylist` list in `SettingsRepository`; `PlaylistsSection` (`ui/admin/PlaylistsUi.kt`) lists
+  them with the one in use marked *IN USE*; `PlaylistSection` offers *Use this playlist*, *Rename*, *Change link* and *Delete*.
   Added from the phone (or typed), with a name chosen there or the provider's address by default.
 - **One playlist in use; never combined** — `FluxSettings.activePlaylist`; `ChannelRepository` holds
   one playlist's channels (`playlistId`) and refuses to refresh any other into them.
@@ -168,8 +168,8 @@ implementation.
 - **Acceptance test** — README → Acceptance testing → *Multiple playlists*.
 
 ## Provider sign-in (Xtream Codes) (added section)
-- **Sign in with a server address, user name and password** — Settings → Playlists → *Sign in with
-  user name and password* (`ui/admin/AdminScreen.kt`, `SignInSection`), on a TV and on a phone, and
+- **Sign in with a server address, user name and password** — Settings → Playlists → *A login*
+  (`ui/admin/AdminScreen.kt`, `SignInSection`), on a TV and on a phone, and
   the phone page. `data/xtream/XtreamLogin.fromParts` takes the server as typed (`http://` and the
   port optional; a pasted `get.php` link signs in on its own). The account is saved as its `get.php`
   link (`XtreamLogin.link`), a `SavedPlaylist` like any other.
@@ -208,6 +208,40 @@ implementation.
 - **Tests** — `XtreamLoginTest`, `XtreamClientTest` (MockWebServer), `AccountsTest`,
   `PhoneSetupServerTest`, and `MockPanelTest` against `tools/mock_xtream_server.py` (README →
   Acceptance testing → *An Xtream account*).
+
+## Adding a playlist by what the provider gave (added section)
+- **Asked in the provider's words** — `ui/admin/PlaylistsUi.kt`, `PlaylistsSection`: *What did your
+  provider give you?* *A link* (`M3U`: live TV) or *A login* (`XTREAM`: live TV, films and series),
+  each with its icon and an example of what it looks like in the provider's message, and *Got both?
+  Choose A login* (`BothHint`). They open `AddByTypingSection` and `SignInSection` (`AdminScreen.kt`).
+- **On a TV, the phone first** — `TvAddTiles`: *Use your phone* (marked *Easiest*, the first focus),
+  *A link* (typed with the remote) and *A login*, filled with the accent and outlined in white when
+  focused (REQ-SEN-015).
+- **Large text on a phone** — `TouchAddTiles` stacks the two tiles as full-width rows (`WideAddTile`)
+  when half the screen's width, divided by the phone's font scale, is under 140 dp.
+- **Paste what the provider sent** — on a phone, `PasteBox` in `SignInSection` reads the clipboard and
+  `data/xtream/ProviderMessage.signIn` finds the server, user name and password: in a panel link
+  (`get.php`, `player_api.php`, `xmltv.php`, `panel_api.php`) first, else after their labels in
+  English, French, Spanish, German or Arabic, without the marks chat apps add (`*`, `_`, backticks,
+  quotes). It fills in only what it found, says which were found and which are left to type
+  (`PlaylistText.foundText`), offers *Undo*, and never signs in by itself. *Paste* in
+  `AddByTypingSection` takes the first link (`ProviderMessage.firstLink`); the field says when a link
+  is a provider's login (`XtreamLogin.fromLink`), which brings films and series too.
+  `FoundSignIn.toString` leaves the password out.
+- **A clear result** — `AddStatusCard`: added, with what it brought (its channels; *Films* and *Series*
+  for a login), *Use this playlist* (the focus, with a remote) and *Not now*; already saved; or not
+  added, in the warning colour, with its reason and *Nothing was changed*. Each with an icon and a
+  title in words, not the colour alone (REQ-SEN-013).
+- **Subscription status in the list** — `SavedPlaylist.account` (`data/settings/AccountNote.kt`) keeps
+  what the provider last said: the end date, or what stops the account (ended, stopped, sign-in not
+  accepted). `ChannelRepository` saves it each time a playlist loads (`onAccountNote`, wired to
+  `SettingsRepository.noteAccount`), and `AppViewModel` when one is added, given a new link or its
+  screen opened (`checkAccount`); a server that did not answer changes nothing.
+  `PlaylistText.accountLine` words it: *Active until …*, a warning from `SUBSCRIPTION_SOON_DAYS` (7)
+  days before the end (*Ends in 5 days*, *Ends tomorrow*, *Ends today*), *Ended on …*, *Stopped by
+  the provider*, *Sign-in not accepted*. The playlist in use says when it was updated
+  (`updatedText`), with *Refresh* beside it on a phone.
+- **Tests** — `ProviderMessageTest`, `PlaylistTextTest`.
 
 ## Programme guide, clock, text size and even volume (added section)
 - **Now / Next on the channel banner** — `ui/easymode/Overlays.kt` (`ChannelInfoBanner`,
@@ -294,8 +328,9 @@ implementation.
   and recovery (Try again, with Previous / Next / Channels sideways).
 - **Settings by touch** — a Back button on each screen, buttons that wrap on a narrow screen
   (`ButtonRow`), full-width fields (`formWidth`), no initial focus highlight, one scrolling
-  Diagnostics list. Adding a playlist is *Add a playlist link*; the QR code for adding from a phone
-  is not offered on a phone.
+  Diagnostics list. Adding a playlist is *A link* or *A login*, with what the provider sent pasted
+  in (see *Adding a playlist by what the provider gave*); *Send it from another phone* shows the QR
+  code for another phone to send one.
 - **A phone is not a TV turning on** — the boot receiver is switched off and returns at once
   (`FluxTvApplication.setBootReceiverEnabled`, `BootReceiver`), and `StandbyWatcher` and the Shizuku
   helper are not started, so FluxTV never opens itself on a phone's unlock or restart. Their

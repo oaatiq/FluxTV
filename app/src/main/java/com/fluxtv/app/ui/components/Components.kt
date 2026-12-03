@@ -48,6 +48,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -144,30 +145,45 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * A button. [icon]: drawn before the text, in its colour. [primary]: the one thing a screen is for
+ * ("Check and add"), filled with the accent on a phone, where nothing has the focus to show which
+ * button matters. On a TV only the focus is filled (REQ-SEN-015): a second filled button would read as
+ * the focus.
+ */
 @Composable
 fun FluxButton(
     text: String,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
+    icon: Painter? = null,
+    primary: Boolean = false,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val filled = focused || (primary && LocalTouchUi.current)
+    val content = if (filled) OnAccent else FluxOnSurface
     val shape = RoundedCornerShape(12.dp)
-    Box(
+    Row(
         modifier = modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused }
             .clip(shape)
-            .clickable(onClick = onClick)
-            .background(if (focused) FluxAccent else FluxSurfaceVariant)
+            .clickable(role = Role.Button, onClick = onClick)
+            .background(if (filled) FluxAccent else FluxSurfaceVariant)
             .border(3.dp, if (focused) FluxFocus else Color.Transparent, shape)
-            .padding(horizontal = 28.dp, vertical = 16.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = if (icon != null) 24.dp else 28.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (icon != null) {
+            Image(icon, contentDescription = null, modifier = Modifier.size(24.dp), colorFilter = ColorFilter.tint(content))
+            Spacer(Modifier.width(10.dp))
+        }
         BasicText(
             text = text,
             style = TextStyle(
-                color = if (focused) OnAccent else FluxOnSurface,
+                color = content,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -281,7 +297,8 @@ internal fun SwitchMark(checked: Boolean, onAccent: Boolean = false) {
  * (the next field, Check and add) could be reached with the arrows.
  *
  * [password]: what is typed shows as dots. [autoCorrect]: off for what the keyboard must not "fix",
- * such as a user name.
+ * such as a user name. [icon]: what the field is for, at its left. [trailing]: a button inside it at
+ * the right (Paste, or the eye that shows a password), for a touch screen.
  */
 @Composable
 fun FluxTextField(
@@ -293,7 +310,9 @@ fun FluxTextField(
     focusRequester: FocusRequester? = null,
     keyboardType: KeyboardType = KeyboardType.Text,
     password: Boolean = false,
-    autoCorrect: Boolean = true
+    autoCorrect: Boolean = true,
+    icon: Painter? = null,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -327,13 +346,41 @@ fun FluxTextField(
                 .clip(shape)
                 .background(FluxSurface)
                 .border(3.dp, if (focused) FluxAccent else FluxSurfaceVariant, shape)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                // A button inside takes the room of the padding, so the field keeps its height.
+                .padding(
+                    start = 16.dp,
+                    end = if (trailing != null) 4.dp else 16.dp,
+                    top = if (trailing != null) 4.dp else 14.dp,
+                    bottom = if (trailing != null) 4.dp else 14.dp
+                ),
             decorationBox = { inner ->
-                Box {
-                    if (value.isEmpty()) {
-                        BasicText(placeholder, style = TextStyle(color = FluxMuted, fontSize = 20.sp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (icon != null) {
+                        Image(
+                            icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                            colorFilter = ColorFilter.tint(if (focused) FluxAccent else FluxMuted)
+                        )
+                        Spacer(Modifier.width(12.dp))
                     }
-                    inner()
+                    Box(Modifier.weight(1f)) {
+                        if (value.isEmpty()) {
+                            // Dimmer than what is typed, so that an example is not taken for a value
+                            // (5.4:1 on the field, still easy to read).
+                            BasicText(
+                                placeholder,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(color = FluxMuted.copy(alpha = 0.7f), fontSize = 20.sp)
+                            )
+                        }
+                        inner()
+                    }
+                    if (trailing != null) {
+                        Spacer(Modifier.width(4.dp))
+                        trailing()
+                    }
                 }
             }
         )
@@ -502,45 +549,6 @@ fun CategoryRow(
             BasicText(
                 count.toString(),
                 style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = 17.sp)
-            )
-        }
-    }
-}
-
-/** One saved playlist in Settings → Playlists. [inUse] marks, in words, the one TV shows. */
-@Composable
-fun PlaylistRow(
-    name: String,
-    inUse: Boolean,
-    modifier: Modifier = Modifier,
-    focusRequester: FocusRequester? = null,
-    onClick: () -> Unit
-) {
-    var focused by remember { mutableStateOf(false) }
-    val textColor = if (focused) OnAccent else FluxOnSurface
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .background(if (focused) FluxAccent else FluxSurface)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        BasicText(
-            name,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = textColor, fontSize = 22.sp, fontWeight = if (inUse) FontWeight.Bold else FontWeight.Normal)
-        )
-        if (inUse) {
-            Spacer(Modifier.width(12.dp))
-            BasicText(
-                "IN USE",
-                style = TextStyle(color = if (focused) OnAccent else FluxAccent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             )
         }
     }

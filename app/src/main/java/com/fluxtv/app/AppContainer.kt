@@ -43,7 +43,8 @@ class AppContainer(context: Context) {
     val watchProgress = WatchProgressStore(appContext)
 
     private val playlistFetcher = PlaylistFetcher(appContext, { httpClient }, xtreamClient)
-    val channelRepository = ChannelRepository(playlistCache, playlistFetcher)
+    // How each account's subscription stands, as its provider says at each load, kept with its playlist.
+    val channelRepository = ChannelRepository(playlistCache, playlistFetcher, settingsRepository::noteAccount)
     val guideRepository = GuideRepository(appContext) { httpClient }
     val networkMonitor = NetworkMonitor(appContext).apply {
         // A network that came back, or another one in place of it (a phone's Wi-Fi gone, its mobile

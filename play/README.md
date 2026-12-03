@@ -186,8 +186,8 @@ drawn by the GPU: an AVD with `hw.screen=no-touch`, `hw.lcd.width=1920`, `hw.lcd
 - **Ads**: no ads.
 - **App access**: *All or some functionality is restricted* → add an instruction named *Demo
   playlist*, no user name or password, with: *MotionTV plays the user's own M3U playlist and ships
-  no channels. On first start it opens Settings → Playlists: choose Add a playlist link → Use sample
-  test playlist → Check and add, then Back. The demo playlist
+  no channels. On first start it opens Settings → Playlists: choose A link → Use sample test
+  playlist → Check and add, then Back. The demo playlist
   (https://raw.githubusercontent.com/oaatiq/FluxTV/main/play/demo-playlist.m3u) holds openly licensed
   films and public test streams.* An IPTV player that shows reviewers nothing to play is often turned
   down for "minimum functionality", which is why this matters.
@@ -195,7 +195,7 @@ drawn by the GPU: an AVD with `hw.screen=no-touch`, `hw.lcd.width=1920`, `hw.lcd
   With the test panel deployed (see *A test account for testers* above), add a second instruction
   so reviewers reach Movies and Series too: name *Xtream test account*, the panel's user name and
   password, and: *MotionTV can also sign in to a provider's Xtream Codes account. Settings →
-  Playlists → Sign in with user name and password: server address
+  Playlists → A login: server address
   https://motiontv-test-panel.oaatiq.workers.dev, the user name and password above → Sign in and
   add → Back. Movies and Series: the chips at the start of the
   categories on a phone; on a TV, ◀ to the left edge of the channel list, then ▼. The test server

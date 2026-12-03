@@ -38,7 +38,9 @@ val TEXT_SIZES = listOf(TEXT_SIZE_NORMAL, TEXT_SIZE_LARGE, TEXT_SIZE_EXTRA_LARGE
  * One playlist the administrator has saved. Its favorites and last channel belong to it, because
  * channel identities only mean something within their own playlist (REQ-PL-008): switching to
  * another playlist and back finds them as they were. [guideUrl]: a programme guide (XMLTV) set in
- * Settings, used instead of the ones the playlist names; blank for those.
+ * Settings, used instead of the ones the playlist names; blank for those. [account]: for an account
+ * with a provider, what the provider last said about its subscription; null until it has been asked,
+ * and for any other playlist.
  */
 @Serializable
 data class SavedPlaylist(
@@ -48,7 +50,8 @@ data class SavedPlaylist(
     val type: String = "url",
     val favorites: Set<String> = emptySet(),
     val lastChannelStableId: String? = null,
-    val guideUrl: String = ""
+    val guideUrl: String = "",
+    val account: AccountNote? = null
 )
 
 fun newPlaylistId(): String = UUID.randomUUID().toString()
@@ -243,9 +246,15 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun renamePlaylist(id: String, name: String) = editPlaylist(id) { it.copy(name = name) }
 
-    /** A new address for the same provider's playlist keeps its favorites and last channel. */
-    suspend fun setPlaylistLink(id: String, url: String, type: String) =
-        editPlaylist(id) { it.copy(url = url, type = type) }
+    /**
+     * A new address for the same provider's playlist keeps its favorites and last channel. What the
+     * provider said about the old sign-in goes: [account] is what it said about the new one, if anything.
+     */
+    suspend fun setPlaylistLink(id: String, url: String, type: String, account: AccountNote? = null) =
+        editPlaylist(id) { it.copy(url = url, type = type, account = account) }
+
+    /** What the provider has just said about the account of playlist [id] (see [AccountNote]). */
+    suspend fun noteAccount(id: String, note: AccountNote) = editPlaylist(id) { it.copy(account = note) }
 
     /** Blank goes back to the programme guides the playlist names. */
     suspend fun setGuideUrl(id: String, url: String) = editPlaylist(id) { it.copy(guideUrl = url.trim()) }

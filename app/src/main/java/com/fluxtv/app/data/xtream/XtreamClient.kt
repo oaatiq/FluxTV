@@ -194,17 +194,20 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
         }
         return when (val live = liveChannels(login, streamExtension(login.output, account.outputs), userAgent)) {
             is LiveList.Unreachable -> FetchResult.Failure(live.reason, account = AccountProblem.Unreachable)
-            is LiveList.NoInterface -> fromM3u(login, link, m3u)
+            is LiveList.NoInterface -> fromM3u(login, link, m3u, account)
             is LiveList.Channels -> when {
-                live.listed == 0 -> fromM3u(login, link, m3u)
+                live.listed == 0 -> fromM3u(login, link, m3u, account)
                 live.entries.isEmpty() -> FetchResult.Failure("only adult channels", account = AccountProblem.NoLiveChannels)
-                else -> FetchResult.Success(live.entries, listOf(login.guideUrl()))
+                else -> FetchResult.Success(live.entries, listOf(login.guideUrl()), account)
             }
         }
     }
 
-    /** get.php without the account's films and series, which it lists after the live channels. */
-    private fun fromM3u(login: XtreamLogin, link: String, m3u: (String) -> FetchResult): FetchResult =
+    /**
+     * get.php without the account's films and series, which it lists after the live channels.
+     * [account]: how the provider described the account, when it did.
+     */
+    private fun fromM3u(login: XtreamLogin, link: String, m3u: (String) -> FetchResult, account: XtreamAccount? = null): FetchResult =
         when (val result = m3u(link)) {
             is FetchResult.Failure -> result
             is FetchResult.Success -> {
@@ -213,7 +216,7 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
                     FetchResult.Failure("no live channels", account = AccountProblem.NoLiveChannels)
                 } else {
                     // The account's own guide, when the playlist does not name one.
-                    FetchResult.Success(live, result.guideUrls.ifEmpty { listOf(login.guideUrl()) })
+                    FetchResult.Success(live, result.guideUrls.ifEmpty { listOf(login.guideUrl()) }, account)
                 }
             }
         }

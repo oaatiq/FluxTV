@@ -32,6 +32,6 @@ PRIVATE BY DESIGN
 • No account, no ads, no tracking. Your playlists, favorites and settings stay on your device.
 • MotionTV only connects to the playlist, guide and stream addresses you add.
 
-To try MotionTV without a provider, open Settings → Playlists → Add a playlist link → Use sample test playlist: a short list of openly licensed films and public test streams.
+To try MotionTV without a provider, open Settings → Playlists → A link → Use sample test playlist: a short list of openly licensed films and public test streams.
 
 Screenshots show Big Buck Bunny, © Blender Foundation (peach.blender.org), CC BY 3.0. MotionTV uses open-source software, including AndroidX Media3 (ExoPlayer) and FFmpeg.

@@ -103,13 +103,13 @@ apps.
 ## First run
 
 1. Launch FluxTV. With no playlist configured it opens **Settings → Playlists** automatically.
-2. Choose **Add channels using your phone** and scan the QR code with the phone's camera. The phone
-   opens a page from the TV itself (nothing to install): paste the provider's **M3U link**, press
-   **Send to TV**, and both the phone and the TV say whether it worked. The phone has to be on the
-   same Wi-Fi as the TV. Without a phone, **Type a link on the TV** takes the link (or a local file
-   path) from the remote or a keyboard, and has a **Use sample test playlist** button for a quick
-   public test feed. A provider that gave a **server address, user name and password** instead of a
-   link is added with **Sign in with user name and password**, on the TV or on the phone page (see
+2. Choose **Use your phone** (marked *Easiest*) and scan the QR code with the phone's camera. The
+   phone opens a page from the TV itself (nothing to install): paste the provider's **M3U link**,
+   press **Send to TV**, and both the phone and the TV say whether it worked. The phone has to be on
+   the same Wi-Fi as the TV. Without a phone, **A link** takes the link (or a local file path) from
+   the remote or a keyboard, and has a **Use sample test playlist** button for a quick public test
+   feed. A provider that gave a **server address, user name and password** instead of a link is
+   added with **A login**, on the TV or on the phone page (see
    [Signing in to a provider](#signing-in-to-a-provider)).
 3. Press **Back** repeatedly, or **Watch TV**, to return to TV. From now on, launching goes straight
    to live TV on the last channel, with no phone needed.
@@ -395,9 +395,11 @@ What a phone does differently from a TV:
   on afterwards. (A TV never pauses for the sound output: losing HDMI counts as the same thing.)
 - **Settings** is reached with the ⚙ button (behind the PIN, if one is set), has a **Back** button at
   the top of each screen, and lays its buttons out on more lines where the screen is narrow. A
-  playlist is added with **Add a playlist link** (paste the link): the QR code for adding channels
-  from a phone is not offered on the phone itself. **Start FluxTV when the TV turns on** and **Match
-  TV refresh rate** are left out.
+  playlist is added with **A link**, whose **Paste** finds the link in whatever was copied with it,
+  or **A login**, where the provider's whole message can be pasted (see
+  [Signing in to a provider](#signing-in-to-a-provider)); **Send it from another phone** shows the
+  QR code for another phone to send either, as to a TV. **Start FluxTV when the TV turns on** and
+  **Match TV refresh rate** are left out.
 - The status bar shows while the phone is upright and hides sideways, and the screen stays on while
   FluxTV is open, as on the TV.
 
@@ -491,8 +493,9 @@ name* or *Settings PIN* goes into the panel to type it, and **◀** or **Back** 
 permission that *Start with the TV* still needs is said under its name, and its button is in the
 panel (**▶**). Sections:
 
-- **Playlists** — add playlists (from a phone, or typed), see the saved ones with the one in use
-  marked **IN USE**, and open one to **Use this playlist**, refresh it, rename it, change its link,
+- **Playlists** — add a playlist by what the provider gave (**A link** or **A login**, typed or sent
+  from a phone), see the saved ones with the one in use marked **IN USE** and how each login's
+  subscription stands, and open one to **Use this playlist**, refresh it, rename it, change its link,
   set its programme guide link, or delete it. See [Playlists](#playlists) below.
 - **Channels & favorites** — curate favorites (OK toggles ★) and enable *favorites-only* Easy Mode,
   so a 2,000-channel subscription can show your grandfather just the handful he watches. Favorites
@@ -527,6 +530,27 @@ channels of **one** of them, the one in use. Channels of different playlists are
 everything about choosing between them lives in **Settings → Playlists**: Easy Mode never shows a
 playlist name, link or choice, and the Viewer is never asked to pick one.
 
+**Settings → Playlists** first asks *What did your provider give you?*, in the words providers use,
+each with an example of what it looks like in their message:
+
+- **A link** (`M3U`) brings live TV. **A login** (`Xtream`: a server, a user name and a password)
+  brings live TV, films and series. *Got both? Choose A login: it also brings films and series.*
+- On a TV, **Use your phone** comes first, marked *Easiest*, and has the focus: typing a link with a
+  remote is the slowest way. On a phone, **A link** and **A login** are two tiles side by side, one
+  above the other as full-width rows when the phone's text is large, and **Send it from another
+  phone** is under them.
+- **Saved playlists** says what each one is (*Xtream login · 28 channels*, *M3U link*, *File on this
+  device*), marks the one in use **IN USE** with when it was last updated (*Updated today 04:38*, with
+  **Refresh** beside it on a phone), and under a login, how its subscription stands, from what the
+  provider last said: *Active until 12 Mar 2027*, or from a week before its end a warning, in words
+  and the warning colour (*Ends in 5 days*, *Ends tomorrow*). One that has ended, was stopped by the
+  provider or whose sign-in is no longer accepted is a warning too. What the provider said is kept
+  with the playlist each time it is added, put in use, refreshed, or its screen opened, so the list
+  asks no provider when it opens.
+- **After adding**, a card says what the new playlist brought (*28 channels*, and for a login *Films*
+  and *Series*), with **Use this playlist** (with a remote, it has the focus) and **Not now**. One that
+  could not be added says why, in the warning colour, and that nothing was changed.
+
 - **Adding never switches.** A new playlist is checked (downloaded and read) and saved only if it
   works; a link that does not work changes nothing and gets a plain-language reason. It is not put in
   use either, except the very first playlist, which has nothing to replace. Switching is always the
@@ -553,9 +577,15 @@ playlist name, link or choice, and the Viewer is never asked to pick one.
 
 Many IPTV providers run their service on an Xtream Codes panel (or one that copies its interface) and
 give their customers a server address, a user name and a password for apps, rather than a link.
-**Settings → Playlists → Sign in with user name and password** takes those three, as does the phone
-page. The server can be typed as the provider wrote it: `provider.example:8080` will do, `http://`
-is assumed, and a whole `get.php` link pasted there signs in on its own. The account is saved as its
+**Settings → Playlists → A login** takes those three, as does the phone page. The server can be
+typed as the provider wrote it: `provider.example:8080` will do, `http://` is assumed, and a whole
+`get.php` link pasted there signs in on its own. On a phone, **Paste what your provider sent** takes
+the provider's whole message instead (e-mail, SMS or chat, with its stars, emoji and quotes): the
+server, user name and password are found in it, by their labels in English, French, Spanish, German
+or Arabic (*Username:*, *Mot de passe :*, *Servidor:*, *كلمة المرور:*…) or in a `get.php` or
+`xmltv.php` link, and filled in, saying which were found and which are left to type, with **Undo**.
+A paste never signs in by itself: **Sign in and add** does. On **A link**, a provider's `get.php`
+link is recognised as a login, which also brings films and series. The account is saved as its
 playlist link (`http://server:port/get.php?username=…&password=…&type=m3u_plus&output=ts`), so from
 then on it is a playlist like any other: it can be put in use, refreshed, renamed or deleted.
 
@@ -677,9 +707,9 @@ playlist that is an account (signed in, or a `get.php` link) has them.
 
 ### Adding channels from a phone
 
-**Add channels using your phone** shows a QR code. While that screen is open, FluxTV answers on the
-home network at `http://<tv-address>:8790/<code>` (another port if 8790 is taken), and that address
-is what the QR code holds; the screen also shows it in text for a phone without a camera. The page
+**Use your phone** (on a phone or tablet, **Send it from another phone**) shows a QR code. While that
+screen is open, FluxTV answers on the home network at `http://<tv-address>:8790/<code>` (another port
+if 8790 is taken), and that address is what the QR code holds; the screen also shows it in text for a phone without a camera. The page
 names the TV and shows a four-digit TV code that the TV screen also shows, so it is clear which TV
 the link goes to. It has a **Playlist link** field, an optional **Name**, and **Send to TV**. The TV
 then checks the link and both screens say how it went; on the phone, a link that did not work comes
@@ -1033,7 +1063,7 @@ test streams:
 python3 tools/mock_xtream_server.py
 ```
 
-Sign in with **Sign in with user name and password**: the playlist's screen says *Subscription
+Sign in with **A login**: the playlist's screen says *Subscription
 active until …* with one screen at a time, TV has the live channels without the panel's films and
 series, and the guide loads with nothing to set. **Movies** has the Blender Foundation's open films
 in three categories, as MP4 files to seek in, and under *Test cases* one sent on to HLS from its

@@ -19,6 +19,8 @@ import com.fluxtv.app.data.guide.GuideRepository
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.data.model.DiagnosticsEvent
 import com.fluxtv.app.data.repository.RefreshOutcome
+import com.fluxtv.app.data.repository.accountNote
+import com.fluxtv.app.data.settings.AccountNote
 import com.fluxtv.app.data.settings.DEFAULT_PLAYLIST_NAME
 import com.fluxtv.app.data.settings.FluxSettings
 import com.fluxtv.app.data.settings.SavedPlaylist
@@ -65,6 +67,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -979,7 +982,8 @@ class AppViewModel(
             log("Could not add “${playlist.name}”${if (fromPhone) " from a phone" else ""}: ${outcome.reason}")
             return AddStatus.Failed(problem)
         }
-        container.settingsRepository.addPlaylist(playlist, activate = first)
+        // With what the provider said about the account, for Settings → Playlists.
+        container.settingsRepository.addPlaylist(playlist.copy(account = outcome.accountNote()), activate = first)
         log(
             "Added “${playlist.name}”${if (fromPhone) " from a phone" else ""} (${outcome.count} channels)" +
                 if (first) ", now in use" else ""
@@ -1068,7 +1072,7 @@ class AppViewModel(
             else container.channelRepository.check(newLink, type, s.effectiveUserAgent)
             val message = when (outcome) {
                 is RefreshOutcome.Success -> {
-                    container.settingsRepository.setPlaylistLink(id, newLink, type)
+                    container.settingsRepository.setPlaylistLink(id, newLink, type, outcome.accountNote())
                     log("New link for “${playlist.name}” (${outcome.count} channels)")
                     if (isAccountLink(newLink, type)) "Sign-in saved: ${outcome.count} channels."
                     else "Link saved: ${outcome.count} channels."
@@ -1112,7 +1116,13 @@ class AppViewModel(
         }
         _state.update { it.copy(accountCheck = AccountCheck.Checking(id)) }
         accountJob = viewModelScope.launch {
-            val check = when (val signIn = withContext(Dispatchers.IO) { container.xtreamClient.signIn(login, s.effectiveUserAgent) }) {
+            val signIn = withContext(Dispatchers.IO) { container.xtreamClient.signIn(login, s.effectiveUserAgent) }
+            // Kept with the playlist too, for the line under it in Settings → Playlists. A note that
+            // cannot be written is only a note: what the provider said is still shown here.
+            AccountNote.of(signIn, System.currentTimeMillis())?.let { note ->
+                try { container.settingsRepository.noteAccount(id, note) } catch (_: IOException) { }
+            }
+            val check = when (signIn) {
                 is SignIn.Accepted -> AccountCheck.Known(id, accountText(signIn.account), ok = true)
                 is SignIn.Refused -> AccountCheck.Known(id, accountProblemText(signIn.problem), ok = false)
                 is SignIn.Unreachable -> AccountCheck.Known(id, accountProblemText(AccountProblem.Unreachable), ok = false)

@@ -24,8 +24,9 @@ import java.util.concurrent.RejectedExecutionException
 import kotlin.concurrent.thread
 
 /**
- * The web page a phone opens from the QR code in Settings → Playlists → Add channels using your
- * phone, so that a playlist link never has to be typed with the remote. Any phone browser will do:
+ * The web page a phone opens from the QR code in Settings → Playlists → Use your phone (on a phone
+ * or tablet, Send it from another phone), so that a playlist link never has to be typed with the
+ * remote. Any phone browser will do:
  * there is nothing to install.
  *
  * It runs on the TV itself, on the home network, and only for as long as the administrator keeps that
@@ -347,7 +348,7 @@ class PhoneSetupServer(
 
     private fun expired() = "<div class=\"status bad\"><h2>This link no longer works</h2>" +
         "<p>Phone setup ends when the $device leaves its screen. On the $device, choose " +
-        "<strong>Add channels using ${if (device == "TV") "your phone" else "another phone"}</strong> again and scan the new code.</p></div>"
+        "<strong>${if (device == "TV") "Use your phone" else "Send it from another phone"}</strong> again and scan the new code.</p></div>"
 
     private fun failed(message: String) =
         box("Not added", "${esc(message)} Nothing on the $device was changed.", style = "bad")

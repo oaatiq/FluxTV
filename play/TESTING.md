@@ -35,29 +35,29 @@ Keep it to yourself: do not post it anywhere public, and do not put it in a revi
 
 1. Open MotionTV. The first time, it opens **Settings → Playlists** by itself. Later, Settings is
    the ⚙ button beside the channel list.
-2. Tap **Sign in with user name and password**.
+2. Tap **A login**.
 3. Fill in:
    - **Server address**: the server exactly as you were given it (with its port, such as
      `:8080`, if it has one).
-   - **User name** and **Password**. **Show the password** lets you check it.
-   - Or, with a test link: paste the **whole link** into **Server address** and leave the user name
-     and password empty.
-4. Tap **Sign in and add**. After a few seconds it says how many channels it found.
-5. Press **Back**: TV starts on the first channel.
+   - **User name** and **Password**. The eye in the password box shows it, to check it.
+   - Or copy the message with your test details (or the test link), then tap **Paste what your
+     provider sent** at the top: the boxes fill in by themselves. Check them.
+4. Tap **Sign in and add**. After a few seconds a card says how many channels it found, with
+   **Films** and **Series**.
+5. Tap **Watch TV** (or press **Back**): TV starts on the first channel.
 
-To fill it in on another phone instead (handy for a tablet): tap **Add channels from another
-phone**, scan the QR code with the other phone, tap **Sign in with them** on the page that opens,
-and **Send to Device**. Both must be on the same Wi-Fi.
+To fill it in on another phone instead (handy for a tablet): tap **Send it from another phone**,
+scan the QR code with the other phone, tap **Sign in with them** on the page that opens, and **Send
+to Device**. Both must be on the same Wi-Fi.
 
 ### On an Android TV or Google TV
 
 1. Open MotionTV. The first time, it opens **Settings → Playlists**. Later, hold **OK** (or press
    **MENU**) on the remote, or press ◀ in the channel list until you reach **Settings**.
 2. Either:
-   - choose **Sign in with user name and password** and type the server, user name and password
-     with the remote; or
-   - choose **Add channels using your phone**, scan the QR code with your phone, tap **Sign in with
-     them** on the page that opens, and type them on the phone (much quicker).
+   - choose **A login** and type the server, user name and password with the remote; or
+   - choose **Use your phone**, scan the QR code with your phone, tap **Sign in with them** on the
+     page that opens, and type them on the phone (much quicker).
 3. **Sign in and add**, then **Back**.
 
 ### Something went wrong?
@@ -75,6 +75,8 @@ Tick what works, and note what does not (see section 5).
 - [ ] Change channel: swipe up or down on the picture (phone), ▲ ▼ or CH+ CH− (TV).
 - [ ] Open the channel list: categories, search (phone), favorites (press and hold a channel).
 - [ ] The programme guide: what is on now and next under the channel.
+- [ ] Settings → Playlists: under your test account, *Xtream login* with its channels, and *Active
+      until* a date (or *Active, no end date*).
 - [ ] Settings → Playlists → your test account: it shows the server and user name (never the
       password) and says *Subscription active* (until a date, or *with no end date*).
 - [ ] Phone: press **Back** on the picture (it shrinks to a small player), **Home** with a channel

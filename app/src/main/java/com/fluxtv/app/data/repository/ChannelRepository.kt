@@ -7,8 +7,10 @@ import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
 import com.fluxtv.app.data.remote.FetchResult
 import com.fluxtv.app.data.remote.PlaylistFetcher
+import com.fluxtv.app.data.settings.AccountNote
 import com.fluxtv.app.data.settings.SavedPlaylist
 import com.fluxtv.app.data.xtream.AccountProblem
+import com.fluxtv.app.data.xtream.XtreamAccount
 import com.fluxtv.app.util.sha1Hex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,9 +19,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 sealed class RefreshOutcome {
-    data class Success(val count: Int) : RefreshOutcome()
+    /** [account]: for an account with a provider, how the provider described it, when it did. */
+    data class Success(val count: Int, val account: XtreamAccount? = null) : RefreshOutcome()
 
     /**
      * [tooLarge]: the playlist did not fit in the memory this TV gives FluxTV. [httpCode]: the
@@ -36,11 +40,22 @@ sealed class RefreshOutcome {
     ) : RefreshOutcome()
 }
 
+/**
+ * What the provider said about the account a load signed in to, to be kept with its playlist (see
+ * [AccountNote]); null when it said nothing new: the playlist is not an account, or the server could
+ * not be asked.
+ */
+fun RefreshOutcome.accountNote(nowMs: Long = System.currentTimeMillis()): AccountNote? = when (this) {
+    is RefreshOutcome.Success -> account?.let { AccountNote.of(it, nowMs) }
+    is RefreshOutcome.Failed -> account?.let { AccountNote.of(it, nowMs) }
+}
+
 /** A fetched playlist: its channels and the programme guides it names, or why there are none. */
 private class Fetched(
     val channels: List<Channel>?,
     val failure: RefreshOutcome.Failed?,
-    val guideUrls: List<String> = emptyList()
+    val guideUrls: List<String> = emptyList(),
+    val account: XtreamAccount? = null
 )
 
 /** How many old channels of one name a channel at a new address is compared with, at most. */
@@ -53,10 +68,15 @@ private const val MAX_SAME_NAME_LOOKED_AT = 500
  * Refreshing never destroys a previously valid playlist on failure (REQ-PL-005) and preserves
  * channel numbering across refreshes by keying on [Channel.stableId] (REQ-PL-008). Another playlist
  * replaces the channels only once it has loaded.
+ *
+ * [onAccountNote]: what the provider said about the account a saved playlist signs in to, each time
+ * one is loaded (a refresh, whoever asks for it, or a switch), for Settings → Playlists to show how
+ * its subscription stands.
  */
 class ChannelRepository(
     private val cache: PlaylistCache,
-    private val fetcher: PlaylistFetcher
+    private val fetcher: PlaylistFetcher,
+    private val onAccountNote: suspend (playlistId: String, note: AccountNote) -> Unit = { _, _ -> }
 ) {
     private val _channels = MutableStateFlow<List<Channel>>(emptyList())
     val channels: StateFlow<List<Channel>> = _channels.asStateFlow()
@@ -164,7 +184,7 @@ class ChannelRepository(
         refreshLock.withLock {
             withContext(Dispatchers.IO) {
                 val fetched = fetch(source, type, emptyList(), userAgent)
-                fetched.channels?.let { RefreshOutcome.Success(it.size) } ?: fetched.failure!!
+                fetched.channels?.let { RefreshOutcome.Success(it.size, fetched.account) } ?: fetched.failure!!
             }
         }
 
@@ -178,6 +198,11 @@ class ChannelRepository(
         withContext(Dispatchers.IO) {
             val old = if (keepNumbers) _channels.value else emptyList()
             val fetched = fetch(playlist.url, playlist.type, old, userAgent, renumberIfMostlyNew)
+            val outcome = fetched.failure ?: RefreshOutcome.Success(fetched.channels!!.size, fetched.account)
+            outcome.accountNote()?.let { note ->
+                // A note that cannot be written is only a note: the load goes on.
+                try { onAccountNote(playlist.id, note) } catch (_: IOException) { }
+            }
             val merged = fetched.channels ?: return@withContext fetched.failure!!
             val now = System.currentTimeMillis()
             synchronized(publishLock) {
@@ -187,7 +212,7 @@ class ChannelRepository(
                 _lastUpdatedMs.value = now
             }
             cache.save(CachedPlaylist(merged, now, playlist.name, playlist.id, fetched.guideUrls))
-            RefreshOutcome.Success(merged.size)
+            outcome
         }
 
     /** Fetches and parses [source], numbering its channels after those of [old] that it still has. */
@@ -210,7 +235,7 @@ class ChannelRepository(
                     if (result.entries.isEmpty()) {
                         Fetched(null, RefreshOutcome.Failed("no channels parsed", keptExisting, noChannels = true))
                     } else {
-                        Fetched(merge(old, result.entries, renumberIfMostlyNew), null, result.guideUrls)
+                        Fetched(merge(old, result.entries, renumberIfMostlyNew), null, result.guideUrls, result.account)
                     }
             }
         } catch (_: OutOfMemoryError) {
