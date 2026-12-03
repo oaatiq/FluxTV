@@ -473,7 +473,9 @@ and the list simply leave the programme out.
 channel list and messages, 25% (**Large**) or 50% (**Extra large**) larger than **Normal**. The
 channel list's panel and columns widen with it, so names keep as much of their length as they can.
 Settings itself keeps its normal size, since the administrator uses it; the line under the choices
-shows a channel name at the chosen size.
+shows a channel name at the chosen size. Even at **Normal**, the smaller words on a TV, the key hints
+at the bottom of the screens, the channel counts, the names under the rail's buttons and the films'
+titles under their posters, are large enough to read from across the room.
 
 ## Even volume between channels
 
@@ -708,10 +710,18 @@ playlist that is an account (signed in, or a `get.php` link) has them.
 - **A series' page**: its seasons, and each season's episodes, with how much of each was watched.
   It opens on the episode to watch next: the one stopped in, or the one after the last finished.
   An episode plays on into the next, across seasons.
-- **The player** has Media3's own controls, for the remote and for touch: any arrow or OK shows
-  them; play and pause, the time bar (◀ ▶ on it move 10 s), 10 s back and 30 s forward, previous
-  and next episode, and the choice of sound and subtitles. Back leaves the film. On a phone it turns
-  the screen sideways.
+- **The player** has FluxTV's own controls, large and named as the rest of the TV's screens, for
+  the remote and for touch: any arrow or OK shows them, on **Play/Pause**; the time bar with the time
+  gone and the length in large figures (◀ ▶ on it move 10 s at a time, and the film goes there
+  once the presses stop); **Back 10 s** and **Forward 30 s**; **Previous** and **Next** episode; and
+  **Sound & subtitles**, when the film has more than one of either, a list named by language (*Off*
+  for no subtitles). The media keys of a remote (play/pause, fast forward, rewind, next, previous)
+  work with the controls hidden. They hide 5 s after the last key while the film plays, and stay
+  while it is paused. Back closes the list, then leaves the film. On a phone it turns the screen
+  sideways, and a tap shows or hides the controls.
+- **Up next.** In an episode's last 15 s, a card at the bottom right says which episode comes next
+  and in how many seconds (*Starts in 12 seconds*), so it does not start without a word. It starts
+  by itself as before; **Next** starts it at once, and **Back** stops before it.
 - **Quick to start and to seek.** A film starts once 1 s is in, as a seek does; the last 15 s stay
   in memory, so 10 s back is instant; a seek lands on a keyframe within 2 s, with no decoding up to
   the exact frame; files without an index (MPEG-TS) can be seeked in by their bitrate. Its sound in

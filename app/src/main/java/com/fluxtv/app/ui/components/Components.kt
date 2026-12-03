@@ -548,7 +548,7 @@ fun CategoryRow(
             Spacer(Modifier.width(10.dp))
             BasicText(
                 count.toString(),
-                style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = 17.sp)
+                style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = 20.sp)
             )
         }
     }

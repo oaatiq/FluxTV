@@ -100,7 +100,7 @@ fun PlaylistChooser(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             BasicText("Playlists", style = TextStyle(color = FluxOnSurface, fontSize = 28.sp, fontWeight = FontWeight.Bold))
-            BasicText("Choose what to watch.", style = TextStyle(color = FluxMuted, fontSize = 18.sp))
+            BasicText("Choose what to watch.", style = TextStyle(color = FluxMuted, fontSize = 20.sp))
             playlists.forEach { playlist ->
                 val active = playlist.id == activeId
                 PlaylistChoice(
@@ -113,12 +113,12 @@ fun PlaylistChooser(
                 )
             }
             (switch as? PlaylistSwitch.Failed)?.let {
-                BasicText(it.message, style = TextStyle(color = FluxWarning, fontSize = 18.sp))
+                BasicText(it.message, style = TextStyle(color = FluxWarning, fontSize = 20.sp))
             }
             if (touch) {
                 FluxButton("Close", onClick = onClose)
             } else {
-                BasicText("OK: watch   •   Back: close", style = TextStyle(color = FluxMuted, fontSize = 16.sp))
+                BasicText("OK: watch  •  Back: close", style = TextStyle(color = FluxMuted, fontSize = 20.sp))
             }
         }
     }
@@ -165,7 +165,7 @@ private fun PlaylistChoice(
                 overflow = TextOverflow.Ellipsis,
                 style = TextStyle(color = text, fontSize = 22.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold)
             )
-            BasicText(brings, maxLines = 1, style = TextStyle(color = muted, fontSize = 16.sp))
+            BasicText(brings, maxLines = 1, style = TextStyle(color = muted, fontSize = 18.sp))
         }
         val tag = when {
             loading -> "Loading…"
@@ -179,7 +179,7 @@ private fun PlaylistChoice(
                 maxLines = 1,
                 style = TextStyle(
                     color = if (focused) OnAccent else FluxAccent,
-                    fontSize = 16.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             )

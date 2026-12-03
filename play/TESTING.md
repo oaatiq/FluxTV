@@ -94,7 +94,8 @@ press ◀ until the left edge, then ▼ to **Movies**)
 
 - [ ] Browse the categories and posters; search for a film by name.
 - [ ] Open a film: its page, then **Play**.
-- [ ] While it plays: pause, the time bar, 10 s back and 30 s forward, sound and subtitles.
+- [ ] While it plays: any arrow or OK shows the controls; pause, the time bar (◀ ▶ on it), 10 s
+      back and 30 s forward, sound and subtitles. They hide by themselves after 5 s.
 - [ ] Watch a minute, press **Back**: the film's page now offers **Resume from …**, and the film is
       under **Continue watching**.
 - [ ] The film under **Test cases** (*… HLS behind .mp4*) should play too.
@@ -102,7 +103,8 @@ press ◀ until the left edge, then ▼ to **Movies**)
 **Series** (the **Series** chip, or **Series** under Movies on the TV)
 
 - [ ] Open a series: its seasons and episodes.
-- [ ] Play an episode; let it end (or skip to near its end): the next one starts by itself.
+- [ ] Play an episode; let it end (or skip to near its end): in the last 15 s a card says which
+      episode is next and counts down, then the next one starts by itself.
 - [ ] Back to the series: it shows how far each episode was watched, and offers the next one.
 
 **Back to live TV**

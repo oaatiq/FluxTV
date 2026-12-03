@@ -572,7 +572,10 @@ implementation.
   category row. The catalogue is read one category at a time and kept 3 h; search streams the whole
   list and keeps the matches (`XtreamLibrary`). Live TV is stopped (its connection closed) while it
   is open and tuned again after. Films and episodes play in a player of their own (`VodPlayer`,
-  `VodPlayerFactory`): Media3 controls for remote and touch, 1 s to start or seek, 15 s kept behind,
+  `VodPlayerFactory`), with FluxTV's own controls for remote and touch (`FilmControls`: play/pause,
+  time bar with 10 s steps sought 0.7 s after the last press, 10 s back, 30 s forward, previous and
+  next, sound and subtitles by language, media keys; hidden 5 s after the last key while playing)
+  and an *Up next* card in an episode's last 15 s (`UpNextCard`), 1 s to start or seek, 15 s kept behind,
   keyframe seeks within 2 s, the device's language first, refresh rate matched on a TV. Progress is
   saved every 10 s, on pause and on leaving (`WatchProgressStore`), for Resume, Continue watching and
   the series' next episode; episodes play on into the next. What fails for the network or a server

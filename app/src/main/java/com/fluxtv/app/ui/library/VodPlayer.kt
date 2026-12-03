@@ -1,7 +1,6 @@
 package com.fluxtv.app.ui.library
 
 import android.graphics.Color as AndroidColor
-import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -49,7 +48,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import com.fluxtv.app.AppName
 import com.fluxtv.app.playback.ErrorMapper
@@ -93,10 +91,12 @@ private const val RELEASE_WHEN_PAUSED_MS = 60_000L
 private const val REACHED_EVERY_MS = 500L
 
 /**
- * Plays a film, or episodes one after the other, with Media3's own controls: play and pause, the
- * time bar, 10 s back and 30 s forward, the previous and next episode, and the choice of sound and
- * subtitles. They answer the remote (any arrow or OK shows them; ◀ ▶ on the time bar seek) and touch
- * alike. Back leaves, back to the film's or series' page.
+ * Plays a film, or episodes one after the other, with FluxTV's own controls ([FilmControls]): play and
+ * pause, the time bar, 10 s back and 30 s forward, the previous and next episode, and the choice of
+ * sound and subtitles, large and named, as the rest of the TV's screens are. They answer the remote
+ * (any arrow or OK shows them; ◀ ▶ on the time bar move 10 s) and touch alike. Back leaves, back to
+ * the film's or series' page. In an episode's last seconds, a card says which one comes next and when
+ * ([UpNextCard]).
  *
  * The place reached is saved every few seconds, on pause and on leaving, for Resume and Continue
  * watching; an episode played to its end counts as watched, and the next one starts. One that stops
@@ -156,6 +156,8 @@ fun VodPlayer(
     val lifecycleOwner = LocalLifecycleOwner.current
     var controlsShown by remember { mutableStateOf(true) }
     val retryFocus = remember { FocusRequester() }
+    // The film's controls take the remote's keys from here while they are away (FilmControls).
+    val controlsFocus = remember { FocusRequester() }
     val fullscreen by rememberUpdatedState(onFullscreen)
 
     // The place reached in what plays now, with its length once known.
@@ -543,34 +545,30 @@ fun VodPlayer(
                     // The paused picture stays when the film lets go of its connection (see above).
                     setKeepContentOnPlayerReset(true)
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    useController = true
-                    controllerAutoShow = true
-                    controllerShowTimeoutMs = 4_000
+                    // The picture, its subtitles and its spinner only: the controls are FluxTV's own
+                    // (FilmControls), which take the remote's keys and the touches.
+                    useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
-                    setShowNextButton(request.queue.size > 1)
-                    setShowPreviousButton(request.queue.size > 1)
-                    setShowSubtitleButton(true)
                     keepScreenOn = true
-                    // ◀ ▶ on the time bar: 10 s at a time, as the buttons go back.
-                    findViewById<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)
-                        ?.setKeyTimeIncrement(VodPlayerFactory.SEEK_BACK_MS)
-                    setControllerVisibilityListener(
-                        PlayerView.ControllerVisibilityListener { visibility -> controlsShown = visibility == View.VISIBLE }
-                    )
-                    // The remote's keys go to the player: an arrow or OK shows the controls.
-                    isFocusable = true
-                    isFocusableInTouchMode = !touch
+                    isFocusable = false
                     this.player = player
-                    post { requestFocus() }
                 }
             },
             update = { view ->
                 if (view.player !== player) view.player = player
                 // The notice's dots say it while one shows: not the player's spinner as well.
                 view.setShowBuffering(if (waitingMessage != null) PlayerView.SHOW_BUFFERING_NEVER else PlayerView.SHOW_BUFFERING_ALWAYS)
-                if (error == null && !view.hasFocus()) view.post { view.requestFocus() }
             },
             onRelease = { view -> view.player = null }
+        )
+
+        FilmControls(
+            player = player,
+            shown = controlsShown,
+            onShownChange = { controlsShown = it },
+            active = error == null,
+            rootFocus = controlsFocus,
+            hasQueue = request.queue.size > 1
         )
 
         if (playable != null && (controlsShown || error != null)) {
@@ -596,6 +594,12 @@ fun VodPlayer(
                 }
             }
         }
+
+        UpNextCard(
+            player = player,
+            queue = request.queue,
+            hidden = controlsShown || error != null || waitingMessage != null
+        )
 
         waitingMessage?.let { message ->
             // In the middle, as live TV's; above the middle while the controls show, as they do for as
@@ -650,7 +654,7 @@ fun VodPlayer(
 }
 
 /** "1:02:03", or "4:05" under an hour. */
-private fun clock(ms: Long): String {
+internal fun clock(ms: Long): String {
     val s = ms.coerceAtLeast(0) / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(Locale.ROOT, s / 3600, s / 60 % 60, s % 60)
     else "%d:%02d".format(Locale.ROOT, s / 60, s % 60)

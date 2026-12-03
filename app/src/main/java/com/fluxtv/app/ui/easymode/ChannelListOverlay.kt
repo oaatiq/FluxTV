@@ -232,10 +232,10 @@ fun ChannelListOverlay(
     val now = if (guide != null && guide.channelCount > 0) rememberMinuteClock() else 0L
 
     val textScale = LocalTextScale.current
-    // The rail grows with the text so its "Settings" label keeps fitting under the button. The panel
+    // The rail grows with the text so its widest label ("Playlists") keeps fitting under the button. The panel
     // is as wide as before plus the rail; at the largest text it can reach the edge of the screen,
     // where the width gives way and the channels column takes what is left.
-    val railWidth = 60.dp * textScale
+    val railWidth = 80.dp * textScale
     val panelWidth = 700.dp + 320.dp * (textScale - 1f) + railWidth + RAIL_GAP
     val categoryWidth = 200.dp * (1f + 0.6f * (textScale - 1f))
 
@@ -296,7 +296,7 @@ fun ChannelListOverlay(
                     BasicText(
                         "${channels.size} channels",
                         modifier = Modifier.padding(bottom = 4.dp),
-                        style = TextStyle(color = FluxMuted, fontSize = 18.sp)
+                        style = TextStyle(color = FluxMuted, fontSize = 20.sp)
                     )
                 }
                 Spacer(Modifier.width(16.dp))
@@ -365,13 +365,14 @@ fun ChannelListOverlay(
             Spacer(Modifier.height(10.dp))
             BasicText(
                 when (pane) {
-                    BrowsePane.CHANNELS -> "OK: watch   •   Hold OK: favorite   •   ◀: categories   •   Back: exit"
-                    BrowsePane.CATEGORIES -> "OK / ▶: open   •   ◀: Settings   •   Back: exit"
+                    BrowsePane.CHANNELS -> "OK: watch  •  Hold OK: favorite  •  ◀: categories  •  Back: exit"
+                    BrowsePane.CATEGORIES -> "OK / ▶: open  •  ◀: Settings  •  Back: exit"
+                    // The rail's buttons are named under them: the hint need not list them again.
                     BrowsePane.SETTINGS ->
-                        if (rail.size > 1) "OK: open   •   ▲ ▼: ${rail.joinToString(", ") { it.label }}   •   ▶: categories   •   Back: exit"
-                        else "OK: open Settings   •   ▶: categories   •   Back: exit"
+                        if (rail.size > 1) "OK: open  •  ▲ ▼: move  •  ▶: categories  •  Back: exit"
+                        else "OK: open Settings  •  ▶: categories  •  Back: exit"
                 },
-                style = TextStyle(color = FluxMuted, fontSize = 16.sp)
+                style = TextStyle(color = FluxMuted, fontSize = 20.sp)
             )
         }
     }
@@ -427,7 +428,7 @@ private fun RailButton(
             softWrap = false,
             style = TextStyle(
                 color = if (focused) FluxOnSurface else FluxMuted,
-                fontSize = 13.sp,
+                fontSize = 16.sp,
                 fontWeight = if (focused) FontWeight.Bold else FontWeight.Normal
             )
         )

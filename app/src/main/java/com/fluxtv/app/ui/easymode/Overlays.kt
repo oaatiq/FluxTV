@@ -173,7 +173,7 @@ fun ChannelInfoBanner(channel: Channel, guide: Guide) {
                     style = TextStyle(color = FluxOnSurface, fontSize = 34.sp, fontWeight = FontWeight.Bold)
                 )
                 if (!group.isNullOrBlank()) {
-                    BasicText(group, style = TextStyle(color = FluxMuted, fontSize = 18.sp))
+                    BasicText(group, style = TextStyle(color = FluxMuted, fontSize = 22.sp))
                 }
                 if (nowNext != null) {
                     Spacer(Modifier.height(10.dp))
@@ -199,7 +199,7 @@ private fun ProgrammeLine(label: String, title: String, time: String, current: B
         BasicText(
             label,
             modifier = Modifier.width(72.dp * LocalTextScale.current),
-            style = TextStyle(color = if (current) FluxAccent else FluxMuted, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            style = TextStyle(color = if (current) FluxAccent else FluxMuted, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         )
         BasicText(
             title,
@@ -213,7 +213,7 @@ private fun ProgrammeLine(label: String, title: String, time: String, current: B
             )
         )
         Spacer(Modifier.width(16.dp))
-        BasicText(time, maxLines = 1, style = TextStyle(color = FluxMuted, fontSize = 20.sp))
+        BasicText(time, maxLines = 1, style = TextStyle(color = FluxMuted, fontSize = 22.sp))
     }
 }
 

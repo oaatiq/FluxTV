@@ -282,7 +282,7 @@ private fun TvBrowse(
         }
         Spacer(Modifier.height(16.dp))
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(state = memory.categories, modifier = Modifier.width(240.dp).fillMaxHeight()) {
+            LazyColumn(state = memory.categories, modifier = Modifier.width(220.dp).fillMaxHeight()) {
                 items(entries, key = { it.key }) { entry ->
                     val selected = entry.key == lib.categoryKey && lib.results == null
                     CategoryRow(
@@ -307,13 +307,13 @@ private fun TvBrowse(
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 GridHeading(title, load)
                 Spacer(Modifier.height(12.dp))
-                PosterGrid(load, model, Modifier.weight(1f), GridCells.Adaptive(130.dp), gridFocus, emptyText(lib), memory, listKey, restoreFocus)
+                PosterGrid(load, model, Modifier.weight(1f), GridCells.Adaptive(140.dp), gridFocus, emptyText(lib), memory, listKey, restoreFocus)
             }
         }
         Spacer(Modifier.height(8.dp))
         BasicText(
-            "OK: open   •   ◀ ▶ ▲ ▼: move   •   Back: live TV",
-            style = TextStyle(color = FluxMuted, fontSize = 16.sp)
+            "OK: open  •  ◀ ▶ ▲ ▼: move  •  Back: live TV",
+            style = TextStyle(color = FluxMuted, fontSize = 20.sp)
         )
     }
 }
@@ -350,7 +350,7 @@ private fun TouchBrowse(
         Spacer(Modifier.height(12.dp))
         GridHeading(title, load)
         Spacer(Modifier.height(8.dp))
-        PosterGrid(load, model, Modifier.weight(1f), GridCells.Adaptive(108.dp), null, emptyText(lib), memory, listKey, null)
+        PosterGrid(load, model, Modifier.weight(1f), GridCells.Adaptive(116.dp), null, emptyText(lib), memory, listKey, null)
     }
 }
 
@@ -395,7 +395,7 @@ private fun GridHeading(title: String, load: Load<List<Card>>) {
             BasicText(
                 count.toString(),
                 modifier = Modifier.padding(bottom = 3.dp),
-                style = TextStyle(color = FluxMuted, fontSize = if (touch) 14.sp else 18.sp)
+                style = TextStyle(color = FluxMuted, fontSize = if (touch) 14.sp else 20.sp)
             )
         }
     }
@@ -486,7 +486,7 @@ private fun PosterCard(card: Card, modifier: Modifier, onOpen: () -> Unit) {
                 modifier = Modifier.align(Alignment.Center).padding(10.dp),
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = FluxMuted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                style = TextStyle(color = FluxMuted, fontSize = if (touch) 14.sp else 17.sp, fontWeight = FontWeight.SemiBold)
             )
             Poster(card.posterUrl, Modifier.fillMaxSize())
             card.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).padding(6.dp)) }
@@ -498,7 +498,7 @@ private fun PosterCard(card: Card, modifier: Modifier, onOpen: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(
                 color = if (focused) FluxAccent else FluxOnSurface,
-                fontSize = if (touch) 13.sp else 16.sp,
+                fontSize = if (touch) 15.sp else 20.sp,
                 fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold
             )
         )
@@ -507,7 +507,7 @@ private fun PosterCard(card: Card, modifier: Modifier, onOpen: () -> Unit) {
                 it,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = FluxMuted, fontSize = if (touch) 12.sp else 14.sp)
+                style = TextStyle(color = FluxMuted, fontSize = if (touch) 13.sp else 17.sp)
             )
         }
     }
@@ -738,7 +738,7 @@ private fun Credit(label: String, value: String) {
         "$label: $value",
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
-        style = TextStyle(color = FluxMuted, fontSize = if (touch) 13.sp else 16.sp)
+        style = TextStyle(color = FluxMuted, fontSize = if (touch) 13.sp else 18.sp)
     )
 }
 
@@ -899,7 +899,7 @@ private fun SeriesPage(
                     Spacer(Modifier.height(14.dp))
                     Title(title)
                     Spacer(Modifier.height(6.dp))
-                    BasicText(meta, style = TextStyle(color = FluxMuted, fontSize = 17.sp))
+                    BasicText(meta, style = TextStyle(color = FluxMuted, fontSize = 19.sp))
                     Spacer(Modifier.height(12.dp))
                     SeriesStatus(detail, details) { d ->
                         d.plot?.let {
@@ -907,7 +907,7 @@ private fun SeriesPage(
                                 it,
                                 maxLines = 7,
                                 overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(color = FluxOnSurface, fontSize = 16.sp, lineHeight = 23.sp)
+                                style = TextStyle(color = FluxOnSurface, fontSize = 18.sp, lineHeight = 26.sp)
                             )
                         }
                     }
@@ -930,7 +930,7 @@ private fun SeriesPage(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    BasicText("OK: play   •   Back: all series", style = TextStyle(color = FluxMuted, fontSize = 16.sp))
+                    BasicText("OK: play  •  Back: all series", style = TextStyle(color = FluxMuted, fontSize = 20.sp))
                 }
             }
         }
@@ -988,7 +988,7 @@ private fun EpisodeRow(episode: Episode, entry: WatchEntry?, modifier: Modifier,
             }
             note?.let {
                 Spacer(Modifier.width(12.dp))
-                BasicText(it, style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = if (touch) 13.sp else 16.sp))
+                BasicText(it, style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = if (touch) 13.sp else 18.sp))
             }
         }
         if (fraction != null && entry?.finished != true) {
