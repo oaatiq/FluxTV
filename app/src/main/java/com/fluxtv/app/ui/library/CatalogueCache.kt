@@ -1,5 +1,6 @@
 package com.fluxtv.app.ui.library
 
+import com.fluxtv.app.data.xtream.Saved
 import com.fluxtv.app.data.xtream.SeriesDetails
 
 /**
@@ -86,6 +87,7 @@ class CatalogueCache(
         fun itemsIn(value: Any): Int = when (value) {
             is Collection<*> -> maxOf(1, value.size)
             is SeriesDetails -> maxOf(1, value.seasons.sumOf { it.episodes.size })
+            is Saved<*> -> value.value?.let(::itemsIn) ?: 1
             else -> 1
         }
     }

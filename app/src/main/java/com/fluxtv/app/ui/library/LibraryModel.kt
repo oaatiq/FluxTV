@@ -5,6 +5,8 @@ import com.fluxtv.app.data.library.WatchEntry
 import com.fluxtv.app.data.library.WatchProgressStore
 import com.fluxtv.app.data.library.WatchRules
 import com.fluxtv.app.data.xtream.CallCanceller
+import com.fluxtv.app.data.xtream.CatalogueIndex
+import com.fluxtv.app.data.xtream.CatalogueStore
 import com.fluxtv.app.data.xtream.Episode
 import com.fluxtv.app.data.xtream.LibraryCategory
 import com.fluxtv.app.data.xtream.LibraryItem
@@ -12,16 +14,22 @@ import com.fluxtv.app.data.xtream.LibraryKind
 import com.fluxtv.app.data.xtream.LibraryProblem
 import com.fluxtv.app.data.xtream.LibraryResult
 import com.fluxtv.app.data.xtream.MovieDetails
+import com.fluxtv.app.data.xtream.Saved
 import com.fluxtv.app.data.xtream.SeriesDetails
 import com.fluxtv.app.data.xtream.XtreamLibrary
 import com.fluxtv.app.data.xtream.XtreamLogin
 import com.fluxtv.app.playback.NetworkStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,6 +38,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
 
 /** Something read from the provider: still on its way, there, or not to be had, with why. */
 sealed interface Load<out T> {
@@ -106,7 +115,17 @@ data class LibraryUiState(
     /** What a search found: null while nothing is searched for. */
     val results: Load<List<LibraryItem>>? = null,
     val detail: LibraryDetail? = null,
-    val playing: PlayRequest? = null
+    val playing: PlayRequest? = null,
+    /**
+     * The category shown was just replaced by what the provider answers for it now, which differs
+     * from the copy kept from before that was shown meanwhile: said for a few seconds.
+     */
+    val updated: Boolean = false,
+    /**
+     * Films or series whose whole list is being read for search ([CatalogueIndex]), with how many so
+     * far: a search waits for it the first time.
+     */
+    val indexing: Map<LibraryKind, Int> = emptyMap()
 )
 
 /**
@@ -123,9 +142,21 @@ data class LibraryUiState(
  * provider's server busy) is tried again by itself, as live TV's channels are ([healing]): a Wi-Fi
  * that dropped used to leave "could not be reached" on screen, and a series' page with no episodes
  * and nothing to press, until someone went back and in again.
+ *
+ * A large provider is slow: on an account with thousands of series, a search took over 20 seconds
+ * (it read the whole list each time), a category 8 to 12, a series' episodes 10 to 16. So, with a
+ * [CatalogueStore]:
+ * - the whole list is read once a day into an index on the box ([CatalogueIndex]), and searched there
+ *   as the viewer types; until there is one, the provider is searched as before;
+ * - the categories, what each holds and the pages read are kept on the box: shown at once the next
+ *   time, from that copy (or from the index, for a category not opened before), while the provider is
+ *   asked again in the background; what changed is shown when it answers ([LibraryUiState.updated]);
+ * - the page of the poster the remote rests on is read before OK is pressed ([prefetch]).
  */
 class LibraryModel(
     private val library: XtreamLibrary,
+    /** Keeps the catalogue on the box between sessions; none in tests. */
+    private val store: CatalogueStore? = null,
     private val progress: WatchProgressStore,
     private val scope: CoroutineScope,
     /** Apps get 192 MB of heap or less here: the catalogue kept is smaller, and let go as a film starts. */
@@ -165,6 +196,18 @@ class LibraryModel(
     /** The last search that found everything there was, for narrowing it down without the provider. */
     private var completeSearch: CompleteSearch? = null
 
+    /** The account's index of films and of series, once opened or built (read on the main thread only). */
+    private val indexes = HashMap<LibraryKind, CatalogueIndex>()
+    private val indexBuilds = HashMap<LibraryKind, Deferred<CatalogueIndex?>>()
+    private val indexFailedAt = HashMap<LibraryKind, Long>()
+
+    /** Pages being read from the provider, by [detailKey]: a page opened while its prefetch runs waits for it. */
+    private val detailReads = HashMap<String, Deferred<LibraryResult<Saved<Any>>>>()
+    private var prefetchJob: Job? = null
+    private var prefetchKey: String? = null
+    private var updatedJob: Job? = null
+    private var pruned = false
+
     private val cache = CatalogueCache(
         maxEntries = CACHE_SIZE,
         maxItems = if (lowMemory) CACHE_ITEMS_LOW_MEMORY else CACHE_ITEMS,
@@ -175,18 +218,31 @@ class LibraryModel(
         if (this.login?.let { it.sameAccount(login) && it.password == login.password } != true) {
             cache.clear()
             completeSearch = null
+            indexes.clear()
+            indexFailedAt.clear()
+            indexBuilds.values.forEach { it.cancel() }
+            indexBuilds.clear()
         }
         this.login = login
         this.userAgent = userAgent
         _state.value = LibraryUiState(kind = kind, playlistId = playlistId)
         scope.launch(Dispatchers.IO) { progress.load() }
         loadCategories()
+        ensureIndex(kind)
+        if (!pruned && store != null) {
+            pruned = true
+            scope.launch(Dispatchers.IO) { runCatching { store.prune() } }
+        }
     }
 
     /** Leaving Movies or Series: nothing goes on loading. */
     fun close() {
-        listOf(categoriesJob, itemsJob, searchJob, detailJob).forEach { it?.cancel() }
-        _state.update { it.copy(playing = null, detail = null) }
+        listOf(categoriesJob, itemsJob, searchJob, detailJob, prefetchJob, updatedJob).forEach { it?.cancel() }
+        indexBuilds.values.forEach { it.cancel() }
+        indexBuilds.clear()
+        detailReads.values.forEach { it.cancel() }
+        detailReads.clear()
+        _state.update { it.copy(playing = null, detail = null, indexing = emptyMap()) }
     }
 
     fun switchKind(kind: LibraryKind) {
@@ -195,8 +251,9 @@ class LibraryModel(
         detailJob?.cancel()
         searchJob?.cancel()
         itemsJob?.cancel()
-        _state.value = LibraryUiState(kind = kind, playlistId = st.playlistId)
+        _state.value = LibraryUiState(kind = kind, playlistId = st.playlistId, indexing = st.indexing)
         loadCategories()
+        ensureIndex(kind)
     }
 
     /**
@@ -219,66 +276,140 @@ class LibraryModel(
 
     // ---- the grid ----
 
+    /**
+     * The categories: the copy kept from before shown at once, and the provider asked again in the
+     * background unless that copy is recent ([REVALIDATE_MS]); its answer replaces the copy if it
+     * differs. With no copy, as before: "Loading…" until the provider answers.
+     */
     private fun loadCategories() {
         val kind = _state.value.kind
         val account = login ?: return
         categoriesJob?.cancel()
         itemsJob?.cancel()
         _state.update { it.copy(categories = Load.Loading, items = Load.Loading) }
+        val memoryKey = fullKey("cat|${kind.name}")
         categoriesJob = scope.launch {
+            @Suppress("UNCHECKED_CAST")
+            val inMemory = cache.get(memoryKey, now()) as? List<LibraryCategory>
+            if (inMemory != null) {
+                showCategories(kind, inMemory)
+                return@launch
+            }
+            val saved = store?.let { withContext(Dispatchers.IO) { it.categories(account, kind) } }
+            if (_state.value.kind != kind) return@launch
+            if (saved != null) {
+                showCategories(kind, saved.value)
+                if (now() - saved.savedAtMs < REVALIDATE_MS) {
+                    cache.put(memoryKey, saved.value, now(), keep = true)
+                    return@launch
+                }
+            }
             val result = healing(
                 "the ${noun(kind)} categories",
                 failing = { failed ->
-                    if (_state.value.kind == kind) _state.update { it.copy(categories = failed, items = failed) }
+                    if (saved == null && _state.value.kind == kind) _state.update { it.copy(categories = failed, items = failed) }
                 }
-            ) { cached("cat|${kind.name}", keep = true) { calls -> library.categories(account, kind, userAgent, calls) } }
+            ) { fetch { calls -> library.categories(account, kind, userAgent, calls) } }
+            if (result is LibraryResult.Ok) {
+                cache.put(memoryKey, result.value, now(), keep = true)
+                store?.let { withContext(Dispatchers.IO) { it.saveCategories(account, kind, result.value) } }
+            }
             if (_state.value.kind != kind) return@launch
             when (result) {
-                is LibraryResult.Ok -> {
-                    _state.update { it.copy(categories = Load.Done(result.value)) }
-                    // Continue watching first when there is something in it, else the first category.
-                    withContext(Dispatchers.IO) { progress.load() }
-                    val st = _state.value
-                    val resume = WatchRules.continueWatching(progress.entries.value, st.playlistId.orEmpty(), kind).isNotEmpty()
-                    selectCategory(if (resume) CONTINUE_KEY else result.value.firstOrNull()?.id ?: CONTINUE_KEY)
+                is LibraryResult.Ok -> when {
+                    saved == null -> showCategories(kind, result.value)
+                    saved.value != result.value -> {
+                        _state.update { it.copy(categories = Load.Done(result.value)) }
+                        val shown = _state.value.categoryKey
+                        if (shown != CONTINUE_KEY && result.value.none { it.id == shown }) {
+                            selectCategory(result.value.firstOrNull()?.id ?: CONTINUE_KEY)
+                        }
+                    }
                 }
                 is LibraryResult.Failed -> {
                     log("Could not read the ${noun(kind)} categories: ${result.reason}")
-                    val message = describe(result.problem, kind)
-                    _state.update { it.copy(categories = Load.Failed(message), items = Load.Failed(message)) }
+                    if (saved == null) {
+                        val message = describe(result.problem, kind)
+                        _state.update { it.copy(categories = Load.Failed(message), items = Load.Failed(message)) }
+                    }
                 }
             }
         }
     }
 
+    /** Shows [categories], on Continue watching when there is something in it, else on the first one. */
+    private suspend fun showCategories(kind: LibraryKind, categories: List<LibraryCategory>) {
+        _state.update { it.copy(categories = Load.Done(categories)) }
+        withContext(Dispatchers.IO) { progress.load() }
+        val st = _state.value
+        if (st.kind != kind) return
+        val resume = WatchRules.continueWatching(progress.entries.value, st.playlistId.orEmpty(), kind).isNotEmpty()
+        selectCategory(if (resume) CONTINUE_KEY else categories.firstOrNull()?.id ?: CONTINUE_KEY)
+    }
+
+    /**
+     * Shows what [key] holds: from memory when it was read a moment ago; else what was kept of it from
+     * before, or what the index says it holds, at once, while the provider is asked; its answer then
+     * takes their place, with [LibraryUiState.updated] said when it differs from what was shown.
+     */
     fun selectCategory(key: String) {
         val kind = _state.value.kind
         val account = login ?: return
         itemsJob?.cancel()
+        updatedJob?.cancel()
         if (key == CONTINUE_KEY) {
             // Continue watching comes from what was watched here, not from the provider.
-            _state.update { it.copy(categoryKey = key, items = Load.Done(emptyList())) }
+            _state.update { it.copy(categoryKey = key, items = Load.Done(emptyList()), updated = false) }
             return
         }
-        _state.update { it.copy(categoryKey = key, items = Load.Loading) }
+        val memoryKey = fullKey("items|${kind.name}|$key")
+        @Suppress("UNCHECKED_CAST")
+        val inMemory = cache.get(memoryKey, now()) as? List<LibraryItem>
+        if (inMemory != null) {
+            _state.update { it.copy(categoryKey = key, items = Load.Done(inMemory), updated = false) }
+            return
+        }
+        _state.update { it.copy(categoryKey = key, items = Load.Loading, updated = false) }
+        val index = indexes[kind]
         itemsJob = scope.launch {
+            fun shown() = _state.value.kind == kind && _state.value.categoryKey == key
+            val saved: Saved<List<LibraryItem>>? = withContext(Dispatchers.IO) {
+                store?.items(account, kind, key) ?: index?.category(key, stop = { !isActive })?.let { Saved(it, 0L) }
+            }
+            if (saved != null) {
+                if (shown()) _state.update { it.copy(items = Load.Done(saved.value)) }
+                if (saved.savedAtMs > 0 && now() - saved.savedAtMs < REVALIDATE_MS) {
+                    cache.put(memoryKey, saved.value, now())
+                    return@launch
+                }
+            }
             val result = healing(
                 "a ${noun(kind)} category",
-                failing = { failed ->
-                    if (_state.value.kind == kind && _state.value.categoryKey == key) _state.update { it.copy(items = failed) }
-                }
-            ) { cached("items|${kind.name}|$key") { calls -> library.items(account, kind, key, userAgent, calls) } }
-            if (_state.value.kind != kind || _state.value.categoryKey != key) return@launch
-            _state.update {
-                it.copy(
-                    items = when (result) {
-                        is LibraryResult.Ok -> Load.Done(result.value)
-                        is LibraryResult.Failed -> {
-                            log("Could not read a ${noun(kind)} category: ${result.reason}")
-                            Load.Failed(describe(result.problem, kind))
+                failing = { failed -> if (saved == null && shown()) _state.update { it.copy(items = failed) } }
+            ) { fetch { calls -> library.items(account, kind, key, userAgent, calls) } }
+            if (result is LibraryResult.Ok) {
+                cache.put(memoryKey, result.value, now())
+                store?.let { withContext(Dispatchers.IO) { it.saveItems(account, kind, key, result.value) } }
+            }
+            if (!shown()) return@launch
+            when (result) {
+                is LibraryResult.Ok -> {
+                    val before = (_state.value.items as? Load.Done)?.value
+                    if (before != result.value) {
+                        val changed = saved != null
+                        _state.update { it.copy(items = Load.Done(result.value), updated = changed) }
+                        if (changed) {
+                            updatedJob = scope.launch {
+                                delay(UPDATED_HINT_MS)
+                                _state.update { it.copy(updated = false) }
+                            }
                         }
                     }
-                )
+                }
+                is LibraryResult.Failed -> {
+                    log("Could not read a ${noun(kind)} category: ${result.reason}")
+                    if (saved == null) _state.update { it.copy(items = Load.Failed(describe(result.problem, kind))) }
+                }
             }
         }
     }
@@ -301,7 +432,10 @@ class LibraryModel(
 
     // ---- search ----
 
-    /** What is typed: searched for once typing pauses. */
+    /**
+     * What is typed: searched for once typing pauses, which is a moment only when the index is there
+     * to look in: it is searched as the viewer types.
+     */
     fun setQuery(query: String) {
         _state.update { it.copy(query = query) }
         searchJob?.cancel()
@@ -309,8 +443,9 @@ class LibraryModel(
             _state.update { it.copy(results = null) }
             return
         }
+        val pause = if (indexes[_state.value.kind] != null) INDEXED_SEARCH_PAUSE_MS else SEARCH_PAUSE_MS
         searchJob = scope.launch {
-            delay(SEARCH_PAUSE_MS)
+            delay(pause)
             runSearch(query)
         }
     }
@@ -326,6 +461,14 @@ class LibraryModel(
     private suspend fun runSearch(query: String) {
         val kind = _state.value.kind
         val account = login ?: return
+        // What was found for what was typed before stays until this is found, when the index is
+        // there: a moment, and "Loading…" in between would only flicker.
+        if (indexes[kind] == null) _state.update { it.copy(results = Load.Loading) }
+        val indexed = searchIndex(account, kind, query)
+        if (indexed != null) {
+            if (_state.value.query == query && _state.value.kind == kind) _state.update { it.copy(results = Load.Done(indexed)) }
+            return
+        }
         _state.update { it.copy(results = Load.Loading) }
         val key = XtreamLibrary.searchKey(query)
         val result = narrowSearch(completeSearch, kind, key)?.let { LibraryResult.Ok(it) }
@@ -352,70 +495,274 @@ class LibraryModel(
         }
     }
 
+    /**
+     * What [query] finds in the index of [kind]: the one in memory, else the one on the box, else the
+     * one being read, waited for (a search would read the same list). Null when there is none, and the
+     * provider is to be searched.
+     */
+    private suspend fun searchIndex(account: XtreamLogin, kind: LibraryKind, query: String): List<LibraryItem>? {
+        var index = indexes[kind]
+        if (index == null) {
+            val build = indexBuilds[kind]?.takeIf { it.isActive }
+            index = if (build != null) {
+                try {
+                    build.await()
+                } catch (e: CancellationException) {
+                    coroutineContext.ensureActive()
+                    null
+                }
+            } else {
+                store?.let { withContext(Dispatchers.IO) { it.index(account, kind) } }
+                    ?.also { if (login?.sameAccount(account) == true) indexes[kind] = it }
+            }
+        }
+        if (index == null) return null
+        val found = withContext(Dispatchers.Default) { index.search(query) }
+        if (found == null && indexes[kind] === index) indexes.remove(kind)
+        return found
+    }
+
+    // ---- the index ----
+
+    /**
+     * Opens the index of [kind] kept on the box, and reads the provider's whole list into a new one
+     * when there is none or it is over a day old ([INDEX_MAX_AGE_MS]); the old one is searched
+     * meanwhile. A read that failed is not tried again for [INDEX_RETRY_MS].
+     */
+    private fun ensureIndex(kind: LibraryKind) {
+        val account = login ?: return
+        val store = store ?: return
+        if (indexBuilds[kind]?.isActive == true) return
+        scope.launch {
+            val index = indexes[kind] ?: withContext(Dispatchers.IO) { store.index(account, kind) }
+            if (login?.sameAccount(account) != true) return@launch
+            if (index != null && indexes[kind] == null) indexes[kind] = index
+            val stale = index == null || now() - index.builtAtMs > INDEX_MAX_AGE_MS
+            val failedAt = indexFailedAt[kind]
+            if (stale && (failedAt == null || now() - failedAt > INDEX_RETRY_MS)) buildIndex(account, kind, index?.size ?: 0)
+        }
+    }
+
+    private fun buildIndex(account: XtreamLogin, kind: LibraryKind, previousSize: Int) {
+        val store = store ?: return
+        if (indexBuilds[kind]?.isActive == true) return
+        _state.update { it.copy(indexing = it.indexing + (kind to 0)) }
+        val build = scope.async {
+            val started = now()
+            try {
+                val result = fetch { calls ->
+                    store.buildIndex(library, account, kind, userAgent, calls, previousSize) { count ->
+                        _state.update { st -> if (kind in st.indexing) st.copy(indexing = st.indexing + (kind to count)) else st }
+                    }
+                }
+                if (login?.sameAccount(account) != true) return@async null
+                when (result) {
+                    is LibraryResult.Ok -> {
+                        indexes[kind] = result.value
+                        indexFailedAt.remove(kind)
+                        log("Read the ${result.value.size} ${noun(kind)} for search in ${(now() - started) / 100 / 10.0} s")
+                        result.value
+                    }
+                    is LibraryResult.Failed -> {
+                        indexFailedAt[kind] = now()
+                        log("Could not read the whole list of ${noun(kind)} for search: ${result.reason}")
+                        null
+                    }
+                }
+            } finally {
+                _state.update { it.copy(indexing = it.indexing - kind) }
+            }
+        }
+        indexBuilds[kind] = build
+    }
+
     // ---- a film's or a series' page ----
 
-    /** Opens [item]'s page; a series on the season of [focusEpisodeId] when given. */
+    /**
+     * Opens [item]'s page; a series on the season of [focusEpisodeId] when given. What was read of it
+     * before (a moment ago, in an earlier session, or by [prefetch] while the remote rested on its
+     * poster) shows at once, and is read again in the background when it is older than
+     * [DETAILS_FRESH_MS]. Else it waits for the provider, or for the read [prefetch] started.
+     */
     fun openItem(item: LibraryItem, focusEpisodeId: String? = null) {
         val account = login ?: return
         detailJob?.cancel()
+        val inMemory = savedInMemory(item)
         when (item.kind) {
-            LibraryKind.MOVIES -> {
-                _state.update { it.copy(detail = LibraryDetail.Movie(item, Load.Loading)) }
-                detailJob = scope.launch {
-                    val result = healing(
-                        "a film's details",
-                        failing = { failed ->
-                            _state.update { st ->
-                                val shown = st.detail as? LibraryDetail.Movie
-                                if (shown?.item?.id != item.id) st else st.copy(detail = shown.copy(details = failed))
-                            }
-                        }
-                    ) { cached("movie|${item.id}") { calls -> library.movieDetails(account, item.id, userAgent, calls) } }
-                    _state.update { st ->
-                        val shown = st.detail as? LibraryDetail.Movie
-                        if (shown?.item?.id != item.id) return@update st
-                        st.copy(detail = shown.copy(details = result.toLoad(LibraryKind.MOVIES, "film")))
-                    }
-                }
+            LibraryKind.MOVIES -> _state.update {
+                it.copy(detail = LibraryDetail.Movie(item, inMemory?.let { saved -> Load.Done(saved.value as MovieDetails) } ?: Load.Loading))
             }
-            LibraryKind.SERIES -> {
-                _state.update { it.copy(detail = LibraryDetail.Series(item, Load.Loading, focusEpisodeId = focusEpisodeId)) }
-                detailJob = scope.launch {
-                    val result = healing(
-                        "a series' episodes",
-                        failing = { failed ->
-                            _state.update { st ->
-                                val shown = st.detail as? LibraryDetail.Series
-                                if (shown?.item?.id != item.id) st else st.copy(detail = shown.copy(details = failed))
-                            }
-                        }
-                    ) { cached("series|${item.id}") { calls -> library.seriesDetails(account, item.id, userAgent, calls) } }
+            LibraryKind.SERIES -> _state.update {
+                it.copy(detail = seriesPage(item, inMemory?.let { saved -> Load.Done(saved.value as SeriesDetails) } ?: Load.Loading, focusEpisodeId))
+            }
+        }
+        detailJob = scope.launch {
+            val saved = inMemory ?: savedDetails(account, item)
+            if (saved != null) {
+                if (inMemory == null) showDetails(item, LibraryResult.Ok(saved.value), focusEpisodeId)
+                if (now() - saved.savedAtMs < DETAILS_FRESH_MS) return@launch
+                // Shown already: what the provider says now replaces it if it differs (a new episode).
+                val fresh = readDetails(account, item)
+                if (fresh is LibraryResult.Ok && fresh.value.value != saved.value) {
+                    showDetails(item, LibraryResult.Ok(fresh.value.value), focusEpisodeId, refreshed = true)
+                }
+                return@launch
+            }
+            val what = if (item.kind == LibraryKind.MOVIES) "a film's details" else "a series' episodes"
+            val result = healing(
+                what,
+                failing = { failed ->
                     _state.update { st ->
-                        val shown = st.detail as? LibraryDetail.Series
-                        if (shown?.item?.id != item.id) return@update st
-                        val details = result.toLoad(LibraryKind.SERIES, "series")
-                        val seasons = (details as? Load.Done)?.value?.seasons.orEmpty()
-                        val next = (details as? Load.Done)?.value?.let { nextEpisode(item.id, it, focusEpisodeId) }
-                        st.copy(
-                            detail = shown.copy(
-                                details = details,
-                                season = next?.season ?: seasons.firstOrNull()?.number,
-                                focusEpisodeId = next?.id
-                            )
-                        )
+                        when (val shown = st.detail) {
+                            is LibraryDetail.Movie -> if (shown.item.id != item.id) st else st.copy(detail = shown.copy(details = failed))
+                            is LibraryDetail.Series -> if (shown.item.id != item.id) st else st.copy(detail = shown.copy(details = failed))
+                            null -> st
+                        }
                     }
                 }
+            ) { readDetails(account, item) }
+            showDetails(item, result.map { it.value }, focusEpisodeId)
+        }
+    }
+
+    /** A series' page with [details], on the episode to watch next. */
+    private fun seriesPage(item: LibraryItem, details: Load<SeriesDetails>, focusEpisodeId: String?): LibraryDetail.Series {
+        val value = (details as? Load.Done)?.value ?: return LibraryDetail.Series(item, details, focusEpisodeId = focusEpisodeId)
+        val next = nextEpisode(item.id, value, focusEpisodeId)
+        return LibraryDetail.Series(item, details, season = next?.season ?: value.seasons.firstOrNull()?.number, focusEpisodeId = next?.id)
+    }
+
+    /**
+     * Puts what was read of [item] on its page, if it is still the one shown. [refreshed]: the page
+     * showed an older copy, and keeps the season and episode chosen on it.
+     */
+    private fun showDetails(item: LibraryItem, result: LibraryResult<Any>, focusEpisodeId: String?, refreshed: Boolean = false) {
+        _state.update { st ->
+            when (val shown = st.detail) {
+                is LibraryDetail.Movie -> {
+                    if (shown.item.id != item.id || item.kind != LibraryKind.MOVIES) return@update st
+                    @Suppress("UNCHECKED_CAST")
+                    st.copy(detail = shown.copy(details = (result as LibraryResult<MovieDetails>).toLoad(LibraryKind.MOVIES, "film")))
+                }
+                is LibraryDetail.Series -> {
+                    if (shown.item.id != item.id || item.kind != LibraryKind.SERIES) return@update st
+                    @Suppress("UNCHECKED_CAST")
+                    val details = (result as LibraryResult<SeriesDetails>).toLoad(LibraryKind.SERIES, "series")
+                    val seasons = (details as? Load.Done)?.value?.seasons.orEmpty()
+                    if (refreshed && seasons.any { it.number == shown.season }) {
+                        st.copy(detail = shown.copy(details = details))
+                    } else {
+                        st.copy(detail = seriesPage(item, details, focusEpisodeId))
+                    }
+                }
+                null -> st
             }
         }
     }
 
+    /**
+     * Reads [item]'s page before it is opened, the remote having rested on its poster: OK then opens
+     * it at once, or sooner. One at a time: the read of a poster the remote has moved on from stops,
+     * unless its page was opened. Nothing is read again that was read less than [DETAILS_FRESH_MS] ago.
+     */
+    fun prefetch(item: LibraryItem) {
+        val account = login ?: return
+        val key = detailKey(item)
+        if (key == prefetchKey && prefetchJob?.isActive == true) return
+        val previous = prefetchKey
+        prefetchJob?.cancel()
+        if (previous != null && previous != key && _state.value.detail?.item?.let { detailKey(it) } != previous) {
+            detailReads.remove(previous)?.cancel()
+        }
+        prefetchKey = key
+        prefetchJob = scope.launch {
+            val saved = savedDetails(account, item)
+            if (saved != null && now() - saved.savedAtMs < DETAILS_FRESH_MS) return@launch
+            startDetailRead(account, item)
+        }
+    }
+
+    /** [prefetch] for a Continue watching card: the film's page, or the series'. */
+    fun prefetchWatched(entry: WatchEntry) {
+        prefetch(watchedItem(entry) ?: return)
+    }
+
+    private fun detailKey(item: LibraryItem) = (if (item.kind == LibraryKind.MOVIES) "movie|" else "series|") + item.id
+
+    @Suppress("UNCHECKED_CAST")
+    private fun savedInMemory(item: LibraryItem): Saved<Any>? = cache.get(fullKey(detailKey(item)), now()) as? Saved<Any>
+
+    /** What was read of [item]'s page before: in memory, else on the box (then kept in memory too). */
+    private suspend fun savedDetails(account: XtreamLogin, item: LibraryItem): Saved<Any>? {
+        savedInMemory(item)?.let { return it }
+        val store = store ?: return null
+        val saved: Saved<Any>? = withContext(Dispatchers.IO) {
+            if (item.kind == LibraryKind.MOVIES) store.movie(account, item.id) else store.series(account, item.id)
+        }
+        if (saved != null && login?.sameAccount(account) == true) cache.put(fullKey(detailKey(item)), saved, now())
+        return saved
+    }
+
+    /** [item]'s page from the provider: the read under way for it (a [prefetch]), else a new one. */
+    private suspend fun readDetails(account: XtreamLogin, item: LibraryItem): LibraryResult<Saved<Any>> {
+        val running = detailReads[detailKey(item)]?.takeIf { it.isActive }
+        if (running != null) {
+            try {
+                // A failure too: [healing] tries again, in its own time.
+                return running.await()
+            } catch (e: CancellationException) {
+                // Stopped for another poster: this page reads it itself.
+                coroutineContext.ensureActive()
+            }
+        }
+        return startDetailRead(account, item).await()
+    }
+
+    /**
+     * Reads [item]'s page from the provider, once: kept in memory and on the box when it comes. Runs
+     * on its own, so that the page and [prefetch] can both wait for it.
+     */
+    private fun startDetailRead(account: XtreamLogin, item: LibraryItem): Deferred<LibraryResult<Saved<Any>>> {
+        val key = detailKey(item)
+        detailReads[key]?.takeIf { it.isActive }?.let { return it }
+        val read = scope.async {
+            try {
+                val result: LibraryResult<Any> = fetch { calls ->
+                    if (item.kind == LibraryKind.MOVIES) library.movieDetails(account, item.id, userAgent, calls)
+                    else library.seriesDetails(account, item.id, userAgent, calls)
+                }
+                result.map { value ->
+                    val saved = Saved(value, now())
+                    if (login?.sameAccount(account) == true) {
+                        cache.put(fullKey(key), saved, now())
+                        store?.let { store ->
+                            withContext(Dispatchers.IO) {
+                                when (value) {
+                                    is MovieDetails -> store.saveMovie(account, item.id, value)
+                                    is SeriesDetails -> store.saveSeries(account, item.id, value)
+                                }
+                            }
+                        }
+                    }
+                    saved
+                }
+            } finally {
+                if (detailReads[key] === coroutineContext[Job]) detailReads.remove(key)
+            }
+        }
+        detailReads[key] = read
+        return read
+    }
+
     /** Opens what a Continue watching card stands for: the film's page, or the series on its next episode. */
     fun openWatched(entry: WatchEntry) {
-        if (entry.isEpisode) {
-            openItem(LibraryItem(LibraryKind.SERIES, entry.seriesId ?: return, entry.title, entry.posterUrl, null, null, null, null, 0), entry.id)
-        } else {
-            openItem(LibraryItem(LibraryKind.MOVIES, entry.id, entry.title, entry.posterUrl, null, null, null, entry.extension, 0))
-        }
+        openItem(watchedItem(entry) ?: return, if (entry.isEpisode) entry.id else null)
+    }
+
+    private fun watchedItem(entry: WatchEntry): LibraryItem? {
+        if (!entry.isEpisode) return LibraryItem(LibraryKind.MOVIES, entry.id, entry.title, entry.posterUrl, null, null, null, entry.extension, 0)
+        val seriesId = entry.seriesId ?: return null
+        return LibraryItem(LibraryKind.SERIES, seriesId, entry.title, entry.posterUrl, null, null, null, null, 0)
     }
 
     fun selectSeason(number: Int) {
@@ -494,10 +841,14 @@ class LibraryModel(
     /**
      * On a low-memory box, the catalogue kept lets go of all but the categories as a film starts: the
      * film's buffer needs the room. What is on screen (the category, the page) stays, being shown; a
-     * category opened after the film is read again.
+     * category opened after the film is read again (from the box, at once). So do the indexes' names,
+     * opened again for the next search.
      */
     private fun makeRoomForPlayback() {
-        if (lowMemory) cache.trim()
+        if (lowMemory) {
+            cache.trim()
+            indexes.clear()
+        }
     }
 
     /**
@@ -611,12 +962,22 @@ class LibraryModel(
      */
     @Suppress("UNCHECKED_CAST")
     private suspend fun <T> cached(key: String, keep: Boolean = false, read: (CallCanceller) -> LibraryResult<T>): LibraryResult<T> {
-        val fullKey = "${login?.serverLabel}|${login?.username}|$key"
-        val now = System.currentTimeMillis()
+        val fullKey = fullKey(key)
+        val now = now()
         cache.get(fullKey, now)?.let { return LibraryResult.Ok(it as T) }
         val result = fetch(read)
         if (result is LibraryResult.Ok) cache.put(fullKey, result.value as Any, now, keep)
         return result
+    }
+
+    /** [key] in the memory cache, for the account in use. */
+    private fun fullKey(key: String) = "${login?.serverLabel}|${login?.username}|$key"
+
+    private fun now() = System.currentTimeMillis()
+
+    private inline fun <T, R> LibraryResult<T>.map(f: (T) -> R): LibraryResult<R> = when (this) {
+        is LibraryResult.Ok -> LibraryResult.Ok(f(value))
+        is LibraryResult.Failed -> this
     }
 
     /**
@@ -656,6 +1017,22 @@ class LibraryModel(
         private const val CACHE_ITEMS_LOW_MEMORY = 5_000
         private const val CACHE_MS = 3 * 60 * 60 * 1000L
         private const val SEARCH_PAUSE_MS = 600L
+
+        /** Typing pauses this long before the index is searched: a search there takes milliseconds. */
+        private const val INDEXED_SEARCH_PAUSE_MS = 150L
+
+        /** A category list kept on the box younger than this is shown without asking the provider again. */
+        const val REVALIDATE_MS = 10 * 60 * 1000L
+
+        /** How long "updated" shows once a category kept from before was replaced by a newer one that differs. */
+        private const val UPDATED_HINT_MS = 5_000L
+
+        /** The whole list is read again for search once a day. */
+        const val INDEX_MAX_AGE_MS = 24 * 60 * 60 * 1000L
+        private const val INDEX_RETRY_MS = 15 * 60 * 1000L
+
+        /** A page read less long ago is not read again; an older one shows at once and is read again. */
+        const val DETAILS_FRESH_MS = 6 * 60 * 60 * 1000L
 
         /** Enough for any season and a few after it, without a soap's thousands of episodes at once. */
         private const val MAX_QUEUE = 200

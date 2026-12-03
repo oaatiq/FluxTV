@@ -271,6 +271,7 @@ class AppViewModel(
     /** Movies and Series (AppMode.LIBRARY). */
     val library = LibraryModel(
         container.xtreamLibrary,
+        container.catalogueStore,
         container.watchProgress,
         viewModelScope,
         lowMemory = (application.getSystemService(ActivityManager::class.java)?.memoryClass ?: 0) in 1..PlayerFactory.LOW_MEMORY_HEAP_MB,
@@ -1310,10 +1311,14 @@ class AppViewModel(
     /** Deletes a saved playlist; the one in use cannot be, until another is put in use. */
     fun deletePlaylist(id: String) {
         viewModelScope.launch {
-            val name = container.settingsRepository.settings.first().playlists.firstOrNull { it.id == id }?.name
+            val playlist = container.settingsRepository.settings.first().playlists.firstOrNull { it.id == id }
+            val name = playlist?.name
             if (container.settingsRepository.deletePlaylist(id)) {
-                // What was watched of its films and series goes with it.
+                // What was watched of its films and series goes with it, and what was kept of them.
                 container.watchProgress.forgetPlaylist(id)
+                playlist?.url?.let(XtreamLogin::fromLink)?.let { login ->
+                    withContext(Dispatchers.IO) { container.catalogueStore.forget(login) }
+                }
                 log("Deleted “$name”")
                 _state.update { it.copy(lastRefreshMessage = "Deleted “$name”.") }
             }

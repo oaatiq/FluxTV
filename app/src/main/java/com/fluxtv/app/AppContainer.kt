@@ -9,12 +9,14 @@ import com.fluxtv.app.data.remote.newHttpClient
 import com.fluxtv.app.data.repository.ChannelRepository
 import com.fluxtv.app.data.settings.SettingsRepository
 import com.fluxtv.app.data.library.WatchProgressStore
+import com.fluxtv.app.data.xtream.CatalogueStore
 import com.fluxtv.app.data.xtream.XtreamClient
 import com.fluxtv.app.data.xtream.XtreamLibrary
 import com.fluxtv.app.playback.FluxPlayerController
 import com.fluxtv.app.playback.NetworkMonitor
 import com.fluxtv.app.update.UpdateManager
 import okhttp3.OkHttpClient
+import java.io.File
 
 /**
  * Tiny manual dependency container held by the Application. Avoids an annotation-processing DI
@@ -41,6 +43,9 @@ class AppContainer(context: Context) {
     /** A provider account's films and series (Movies, Series), and how far each was watched. */
     val xtreamLibrary = XtreamLibrary { httpClient }
     val watchProgress = WatchProgressStore(appContext)
+
+    /** The films and series read, kept on the box for search and to show at once next time. */
+    val catalogueStore = CatalogueStore(File(appContext.cacheDir, "catalogue"))
 
     private val playlistFetcher = PlaylistFetcher(appContext, { httpClient }, xtreamClient)
     // How each account's subscription stands, as its provider says at each load, kept with its playlist.

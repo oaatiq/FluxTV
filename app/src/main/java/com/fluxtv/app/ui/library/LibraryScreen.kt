@@ -112,6 +112,9 @@ import kotlin.math.max
 /** How long the remote rests on a category before the grid shows it, as the channel list previews. */
 private const val PREVIEW_DELAY_MS = 300L
 
+/** How long the remote rests on a poster before its page is read, for OK to open it without waiting. */
+private const val PREFETCH_DELAY_MS = 400L
+
 private val OnAccent = Color(0xFF00131C)
 
 /**
@@ -173,6 +176,8 @@ private class Card(
     val posterUrl: String?,
     val caption: String?,
     val progress: Float?,
+    /** Reads its page ahead, the remote resting on it ([LibraryModel.prefetch]). */
+    val prefetch: () -> Unit,
     val open: () -> Unit
 )
 
@@ -214,12 +219,16 @@ private fun Browse(lib: LibraryUiState, model: LibraryModel, watched: List<Watch
     }
 
     val listKey = "${lib.kind}|${lib.results != null}|${lib.query.trim()}|$shownKey"
+    // The first search of an account waits for its whole list to be read, once: say so, and how far.
+    val loadingText = lib.indexing[kind]?.takeIf { searching }?.let { count ->
+        "Reading the whole list of ${LibraryModel.noun(kind)} for search, once" + (if (count > 0) ": $count so far…" else "…")
+    } ?: "Loading…"
     if (touch) {
-        TouchBrowse(lib, model, entries, title, load, memory, listKey, onBack)
+        TouchBrowse(lib, model, entries, title, load, memory, listKey, loadingText, onBack)
     } else {
         // The grid and lists jump to the focused card, as the channel list does: an animated scroll
         // trails behind the remote on a slow TV box.
-        InstantScroll { TvBrowse(lib, model, entries, title, load, memory, listKey) }
+        InstantScroll { TvBrowse(lib, model, entries, title, load, memory, listKey, loadingText) }
     }
 }
 
@@ -235,13 +244,17 @@ private fun cardOf(item: LibraryItem, movieProgress: Map<String, WatchEntry>, mo
     val entry = if (item.kind == LibraryKind.MOVIES) movieProgress[item.id] else null
     val caption = listOfNotNull(item.year?.toString(), item.rating?.let { "★ " + String.format(Locale.ROOT, "%.1f", it) })
         .joinToString("  ·  ").ifEmpty { null }
-    return Card("${item.kind}|${item.id}", item.name, item.posterUrl, caption, WatchRules.fraction(entry)) { model.openItem(item) }
+    return Card("${item.kind}|${item.id}", item.name, item.posterUrl, caption, WatchRules.fraction(entry), { model.prefetch(item) }) {
+        model.openItem(item)
+    }
 }
 
 private fun cardOf(entry: WatchEntry, model: LibraryModel): Card {
     val caption = if (entry.isEpisode) "S${entry.season ?: 1} E${entry.episode ?: 0}" + (entry.episodeTitle?.let { " · $it" } ?: "")
     else formatClock(entry.positionMs).let { "Stopped at $it" }
-    return Card("w|${entry.kind}|${entry.id}", entry.title, entry.posterUrl, caption, WatchRules.fraction(entry)) { model.openWatched(entry) }
+    return Card("w|${entry.kind}|${entry.id}", entry.title, entry.posterUrl, caption, WatchRules.fraction(entry), { model.prefetchWatched(entry) }) {
+        model.openWatched(entry)
+    }
 }
 
 @Composable
@@ -252,7 +265,8 @@ private fun TvBrowse(
     title: String,
     load: Load<List<Card>>,
     memory: BrowseMemory,
-    listKey: String
+    listKey: String,
+    loadingText: String
 ) {
     val categoryFocus = remember { FocusRequester() }
     val gridFocus = remember { FocusRequester() }
@@ -313,9 +327,9 @@ private fun TvBrowse(
             Spacer(Modifier.width(2.dp).fillMaxHeight().background(Color(0x1AFFFFFF)))
             Spacer(Modifier.width(18.dp))
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                GridHeading(title, load)
+                GridHeading(title, load, lib.updated && !searching(lib))
                 Spacer(Modifier.height(12.dp))
-                PosterGrid(load, model, Modifier.weight(1f), GridCells.Adaptive(140.dp), gridFocus, emptyText(lib), memory, listKey, restoreFocus)
+                PosterGrid(load, model, Modifier.weight(1f), GridCells.Adaptive(140.dp), gridFocus, emptyText(lib), memory, listKey, restoreFocus, loadingText)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -335,6 +349,7 @@ private fun TouchBrowse(
     load: Load<List<Card>>,
     memory: BrowseMemory,
     listKey: String,
+    loadingText: String,
     onBack: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().background(Color(0xFF080C14)).overscan()) {
@@ -356,11 +371,13 @@ private fun TouchBrowse(
             }
         }
         Spacer(Modifier.height(12.dp))
-        GridHeading(title, load)
+        GridHeading(title, load, lib.updated && !searching(lib))
         Spacer(Modifier.height(8.dp))
-        PosterGrid(load, model, Modifier.weight(1f), GridCells.Adaptive(116.dp), null, emptyText(lib), memory, listKey, null)
+        PosterGrid(load, model, Modifier.weight(1f), GridCells.Adaptive(116.dp), null, emptyText(lib), memory, listKey, null, loadingText)
     }
 }
+
+private fun searching(lib: LibraryUiState) = lib.results != null
 
 private fun emptyText(lib: LibraryUiState): String = when {
     lib.results != null -> "Nothing matches “${lib.query.trim()}”."
@@ -387,8 +404,12 @@ private fun KindTabs(kind: LibraryKind, model: LibraryModel, focusRequester: Foc
     }
 }
 
+/**
+ * The grid's title and how many it shows; [updated]: what a category held before was just replaced by
+ * what the provider says it holds now, which differs (see [LibraryUiState.updated]).
+ */
 @Composable
-private fun GridHeading(title: String, load: Load<List<Card>>) {
+private fun GridHeading(title: String, load: Load<List<Card>>, updated: Boolean) {
     val touch = LocalTouchUi.current
     Row(verticalAlignment = Alignment.Bottom) {
         BasicText(
@@ -406,6 +427,14 @@ private fun GridHeading(title: String, load: Load<List<Card>>) {
                 style = TextStyle(color = FluxMuted, fontSize = if (touch) 14.sp else 20.sp)
             )
         }
+        if (updated) {
+            Spacer(Modifier.width(12.dp))
+            BasicText(
+                "Updated",
+                modifier = Modifier.padding(bottom = 3.dp),
+                style = TextStyle(color = FluxAccent, fontSize = if (touch) 14.sp else 20.sp, fontWeight = FontWeight.SemiBold)
+            )
+        }
     }
 }
 
@@ -419,10 +448,11 @@ private fun PosterGrid(
     emptyText: String,
     memory: BrowseMemory,
     listKey: String,
-    restoreFocus: FocusRequester?
+    restoreFocus: FocusRequester?,
+    loadingText: String
 ) {
     when (load) {
-        Load.Loading -> Message("Loading…", modifier)
+        Load.Loading -> Message(loadingText, modifier)
         is Load.Failed -> Problem(load, model, modifier)
         is Load.Done -> {
             val cards = load.value
@@ -461,12 +491,20 @@ private fun PosterGrid(
     }
 }
 
-/** A poster with its title under it, and a bar for how much has been watched. */
+/**
+ * A poster with its title under it, and a bar for how much has been watched. The remote resting on it
+ * reads its page ahead, so that OK opens it without waiting for the provider.
+ */
 @Composable
 private fun PosterCard(card: Card, modifier: Modifier, onOpen: () -> Unit) {
     val touch = LocalTouchUi.current
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
+    LaunchedEffect(focused) {
+        if (!focused || touch) return@LaunchedEffect
+        delay(PREFETCH_DELAY_MS)
+        card.prefetch()
+    }
     Column(
         modifier
             .onFocusChanged { focused = it.isFocused }

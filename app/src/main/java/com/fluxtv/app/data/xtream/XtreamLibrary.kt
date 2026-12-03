@@ -3,6 +3,7 @@ package com.fluxtv.app.data.xtream
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
 import com.fluxtv.app.data.remote.headerValue
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.DecodeSequenceMode
 import kotlinx.serialization.json.JsonArray
@@ -23,6 +24,7 @@ import java.util.concurrent.TimeUnit
 enum class LibraryKind { MOVIES, SERIES }
 
 /** One of the provider's categories of films or of series. */
+@Serializable
 data class LibraryCategory(val id: String, val name: String)
 
 /** A film or a series, as the catalogue lists it. */
@@ -43,6 +45,7 @@ data class LibraryItem(
 )
 
 /** What the provider says about a film, for its page. */
+@Serializable
 data class MovieDetails(
     val name: String,
     val plot: String?,
@@ -58,6 +61,7 @@ data class MovieDetails(
     val extension: String?
 )
 
+@Serializable
 data class Episode(
     val id: String,
     val season: Int,
@@ -69,9 +73,11 @@ data class Episode(
     val imageUrl: String?
 )
 
+@Serializable
 data class Season(val number: Int, val name: String, val episodes: List<Episode>)
 
 /** What the provider says about a series, with its seasons and their episodes in order. */
+@Serializable
 data class SeriesDetails(
     val name: String,
     val plot: String?,
@@ -121,7 +127,8 @@ sealed class LibraryResult<out T> {
  * A large account lists tens of thousands of films; all of them at once run to tens of megabytes,
  * which takes long over a slow line and more memory than a TV box gives an app. So the catalogue is
  * read one category at a time, the way it is browsed, and read as it arrives rather than held whole.
- * A search goes through the whole list the same way, keeping only what matches.
+ * A search goes through the whole list the same way, keeping only what matches; [scanAll] hands the
+ * whole list over one at a time, for the [CatalogueIndex] that searches without the provider.
  *
  * Films and episodes the provider marks as adult are left out, as the adult live channels are.
  *
@@ -132,6 +139,9 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
 
     // A category's list can run to megabytes over a slow line; a details page is short.
     private val listClient by lazy { baseClient().newBuilder().callTimeout(3, TimeUnit.MINUTES).build() }
+
+    // The whole catalogue, read in the background for the index: tens of megabytes on a large account.
+    private val scanClient by lazy { baseClient().newBuilder().callTimeout(10, TimeUnit.MINUTES).build() }
     private val detailsClient by lazy { baseClient().newBuilder().callTimeout(45, TimeUnit.SECONDS).build() }
 
     fun categories(
@@ -164,10 +174,24 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
     ): LibraryResult<List<LibraryItem>> {
         val url = login.api(listAction(kind)).newBuilder().addQueryParameter("category_id", categoryId).build()
         val found = ArrayList<Numbered>()
-        return stream(url, userAgent, kind, calls) { item, num ->
+        return stream(listClient, url, userAgent, kind, calls) { item, num, _ ->
             found.add(Numbered(num, item))
             true
         }.map { found.sortedBy { it.num }.map { it.item } }
+    }
+
+    /**
+     * The whole list of films or of series, handed to [take] one at a time as it arrives, with its
+     * number in the panel's order and every category it is in, until [take] says it has enough.
+     */
+    fun scanAll(
+        login: XtreamLogin,
+        kind: LibraryKind,
+        userAgent: String = DEFAULT_USER_AGENT,
+        calls: CallCanceller? = null,
+        take: (item: LibraryItem, num: Long, categoryIds: List<String>) -> Boolean
+    ): LibraryResult<Unit> = stream(scanClient, login.api(listAction(kind)), userAgent, kind, calls) { item, num, obj ->
+        take(item, num, categoryIdsOf(obj, item))
     }
 
     /**
@@ -185,7 +209,7 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         val wanted = searchKey(query)
         if (wanted.isEmpty()) return LibraryResult.Ok(emptyList())
         val found = ArrayList<LibraryItem>()
-        return stream(login.api(listAction(kind)), userAgent, kind, calls) { item, _ ->
+        return stream(listClient, login.api(listAction(kind)), userAgent, kind, calls) { item, _, _ ->
             if (matches(item, wanted)) found.add(item)
             found.size < limit
         }.map { found }
@@ -301,13 +325,14 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
      */
     @OptIn(ExperimentalSerializationApi::class)
     private fun stream(
+        client: OkHttpClient,
         url: HttpUrl,
         userAgent: String,
         kind: LibraryKind,
         calls: CallCanceller?,
-        take: (LibraryItem, Long) -> Boolean
+        take: (LibraryItem, Long, JsonObject) -> Boolean
     ): LibraryResult<Unit> = try {
-        call(listClient, url, userAgent, calls).execute().use { response ->
+        call(client, url, userAgent, calls).execute().use { response ->
             if (!response.isSuccessful) return failedStatus(response.code)
             val body = response.body ?: return LibraryResult.Failed(LibraryProblem.NOT_OFFERED, "empty answer")
             val input: BufferedInputStream = withoutByteOrderMark(body.byteStream())
@@ -328,7 +353,7 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
                 val obj = element as? JsonObject ?: continue
                 val item = itemOf(obj, kind) ?: continue
                 order++
-                if (!take(item, obj["num"].number() ?: (Long.MAX_VALUE / 2 + order))) break
+                if (!take(item, obj["num"].number() ?: (Long.MAX_VALUE / 2 + order), obj)) break
             }
             LibraryResult.Ok(Unit)
         }
@@ -410,6 +435,13 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
                 extension = if (movie) obj["container_extension"].text() else null,
                 addedSec = (if (movie) obj["added"] else obj["last_modified"]).number() ?: 0
             )
+        }
+
+        /** Every category [item] is in: its own first, then the others the panel lists ("category_ids"). */
+        private fun categoryIdsOf(obj: JsonObject, item: LibraryItem): List<String> {
+            val others = (obj["category_ids"] as? JsonArray)?.mapNotNull { it.id() }.orEmpty()
+            val first = item.categoryId ?: return others.distinct()
+            return if (others.isEmpty() || others == listOf(first)) listOf(first) else (listOf(first) + others).distinct()
         }
 
         private fun yearOf(date: String?): Int? =
