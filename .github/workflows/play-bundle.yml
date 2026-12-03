@@ -1,0 +1,152 @@
+# Builds MotionTV, FluxTV's Google Play edition (play/README.md), as an app bundle signed with its
+# upload key, ready to upload in Play Console. Run it from the Actions tab (Play bundle → Run
+# workflow), then download the bundle under Artifacts on the run's page. It also runs by itself when
+# this file changes on main, which shows that it still works.
+#
+# The upload key is FluxTV's release key, from the secrets the Release workflow uses:
+# FLUXTV_KEYSTORE_BASE64 and FLUXTV_KEYSTORE_PASSWORD; FLUXTV_KEY_ALIAS defaults to fluxtv-release and
+# FLUXTV_KEY_PASSWORD to the keystore password. If MotionTV's upload key is another one, set
+# FLUXTV_UPLOAD_KEYSTORE_BASE64 and FLUXTV_UPLOAD_KEYSTORE_PASSWORD (FLUXTV_UPLOAD_KEY_ALIAS defaults
+# to upload, FLUXTV_UPLOAD_KEY_PASSWORD to that keystore's password), and that key signs it instead.
+# Play takes only a bundle signed with the app's upload key: the run shows the certificate's SHA-256
+# to compare with Play Console (App integrity → Play app signing → Upload key certificate).
+
+name: Play bundle
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/play-bundle.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-bundle
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The build number is the number of commits, so the whole history is needed.
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Version
+        id: version
+        run: |
+          code="$(git rev-list --count HEAD)"
+          name="$(sed -n 's/^fluxtv\.versionName=//p' gradle.properties | tr -d '[:space:]').$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "MotionTV $name (build $code)"
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::warning::Built from $GITHUB_REF_NAME rather than main: its build number ($code) counts that branch's commits, and Play takes only a higher build number than the last upload's."
+          fi
+
+      - name: Upload key
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.FLUXTV_UPLOAD_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.FLUXTV_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$UPLOAD_KEYSTORE_BASE64" ]; then
+            printf '%s' "$UPLOAD_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/upload.keystore"
+            echo "FLUXTV_UPLOAD_KEYSTORE=$RUNNER_TEMP/upload.keystore" >> "$GITHUB_ENV"
+            echo "Signing with the upload key in FLUXTV_UPLOAD_KEYSTORE_BASE64."
+          elif [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/fluxtv.keystore"
+            echo "FLUXTV_KEYSTORE=$RUNNER_TEMP/fluxtv.keystore" >> "$GITHUB_ENV"
+            echo "Signing with FluxTV's release key (FLUXTV_KEYSTORE_BASE64)."
+          else
+            echo "::error::Neither FLUXTV_UPLOAD_KEYSTORE_BASE64 nor FLUXTV_KEYSTORE_BASE64 is set, so there is no key to sign the bundle with: Play refuses one signed with the debug key (see the top of this file)."
+            exit 1
+          fi
+
+      - name: Test and build the bundle
+        env:
+          FLUXTV_KEYSTORE_PASSWORD: ${{ secrets.FLUXTV_KEYSTORE_PASSWORD }}
+          FLUXTV_KEY_ALIAS: ${{ secrets.FLUXTV_KEY_ALIAS }}
+          FLUXTV_KEY_PASSWORD: ${{ secrets.FLUXTV_KEY_PASSWORD }}
+          FLUXTV_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.FLUXTV_UPLOAD_KEYSTORE_PASSWORD }}
+          FLUXTV_UPLOAD_KEY_ALIAS: ${{ secrets.FLUXTV_UPLOAD_KEY_ALIAS }}
+          FLUXTV_UPLOAD_KEY_PASSWORD: ${{ secrets.FLUXTV_UPLOAD_KEY_PASSWORD }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          if [ -n "${FLUXTV_UPLOAD_KEYSTORE:-}" ]; then
+            if [ -z "$FLUXTV_UPLOAD_KEYSTORE_PASSWORD" ]; then
+              echo "::error::The repository secret FLUXTV_UPLOAD_KEYSTORE_PASSWORD is not set (see the top of this file)."
+              exit 1
+            fi
+          else
+            if [ -z "$FLUXTV_KEYSTORE_PASSWORD" ]; then
+              echo "::error::The repository secret FLUXTV_KEYSTORE_PASSWORD is not set (see the top of this file)."
+              exit 1
+            fi
+            # Gradle's own default alias is the debug key's (app/build.gradle.kts); the release key's
+            # is fluxtv-release, as in the Release workflow.
+            export FLUXTV_KEY_ALIAS="${FLUXTV_KEY_ALIAS:-fluxtv-release}"
+          fi
+          bash ./gradlew --no-daemon :app:testDebugUnitTest :app:bundlePlay \
+            -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME"
+
+      - name: Check the signature
+        id: signature
+        env:
+          EXPECTED_CERT_SHA256: ${{ vars.FLUXTV_CERT_SHA256 }}
+        run: |
+          keytool -printcert -jarfile app/build/outputs/bundle/play/app-play.aab | tee "$RUNNER_TEMP/certificate.txt"
+          if grep -q "CN=Android Debug" "$RUNNER_TEMP/certificate.txt"; then
+            echo "::error::The bundle is signed with a debug key, which Play refuses."
+            exit 1
+          fi
+          sha256="$(sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' "$RUNNER_TEMP/certificate.txt" | head -n 1)"
+          if [ -z "$sha256" ]; then
+            echo "::error::The bundle is not signed."
+            exit 1
+          fi
+          # FLUXTV_CERT_SHA256 is the release key's certificate (see release.yml), in any spelling.
+          if [ -n "$EXPECTED_CERT_SHA256" ] && [ -z "${FLUXTV_UPLOAD_KEYSTORE:-}" ]; then
+            plain() { tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]'; }
+            if [ "$(printf '%s' "$sha256" | plain)" != "$(printf '%s' "$EXPECTED_CERT_SHA256" | plain)" ]; then
+              echo "::error::The bundle is not signed with the release key's certificate (the repository variable FLUXTV_CERT_SHA256)."
+              exit 1
+            fi
+          fi
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Upload key certificate SHA-256::$sha256"
+
+      - name: Package
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          SHA256: ${{ steps.signature.outputs.sha256 }}
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/bundle/play/app-play.aab "dist/MotionTV-$VERSION_NAME.aab"
+          {
+            echo "### MotionTV $VERSION_NAME (build $VERSION_CODE)"
+            echo
+            echo "1. Download **MotionTV-$VERSION_NAME** under *Artifacts* below and unzip it: it holds \`MotionTV-$VERSION_NAME.aab\`."
+            echo "2. Play Console → **App integrity → Play app signing → Upload key certificate** must show this SHA-256:"
+            echo "   \`$SHA256\`"
+            echo "3. Upload the bundle in a new release on the track you want (play/README.md → Updating MotionTV later)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MotionTV-${{ steps.version.outputs.name }}
+          path: dist/MotionTV-${{ steps.version.outputs.name }}.aab
+          if-no-files-found: error
+          retention-days: 14
+          # An app bundle is already compressed.
+          compression-level: 0

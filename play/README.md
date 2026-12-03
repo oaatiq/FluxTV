@@ -80,6 +80,17 @@ names another one. Reusing it means there is no new key to back up; keep that ke
 password as safe as you already do. If an upload key is ever lost, Play support can reset it, which
 is not possible for the release key's own job of updating TVs.
 
+**On GitHub**, the *Play bundle* workflow (`.github/workflows/play-bundle.yml`) builds it with the
+release key from the repository secrets the Release workflow already uses: **Actions → Play bundle
+→ Run workflow**. When the run is done, its page lists *MotionTV-1.1.N* under **Artifacts**:
+download it, unzip it, and upload the `.aab` inside. The page also shows the certificate SHA-256 of
+the key that signed it, which must be the one Play Console shows under **App integrity → Play app
+signing → Upload key certificate**. If MotionTV's upload key is another key, add it as the secrets
+`FLUXTV_UPLOAD_KEYSTORE_BASE64` and `FLUXTV_UPLOAD_KEYSTORE_PASSWORD` (the top of the workflow file
+says more), and the workflow signs with it instead.
+
+**On your PC**:
+
 ```powershell
 $env:FLUXTV_KEYSTORE = "C:\path\to\fluxtv-release.p12"
 $env:FLUXTV_KEYSTORE_PASSWORD = Get-Content "C:\path\to\password.txt"
@@ -237,8 +248,9 @@ or a newer one. Reviews usually take a few days.
 
 ## Updating MotionTV later
 
-Commit to `main`, build `:app:bundlePlay` again (the build number has gone up), upload it as a new
-release on the track you want, and roll it out. Play updates MotionTV on users' devices by itself.
+Commit to `main`, build `:app:bundlePlay` again or run the Play bundle workflow (the build number
+has gone up), upload it as a new release on the track you want, and roll it out. Play updates
+MotionTV on users' devices by itself.
 
 ## Things to keep in mind
 
