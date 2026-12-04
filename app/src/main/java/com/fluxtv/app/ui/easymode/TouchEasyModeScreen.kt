@@ -147,9 +147,11 @@ import com.fluxtv.app.ui.BROWSE_ALL
 import com.fluxtv.app.ui.BROWSE_FAVORITES
 import com.fluxtv.app.ui.EasyOverlay
 import com.fluxtv.app.ui.UiState
+import com.fluxtv.app.ui.components.InTextDirection
 import com.fluxtv.app.ui.components.LoadProgressBlock
 import com.fluxtv.app.ui.components.NetworkImage
 import com.fluxtv.app.ui.components.overscan
+import com.fluxtv.app.ui.components.slidesWhenCut
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
 import com.fluxtv.app.ui.theme.FluxOnSurface
@@ -1242,7 +1244,9 @@ private fun LazyListState.inSight(index: Int): Boolean {
  * One channel: number, logo and name, with what is on now under the name when the guide has it. The
  * channel playing is marked with ▶ and a lighter background; a favorite with ★. A tap watches it;
  * pressing on it for a moment adds it to the favorites or takes it out. [name]: the channel's name as
- * the list shows it, without what its category's name already says.
+ * the list shows it, without what its category's name already says. The channel playing's name and
+ * programme, when too long for the row, slide to show their end ([slidesWhenCut]): a phone has no
+ * row the remote rests on, and the channel playing is the one just tapped.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1293,23 +1297,29 @@ private fun TouchChannelRow(
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
-            BasicText(
-                name,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(
-                    color = FluxOnSurface,
-                    fontSize = 18.sp,
-                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
-                )
-            )
-            if (!programme.isNullOrBlank()) {
+            InTextDirection(name) {
                 BasicText(
-                    programme,
+                    name,
+                    modifier = Modifier.slidesWhenCut(isCurrent),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = FluxMuted, fontSize = 15.sp)
+                    style = TextStyle(
+                        color = FluxOnSurface,
+                        fontSize = 18.sp,
+                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
+                    )
                 )
+            }
+            if (!programme.isNullOrBlank()) {
+                InTextDirection(programme) {
+                    BasicText(
+                        programme,
+                        modifier = Modifier.slidesWhenCut(isCurrent),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = FluxMuted, fontSize = 15.sp)
+                    )
+                }
             }
         }
         if (isFavorite) {

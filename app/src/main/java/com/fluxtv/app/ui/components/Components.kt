@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -36,6 +37,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +63,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -71,6 +75,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,6 +88,7 @@ import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.FluxWarning
 import com.fluxtv.app.ui.theme.LocalTextScale
 import com.fluxtv.app.ui.theme.LocalTouchUi
+import kotlinx.coroutines.delay
 
 private val OnAccent = Color(0xFF00131C)
 
@@ -428,9 +434,76 @@ fun FluxChip(
 }
 
 /**
+ * A line of text too long for its place, which ends in "…": once it has been [active] for a moment,
+ * it slides sideways to its end, then starts again from the beginning after a pause, for as long as
+ * it stays active; one that fits does not move. For the row of a list the remote rests on, or the
+ * channel playing on a phone: a channel's name the list is too narrow for ("|FR| DISNEYPLUS EVENTS
+ * 07 : PSG - Marseille 21:00") can be read whole, whatever the playlist and the text size.
+ *
+ * Nothing changes for a row a held ▼ passes over: the text is laid out to slide only after that first
+ * moment, so going through 20 000 channels costs what it did. One row at a time.
+ */
+@Composable
+fun Modifier.slidesWhenCut(active: Boolean): Modifier {
+    // The other rows hold nothing and start nothing; the next time this one is active, it waits again.
+    if (!active) return this
+    var rested by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(SLIDE_FIRST_PAUSE_MS.toLong())
+        rested = true
+    }
+    return if (!rested) {
+        this
+    } else {
+        basicMarquee(
+            iterations = Int.MAX_VALUE,
+            initialDelayMillis = 0,
+            repeatDelayMillis = SLIDE_PAUSE_MS,
+            velocity = SLIDE_SPEED
+        )
+    }
+}
+
+/**
+ * [content] in a box laid out from right to left when [text] is written so (in Arabic or Hebrew
+ * letters from its first letter on), so that a line of it that slides ([slidesWhenCut]) shows its
+ * beginning first, at the right, as it does before it slides, and goes on to the left.
+ */
+@Composable
+fun InTextDirection(text: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val rightToLeft = remember(text) { startsRightToLeft(text) }
+    if (rightToLeft) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { Box(modifier) { content() } }
+    } else {
+        Box(modifier) { content() }
+    }
+}
+
+/** Whether [text]'s first letter is one written from right to left: then the whole line is. */
+internal fun startsRightToLeft(text: CharSequence): Boolean {
+    for (c in text) {
+        when (Character.getDirectionality(c)) {
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
+            Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
+        }
+    }
+    return false
+}
+
+/** How long a row is rested on before its text starts to slide ([slidesWhenCut]). */
+private const val SLIDE_FIRST_PAUSE_MS = 1_000
+
+/** The pause at the beginning of the text between two slides. */
+private const val SLIDE_PAUSE_MS = 2_000
+
+/** How fast it slides: slow enough to read, from a sofa too. */
+private val SLIDE_SPEED = 40.dp
+
+/**
  * One channel in the channel list. [programme]: what is on now, from the programme guide, written
  * smaller and greyer after the name on the same line, so the row keeps its height and the name comes
- * first: when the line is too long, the programme is what gets cut short. [isCurrent]: the channel
+ * first: when the line is too long, the programme is what gets cut short. While the row has the
+ * focus, a line too long slides to show its end ([slidesWhenCut]). [isCurrent]: the channel
  * playing, marked with ▶ before its number, where it takes none of the name's or programme's width.
  * [onLongClick]: a long press on a touch screen, and OK held on a remote ([RemoteOk]).
  */
@@ -516,13 +589,15 @@ fun ChannelRow(
             NetworkImage(model = logoUrl, modifier = Modifier.size(44.dp))
             Spacer(Modifier.width(12.dp))
         }
-        BasicText(
-            label,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = textColor, fontSize = 22.sp)
-        )
+        InTextDirection(name, Modifier.weight(1f)) {
+            BasicText(
+                label,
+                modifier = Modifier.slidesWhenCut(focused),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = textColor, fontSize = 22.sp)
+            )
+        }
         if (isFavorite) {
             Spacer(Modifier.width(12.dp))
             BasicText("★", style = TextStyle(color = if (focused) OnAccent else FluxWarning, fontSize = 22.sp))

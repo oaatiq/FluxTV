@@ -313,7 +313,12 @@ channels of a category start with its name, as many providers name them (*|FR| D
 name would otherwise lose to the *…* at its end; the category's name is at the top. Most of them
 starting so is enough: a title the provider puts first (*##### DISNEYPLUS EVENTS #####*) or a name
 written a little otherwise (without the first *|*, in other capitals) stays as it is, or loses the same
-start, and no longer keeps all the others whole. The time is at
+start, and no longer keeps all the others whole. A name still too long for the list, whatever its
+playlist and the text size, can be read whole: once the remote has rested on its row for a second, it
+slides to the left to show its end, then starts again from the beginning after a pause, for as long
+as the row keeps the focus (a name in Arabic or Hebrew letters slides the other way, from its
+beginning at the right). A row a held ▼ passes over does not move. On a phone, the name and the
+programme of the channel playing do the same. The time is at
 the top right of the list. At the far left of the list is **⚙ Settings**: from the categories, press
 **◀** once more.
 
