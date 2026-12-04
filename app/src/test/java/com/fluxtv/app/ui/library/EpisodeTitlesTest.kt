@@ -16,6 +16,9 @@ class EpisodeTitlesTest {
         assertNull(shown("|FR| Lupin - S01.E04", "|FR| Lupin (2021)", 4))
         assertNull(shown("Episode 4", "Anything", 4))
         assertNull(shown("Lupin", "Lupin", 2))
+        // A file's name, seen on a real account.
+        assertNull(shown("EN-Veliaht-Crown-Prince-2025-TR-S1E1", "|EN| Crown Prince", 1))
+        assertNull(shown("the.crown.s01e03", "The Crown", 3))
     }
 
     @Test fun longerNamesKeepWhatTheyAdd() {
@@ -35,6 +38,8 @@ class EpisodeTitlesTest {
         )
         // Another episode's number in the name is not this one's: kept.
         assertEquals("Part E2", shown("Part E2", "Series", 1))
+        // Joined words that are not the series' name: a title.
+        assertEquals("Back-to-School", shown("Back-to-School", "Bluey", 4))
     }
 
     @Test fun unknownNumberStillDropsSeasonAndEpisode() {

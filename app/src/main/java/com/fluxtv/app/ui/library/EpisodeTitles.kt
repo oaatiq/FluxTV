@@ -38,8 +38,24 @@ object EpisodeTitles {
             rest = rest.replace(Regex("""(?i)\b(?:Episode|Ep\.?|E)\s*0*$number\b"""), " ")
         }
         rest = rest.replace(Regex("""\s+"""), " ").trim { it in separators }
-        return rest.takeIf { it.isNotEmpty() && !it.equals(series, ignoreCase = true) }
+        if (rest.isEmpty() || rest.equals(series, ignoreCase = true) || isFileName(rest, series)) return null
+        return rest
     }
+
+    /**
+     * A file's name rather than a title: one word joined by - _ or . that has the series' name in it,
+     * "EN-Veliaht-Crown-Prince-2025-TR" under "Crown Prince".
+     */
+    private fun isFileName(name: String, series: String): Boolean {
+        if (name.any { it.isWhitespace() } || name.none { it == '-' || it == '_' || it == '.' }) return false
+        val words = wordsOf(name)
+        val seriesWords = wordsOf(series)
+        if (seriesWords.isEmpty() || seriesWords.size > words.size) return false
+        return (0..words.size - seriesWords.size).any { start -> words.subList(start, start + seriesWords.size) == seriesWords }
+    }
+
+    private fun wordsOf(text: String): List<String> =
+        text.lowercase().split(Regex("""[^\p{L}\p{N}]+""")).filter { it.isNotEmpty() }
 
     private fun withoutTags(name: String): String {
         var s = name
