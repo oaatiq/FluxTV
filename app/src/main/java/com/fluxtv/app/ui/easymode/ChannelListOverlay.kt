@@ -77,6 +77,7 @@ import com.fluxtv.app.ui.BrowsePane
 import com.fluxtv.app.ui.components.CategoryRow
 import com.fluxtv.app.ui.components.ChannelRow
 import com.fluxtv.app.ui.components.SectionTitle
+import com.fluxtv.app.ui.components.TagBadge
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
@@ -209,10 +210,11 @@ fun ChannelListOverlay(
     }
     // Under a category's own name, its channels' names without the start they all share with it
     // ("|FR| DISNEYPLUS EVENTS 01" is "01"), so that what tells them apart is not what gets cut off.
-    val names = remember(channels, shownKey) {
-        val heading = shownKey.takeUnless { it == BROWSE_ALL || it == BROWSE_FAVORITES || it == SEARCH_KEY }
-        withoutSharedStart(channels.map { it.name }, heading)
-    }
+    val heading = shownKey.takeUnless { it == BROWSE_ALL || it == BROWSE_FAVORITES || it == SEARCH_KEY }
+    val names = remember(channels, heading) { withoutSharedStart(channels.map { it.name }, heading) }
+    // The provider's label on a badge ("MA"), gone where the category says it; capitals tidied.
+    val shower = rememberNameShower(heading)
+    val categoryShower = rememberNameShower(null)
 
     // What is typed shows at once; an emptied search gives the column back to All channels.
     LaunchedEffect(query) {
@@ -372,11 +374,15 @@ fun ChannelListOverlay(
             // The clock is measured first, so a long category name cannot push it off the panel.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
-                    SectionTitle(
-                        if (shownKey == SEARCH_KEY) "Find “${query.trim()}”"
-                        else entries.firstOrNull { it.key == shownKey }?.name ?: "Channels",
-                        Modifier.weight(1f, fill = false)
-                    )
+                    val title = remember(shownKey, query, entries, categoryShower) {
+                        if (shownKey == SEARCH_KEY) ShownName(null, "Find “${query.trim()}”")
+                        else entries.firstOrNull { it.key == shownKey }?.let { categoryShower.show(it.name) } ?: ShownName(null, "Channels")
+                    }
+                    if (title.badge != null) {
+                        TagBadge(title.badge, Modifier.padding(bottom = 8.dp), fontSize = 20.sp)
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    SectionTitle(title.text, Modifier.weight(1f, fill = false))
                     Spacer(Modifier.width(16.dp))
                     BasicText(
                         "${channels.size} channels",
@@ -420,8 +426,10 @@ fun ChannelListOverlay(
                     Spacer(Modifier.height(10.dp))
                     LazyColumn(state = categoryState, modifier = Modifier.fillMaxWidth().weight(1f)) {
                         itemsIndexed(entries, key = { _, entry -> entry.key }) { _, entry ->
+                            val shown = remember(entry.name, categoryShower) { categoryShower.show(entry.name) }
                             CategoryRow(
-                                name = entry.name,
+                                name = shown.text,
+                                badge = shown.badge,
                                 count = entry.count,
                                 selected = entry.key == shownKey,
                                 modifier = (if (entry.key == shownKey) Modifier.focusRequester(categoryFocus) else Modifier)
@@ -451,9 +459,12 @@ fun ChannelListOverlay(
                             val programme = remember(guide, channel, now) {
                                 if (now == 0L) null else guide?.nowAndNext(channel, now)?.now?.title
                             }
+                            val name = names.getOrElse(index) { channel.name }
+                            val shown = remember(name, shower) { shower.show(name) }
                             ChannelRow(
                                 number = channel.number,
-                                name = names.getOrElse(index) { channel.name },
+                                name = shown.text,
+                                badge = shown.badge,
                                 logoUrl = channel.logoUrl,
                                 isCurrent = channel.stableId == currentId,
                                 isFavorite = channel.stableId in favorites,

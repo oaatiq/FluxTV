@@ -19,6 +19,7 @@ import com.fluxtv.app.ui.startup.StartingScreen
 import com.fluxtv.app.ui.startup.UpdatingScreen
 import com.fluxtv.app.ui.theme.FluxTheme
 import com.fluxtv.app.ui.theme.LocalTouchUi
+import com.fluxtv.app.ui.theme.LocalTidyNames
 import com.fluxtv.app.ui.theme.ScaledText
 
 /**
@@ -44,7 +45,11 @@ fun FluxApp(
     val state by vm.uiState.collectAsStateWithLifecycle()
     val updates by vm.updates.collectAsStateWithLifecycle()
     val networkReturns by vm.networkReturns.collectAsStateWithLifecycle()
-    CompositionLocalProvider(LocalTouchUi provides touchUi, LocalNetworkReturns provides networkReturns) {
+    CompositionLocalProvider(
+        LocalTouchUi provides touchUi,
+        LocalNetworkReturns provides networkReturns,
+        LocalTidyNames provides state.settings.tidyNames
+    ) {
         FluxTheme {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 val textScale = state.settings.textSizePercent / 100f

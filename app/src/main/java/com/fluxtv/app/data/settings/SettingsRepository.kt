@@ -71,6 +71,7 @@ private object Keys {
     val TEXT_SIZE = intPreferencesKey("text_size_percent")
     val EVEN_VOLUME = booleanPreferencesKey("even_volume")
     val PROGRAMME_IN_LIST = booleanPreferencesKey("programme_in_list")
+    val TIDY_NAMES = booleanPreferencesKey("tidy_names")
     val AUTO_UPDATE = booleanPreferencesKey("auto_update")
     val UPDATE_URL = stringPreferencesKey("update_url")
     val PLAY_WITH_SCREEN_OFF = booleanPreferencesKey("play_with_screen_off")
@@ -174,6 +175,11 @@ data class FluxSettings(
     val evenVolume: Boolean = true,
     /** Whether the channel list shows what is on now beside each name, when the guide has it. */
     val programmeInList: Boolean = true,
+    /**
+     * Whether channels' and categories' names written all in capitals ("POP MASRAHIYAT") are shown in
+     * ordinary ones ("Pop Masrahiyat"), initials and codes kept ("MBC", "HD", "2M").
+     */
+    val tidyNames: Boolean = true,
     /** Whether a newer FluxTV is downloaded and installed by itself (Settings → Updates). */
     val autoUpdate: Boolean = true,
     /** Where FluxTV looks for a newer build; blank for the address it was built with. */
@@ -241,6 +247,7 @@ class SettingsRepository(private val context: Context) {
             textSizePercent = p[Keys.TEXT_SIZE]?.takeIf { it in TEXT_SIZES } ?: TEXT_SIZE_NORMAL,
             evenVolume = p[Keys.EVEN_VOLUME] ?: true,
             programmeInList = p[Keys.PROGRAMME_IN_LIST] ?: true,
+            tidyNames = p[Keys.TIDY_NAMES] ?: true,
             autoUpdate = p[Keys.AUTO_UPDATE] ?: true,
             updateUrl = p[Keys.UPDATE_URL] ?: "",
             playWithScreenOff = p[Keys.PLAY_WITH_SCREEN_OFF] ?: false,
@@ -345,6 +352,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setProgrammeInList(value: Boolean) {
         context.dataStore.edit { it[Keys.PROGRAMME_IN_LIST] = value }
+    }
+
+    suspend fun setTidyNames(value: Boolean) {
+        context.dataStore.edit { it[Keys.TIDY_NAMES] = value }
     }
 
     suspend fun setViewerSwitching(value: Boolean) {

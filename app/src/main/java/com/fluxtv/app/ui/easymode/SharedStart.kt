@@ -2,6 +2,7 @@ package com.fluxtv.app.ui.easymode
 
 import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /** Where a name can be cut between two words: a space, or a sign between words as providers use them. */
 private val SEPARATORS = setOf('|', ':', '-', '–', '—', '·', '•', '/')
@@ -11,8 +12,8 @@ private fun isSeparator(c: Char) = c.isWhitespace() || c in SEPARATORS
 private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
 private val MARKS = Regex("\\p{M}+")
 
-/** The words of [text], in lower case and without accents, so that "Séries" is "SERIES". */
-private fun words(text: String): List<String> =
+/** The words of [text], in lower case and without accents, so that "Séries" is "series". */
+internal fun foldedWords(text: String): List<String> =
     Normalizer.normalize(text, Normalizer.Form.NFD).replace(MARKS, "").lowercase(Locale.ROOT)
         .split(NON_WORD).filter { it.isNotEmpty() }
 
@@ -26,8 +27,9 @@ private fun words(text: String): List<String> =
  * Only whole words go: a start ends where a name goes on with a space or a sign between words
  * (| : - · / and the like), which goes too. Each of its words must be in [heading], or be a code of
  * two or three letters one of its words begins with, as "AR" does "ARAB" and "MA" "MAROC" (a longer
- * word is a name: "CINE+" stays under "FR| CINEMA"), so that a start the names share for another
- * reason stays: "TF1" in
+ * word is a name: "CINE+" stays under "FR| CINEMA"), or the code of a country or a language the
+ * heading names ([codeSaid]: "MA" under "ARAB| MOROCCO المغرب"), so that a start the names share for
+ * another reason stays: "TF1" in
  * "TF1 HD" and "TF1 Séries Films", under "FR| TNT".
  *
  * More than half the names must start with it, not all of them: one entry named otherwise (a
@@ -43,7 +45,7 @@ private fun words(text: String): List<String> =
  */
 internal fun withoutSharedStart(names: List<String>, heading: String?): List<String> {
     if (heading.isNullOrBlank() || names.size < 2) return names
-    val headingWords = words(heading)
+    val headingWords = foldedWords(heading)
     if (headingWords.isEmpty()) return names
     val cuts = names.map { saidStarts(it, headingWords) }
     // How many names each start is one of, by its words.
@@ -84,7 +86,7 @@ private fun saidStarts(name: String, headingWords: List<String>): List<Cut> {
         val start = i
         while (i < n && isWordChar(name[i])) i++
         val word = foldWord(name.substring(start, i))
-        if (headingWords.none { h -> h == word || (word.length in 2..MAX_CODE && h.startsWith(word)) }) break
+        if (!codeSaid(word, headingWords)) break
         if (said.isNotEmpty()) said.append(' ')
         said.append(word)
         var j = i
@@ -94,7 +96,56 @@ private fun saidStarts(name: String, headingWords: List<String>): List<Cut> {
     return cuts ?: emptyList()
 }
 
-/** A letter, a digit or a mark on one: what [words] keeps together as a word. */
+/**
+ * Whether [word] (folded, as [foldedWords] gives it) is said by [headingWords]: it is one of them;
+ * or it is a code of two or three letters one of them begins with ("AR" of "ARAB"); or it is the code
+ * of a country or a language whose name, in one of the languages providers name categories in, is
+ * among them: "MA" and "MAR" under "MOROCCO", "MAROC" or "المغرب", "DE" under "GERMANY" or "ALLEMAGNE".
+ */
+internal fun codeSaid(word: String, headingWords: List<String>): Boolean {
+    if (headingWords.any { h -> h == word || (word.length in 2..MAX_CODE && h.startsWith(word)) }) return true
+    if (word.length !in 2..3) return false
+    return PlaceNames.of(word).any { name -> name.isNotEmpty() && headingWords.containsAll(name) }
+}
+
+/**
+ * The names of the countries and languages a code stands for ("ma": Morocco, Maroc, المغرب, Marokko,
+ * …; "de": Germany, Allemagne, Deutschland, German, Allemand, Deutsch, …), each as its folded words.
+ * Worked out for a code the first time it is asked about, then kept: a list asks about few codes.
+ */
+private object PlaceNames {
+    private val languages = listOf(
+        Locale.ENGLISH, Locale.FRENCH, Locale.GERMAN, Locale.ITALIAN, Locale("es"), Locale("pt"),
+        Locale("nl"), Locale("tr"), Locale("ar")
+    )
+    private val known = ConcurrentHashMap<String, List<List<String>>>()
+    private val countries: Set<String> by lazy { Locale.getISOCountries().toSet() }
+    private val isoLanguages: Set<String> by lazy { Locale.getISOLanguages().toSet() }
+
+    /** The ISO country codes of three letters ("MAR"), for the two-letter code each stands for. */
+    private val threeLetters: Map<String, String> by lazy {
+        Locale.getISOCountries().mapNotNull { code ->
+            runCatching { Locale("", code).isO3Country }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { it.uppercase(Locale.ROOT) to code }
+        }.toMap()
+    }
+
+    fun of(code: String): List<List<String>> = known.getOrPut(code) { namesOf(code) }
+
+    private fun namesOf(code: String): List<List<String>> {
+        val upper = code.uppercase(Locale.ROOT)
+        val country = if (upper.length == 2) upper.takeIf { it in countries } else threeLetters[upper]
+        val language = code.lowercase(Locale.ROOT).takeIf { it.length == 2 && it in isoLanguages }
+        val names = LinkedHashSet<List<String>>()
+        for (inLanguage in languages + Locale.getDefault()) {
+            if (country != null) names += foldedWords(Locale("", country).getDisplayCountry(inLanguage))
+            if (language != null) names += foldedWords(Locale(language).getDisplayLanguage(inLanguage))
+        }
+        // An unknown code is named by itself, which says nothing new.
+        return names.filter { it != listOf(code) }
+    }
+}
+
+/** A letter, a digit or a mark on one: what [foldedWords] keeps together as a word. */
 private fun isWordChar(c: Char): Boolean = when (Character.getType(c).toByte()) {
     Character.UPPERCASE_LETTER, Character.LOWERCASE_LETTER, Character.TITLECASE_LETTER,
     Character.MODIFIER_LETTER, Character.OTHER_LETTER,
@@ -103,7 +154,7 @@ private fun isWordChar(c: Char): Boolean = when (Character.getType(c).toByte()) 
     else -> false
 }
 
-/** One word as [words] gives it: lower case, without accents (at no cost for a plain one). */
+/** One word as [foldedWords] gives it: lower case, without accents (at no cost for a plain one). */
 private fun foldWord(word: String): String =
     if (word.all { it.code < 0x80 }) word.lowercase(Locale.ROOT)
     else Normalizer.normalize(word, Normalizer.Form.NFD).replace(MARKS, "").lowercase(Locale.ROOT)

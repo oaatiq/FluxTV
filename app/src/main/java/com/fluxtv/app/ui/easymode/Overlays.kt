@@ -49,7 +49,9 @@ import androidx.compose.ui.unit.sp
 import com.fluxtv.app.data.guide.Guide
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.ui.AppViewModel
+import com.fluxtv.app.ui.components.InTextDirection
 import com.fluxtv.app.ui.components.NetworkImage
+import com.fluxtv.app.ui.components.TagBadge
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
@@ -139,6 +141,8 @@ fun ClockText(modifier: Modifier = Modifier) {
 /**
  * Bottom channel banner shown briefly on tune-in (REQ-SEN-014: number, logo, name), with what is on
  * now and next when the programme guide has it, and a thin bar under Now for how much of it has gone.
+ * The name is the largest line, on two lines rather than cut, without the provider's label its
+ * category says ("|MA|" under "ARAB| MOROCCO"); the number beside it is a little smaller.
  */
 @Composable
 fun ChannelInfoBanner(channel: Channel, guide: Guide) {
@@ -147,6 +151,8 @@ fun ChannelInfoBanner(channel: Channel, guide: Guide) {
     val timeFormat = rememberTimeFormat()
     val logoUrl = channel.logoUrl
     val group = channel.group
+    val name = rememberShownName(channel.name, group)
+    val category = group?.takeIf { it.isNotBlank() }?.let { rememberShownName(it, null) }
     Box(Modifier.fillMaxSize().overscan(), contentAlignment = Alignment.BottomStart) {
         Row(
             modifier = Modifier
@@ -157,7 +163,7 @@ fun ChannelInfoBanner(channel: Channel, guide: Guide) {
         ) {
             BasicText(
                 channel.number.toString(),
-                style = TextStyle(color = FluxAccent, fontSize = 48.sp, fontWeight = FontWeight.Bold)
+                style = TextStyle(color = FluxAccent, fontSize = 32.sp, fontWeight = FontWeight.Bold)
             )
             Spacer(Modifier.width(20.dp))
             if (!logoUrl.isNullOrBlank()) {
@@ -166,14 +172,28 @@ fun ChannelInfoBanner(channel: Channel, guide: Guide) {
             }
             // As wide as its widest line, so the progress bar can span the lines above it.
             Column(Modifier.width(IntrinsicSize.Max)) {
-                BasicText(
-                    channel.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = FluxOnSurface, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                )
-                if (!group.isNullOrBlank()) {
-                    BasicText(group, style = TextStyle(color = FluxMuted, fontSize = 22.sp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (name.badge != null) {
+                        TagBadge(name.badge, fontSize = 20.sp)
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    InTextDirection(name.text, Modifier.weight(1f, fill = false)) {
+                        BasicText(
+                            name.text,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(color = FluxOnSurface, fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 40.sp)
+                        )
+                    }
+                }
+                if (category != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (category.badge != null) {
+                            TagBadge(category.badge, fontSize = 16.sp)
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        BasicText(category.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = FluxMuted, fontSize = 22.sp))
+                    }
                 }
                 if (nowNext != null) {
                     Spacer(Modifier.height(10.dp))
@@ -269,8 +289,13 @@ fun NumberEntryOverlay(entry: String, channel: Channel?) {
                         NetworkImage(model = logoUrl, modifier = Modifier.size(52.dp))
                         Spacer(Modifier.width(16.dp))
                     }
+                    val name = rememberShownName(channel.name, channel.group)
+                    if (name.badge != null) {
+                        TagBadge(name.badge, fontSize = 18.sp)
+                        Spacer(Modifier.width(12.dp))
+                    }
                     BasicText(
-                        channel.name,
+                        name.text,
                         modifier = Modifier.weight(1f, fill = false),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

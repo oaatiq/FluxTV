@@ -1,7 +1,9 @@
 package com.fluxtv.app.ui.easymode
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Which names a category's channel list shows, without the start they share with its heading. */
@@ -114,5 +116,26 @@ class SharedStartTest {
         // "CANAL" is followed by "+", not by a space: the cut is after "CANAL+".
         val names = listOf("CANAL+ CINEMA", "CANAL+ SPORT")
         assertEquals(listOf("CINEMA", "SPORT"), withoutSharedStart(names, "FR| CANAL+"))
+    }
+    @Test
+    fun aCountrysCodeGoesUnderItsName() {
+        // "MA" is Morocco's code, though "MOROCCO" does not begin with it.
+        val names = listOf("|MA| POP CHOUMICHA", "|MA| POP QURAAN MAHIR AL MUAIQLY", "|MA| POP QURAAN SAAD AL GHAMDI")
+        assertEquals(
+            listOf("POP CHOUMICHA", "POP QURAAN MAHIR AL MUAIQLY", "POP QURAAN SAAD AL GHAMDI"),
+            withoutSharedStart(names, "ARAB| MOROCCO المغرب")
+        )
+        assertEquals(listOf("2M", "AL AOULA"), withoutSharedStart(listOf("MAR: 2M", "MAR: AL AOULA"), "Maroc"))
+        assertEquals(listOf("ARD", "ZDF"), withoutSharedStart(listOf("DE| ARD", "DE| ZDF"), "ALLEMAGNE"))
+        assertEquals(listOf("ARD", "ZDF"), withoutSharedStart(listOf("DE| ARD", "DE| ZDF"), "GERMAN"))
+    }
+
+    @Test
+    fun aCodeTheHeadingDoesNotNameStays() {
+        val names = listOf("|MA| 2M", "|MA| AL AOULA")
+        assertSame(names, withoutSharedStart(names, "ARAB| EGYPT مصر"))
+        assertTrue(codeSaid("ma", listOf("arab", "morocco")))
+        assertFalse(codeSaid("eg", listOf("arab", "morocco")))
+        assertFalse(codeSaid("pop", listOf("arab", "morocco")))
     }
 }

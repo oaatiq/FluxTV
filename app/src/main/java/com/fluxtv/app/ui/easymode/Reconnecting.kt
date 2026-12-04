@@ -171,8 +171,10 @@ private fun ChannelMark(channel: Channel, roomy: Boolean) {
                 style = TextStyle(color = FluxAccent, fontSize = if (roomy) 34.sp else 24.sp, fontWeight = FontWeight.Bold)
             )
             Spacer(Modifier.width(if (roomy) 16.dp else 12.dp))
+            // Without the provider's label its category says, in tidied capitals, as in the list.
+            val name = rememberShownName(channel.name, channel.group)
             BasicText(
-                channel.name,
+                name.text,
                 modifier = Modifier.widthIn(max = 640.dp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

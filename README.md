@@ -313,12 +313,20 @@ channels of a category start with its name, as many providers name them (*|FR| D
 name would otherwise lose to the *…* at its end; the category's name is at the top. Most of them
 starting so is enough: a title the provider puts first (*##### DISNEYPLUS EVENTS #####*) or a name
 written a little otherwise (without the first *|*, in other capitals) stays as it is, or loses the same
-start, and no longer keeps all the others whole. A name still too long for the list, whatever its
+start, and no longer keeps all the others whole. A country's or a language's code counts as said by
+a category that names it: under *ARAB| MOROCCO المغرب*, *|MA| POP CHOUMICHA* is *Pop Choumicha*.
+The label a provider puts before a name (*|MA|*, *FR|*, *AR:*) that the category does not say is a
+small badge before it, as on posters, and so is the one before a category's name (*ARAB*, then
+*Rotana روتانا*). Names written all in capitals read in ordinary ones (*POP MASRAHIYAT* is
+*Pop Masrahiyat*), initials and codes kept (*MBC*, *HD*, *2M*, *beIN*): **Preferences → Tidy
+capitals** turns it off. A name still too long for the list, whatever its
 playlist and the text size, can be read whole: once the remote has rested on its row for a second, it
-slides to the left to show its end, then starts again from the beginning after a pause, for as long
-as the row keeps the focus (a name in Arabic or Hebrew letters slides the other way, from its
-beginning at the right). A row a held ▼ passes over does not move. On a phone, the name and the
-programme of the channel playing do the same. The time is at
+slides to the left to show its end and comes round to its beginning, three times with a pause
+between them, then rests at its beginning until the row has the focus again (a name in Arabic or
+Hebrew letters slides the other way, from its beginning at the right). Its edges fade rather than cut
+letters in half. A row a held ▼ passes over does not move. On a phone, nothing in the list slides: a
+long name goes on to a second line, and the channel playing's name is whole in the heading above the
+list, where what is on now slides when too long. The time is at
 the top right of the list. At the far left of the list is **⚙ Settings**: from the categories, press
 **◀** once more.
 
@@ -553,8 +561,8 @@ panel (**▶**). Sections:
   watches. Favorites
   belong to the playlist in use; a playlist with none shows all its channels even in favorites-only
   mode, rather than nothing.
-- **Preferences** — text size on TV (Normal / Large / Extra large), even volume
-  between channels, max quality (Auto / 720p / 1080p), refresh-rate matching (switching it off puts
+- **Preferences** — text size on TV (Normal / Large / Extra large), tidy capitals in channel names,
+  even volume between channels, max quality (Auto / 720p / 1080p), refresh-rate matching (switching it off puts
   the TV back in its own mode at once), auto-refresh interval, the **player
   name** sent to the provider (User-Agent: some providers only serve players they know; empty means
   `FluxTV/1.0`; it is used for every saved playlist), and the Settings PIN.

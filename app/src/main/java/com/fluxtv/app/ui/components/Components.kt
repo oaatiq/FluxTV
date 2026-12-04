@@ -1,10 +1,12 @@
 package com.fluxtv.app.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -40,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,14 +50,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -62,6 +72,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -74,9 +86,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fluxtv.app.ui.theme.FluxAccent
@@ -435,10 +449,16 @@ fun FluxChip(
 
 /**
  * A line of text too long for its place, which ends in "…": once it has been [active] for a moment,
- * it slides sideways to its end, then starts again from the beginning after a pause, for as long as
- * it stays active; one that fits does not move. For the row of a list the remote rests on, or the
- * channel playing on a phone: a channel's name the list is too narrow for ("|FR| DISNEYPLUS EVENTS
- * 07 : PSG - Marseille 21:00") can be read whole, whatever the playlist and the text size.
+ * it slides sideways to its end and comes round to its beginning again, [SLIDE_PASSES] times with a
+ * pause between them, then rests at its beginning; one that fits does not move. For the row of a
+ * list the remote rests on, or the channel playing on a phone: a channel's name the list is too
+ * narrow for ("|FR| DISNEYPLUS EVENTS 07 : PSG - Marseille 21:00") can be read whole, whatever the
+ * playlist and the text size. It stops by itself because a line that moves for ever beside the
+ * picture draws the eye away from it (WCAG 2.2.2); the next time the row is active it slides again.
+ *
+ * Its edges fade rather than cut letters in half: the end it goes towards while there is more to
+ * come, the beginning while letters go past it. At rest at its beginning, its first letter is whole,
+ * so a cut word ("ASRAHIYAT" of "MASRAHIYAT") is never what is seen of it.
  *
  * Nothing changes for a row a held ▼ passes over: the text is laid out to slide only after that first
  * moment, so going through 20 000 channels costs what it did. One row at a time.
@@ -452,16 +472,65 @@ fun Modifier.slidesWhenCut(active: Boolean): Modifier {
         delay(SLIDE_FIRST_PAUSE_MS.toLong())
         rested = true
     }
-    return if (!rested) {
-        this
-    } else {
-        basicMarquee(
-            iterations = Int.MAX_VALUE,
-            initialDelayMillis = 0,
-            repeatDelayMillis = SLIDE_PAUSE_MS,
-            velocity = SLIDE_SPEED
-        )
+    if (!rested) return this
+    val density = LocalDensity.current
+    val gap = with(density) { SLIDE_GAP.toPx() }
+    val fade = with(density) { SLIDE_FADE.toPx() }
+    val speed = with(density) { SLIDE_SPEED.toPx() }
+    val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val offset = remember { Animatable(0f) }
+    var textWidth by remember { mutableIntStateOf(0) }
+    var boxWidth by remember { mutableIntStateOf(0) }
+    LaunchedEffect(textWidth, boxWidth) {
+        offset.snapTo(0f)
+        if (boxWidth <= 0 || textWidth <= boxWidth) return@LaunchedEffect
+        // Round to the beginning again: the text, then the gap before it comes back.
+        val distance = textWidth + gap
+        val millis = (distance / speed * 1000f).toInt().coerceAtLeast(1)
+        repeat(SLIDE_PASSES) { pass ->
+            if (pass > 0) delay(SLIDE_PAUSE_MS.toLong())
+            offset.animateTo(distance, tween(durationMillis = millis, easing = LinearEasing))
+            offset.snapTo(0f)
+        }
     }
+    return this
+        .clipToBounds()
+        // Drawn apart, so the fades take letters away rather than paint over the row's background.
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            val cut = textWidth > boxWidth
+            val moved = offset.value
+            val distance = textWidth + gap
+            // The text, and after the gap the beginning that comes round again.
+            val step = if (rightToLeft) moved else -moved
+            translate(left = step) { this@drawWithContent.drawContent() }
+            if (cut && moved > 0f) {
+                translate(left = if (rightToLeft) step - distance else step + distance) { this@drawWithContent.drawContent() }
+            }
+            if (!cut) return@drawWithContent
+            val width = size.width
+            val edge = fade.coerceAtMost(width / 3f)
+            // The beginning fades while letters go past it, not at rest; the end while more is to come.
+            val gone = (minOf(moved, distance - moved) / edge).coerceIn(0f, 1f)
+            val start = Brush.horizontalGradient(
+                0f to Color.Black.copy(alpha = 1f - gone), 1f to Color.Black,
+                startX = if (rightToLeft) width else 0f, endX = if (rightToLeft) width - edge else edge
+            )
+            val end = Brush.horizontalGradient(
+                0f to Color.Black, 1f to Color.Transparent,
+                startX = if (rightToLeft) edge else width - edge, endX = if (rightToLeft) 0f else width
+            )
+            drawRect(start, blendMode = BlendMode.DstIn)
+            drawRect(end, blendMode = BlendMode.DstIn)
+        }
+        .layout { measurable, constraints ->
+            // Laid out whole, without its "…", and shown through a window as wide as its place.
+            val placeable = measurable.measure(constraints.copy(maxWidth = Constraints.Infinity))
+            val width = constraints.constrainWidth(placeable.width)
+            if (textWidth != placeable.width) textWidth = placeable.width
+            if (boxWidth != width) boxWidth = width
+            layout(width, placeable.height) { placeable.placeRelative(0, 0) }
+        }
 }
 
 /**
@@ -478,6 +547,13 @@ fun InTextDirection(text: String, modifier: Modifier = Modifier, content: @Compo
         Box(modifier) { content() }
     }
 }
+
+/**
+ * [text] set apart from what it is written beside, in the direction of its own letters (Unicode's
+ * first-strong isolate, U+2068 … U+2069): an Arabic name after a channel number, or before a few
+ * English words, stays one piece, and the number keeps its place.
+ */
+fun isolatedText(text: String): String = "\u2068$text\u2069"
 
 /** Whether [text]'s first letter is one written from right to left: then the whole line is. */
 internal fun startsRightToLeft(text: CharSequence): Boolean {
@@ -496,6 +572,15 @@ private const val SLIDE_FIRST_PAUSE_MS = 1_000
 /** The pause at the beginning of the text between two slides. */
 private const val SLIDE_PAUSE_MS = 2_000
 
+/** How many times a line slides before it rests at its beginning, until its row is active again. */
+private const val SLIDE_PASSES = 3
+
+/** Between the end of the text and its beginning coming round again. */
+private val SLIDE_GAP = 48.dp
+
+/** How wide the fade at each edge of a sliding line is. */
+private val SLIDE_FADE = 24.dp
+
 /** How fast it slides: slow enough to read, from a sofa too. */
 private val SLIDE_SPEED = 40.dp
 
@@ -505,7 +590,9 @@ private val SLIDE_SPEED = 40.dp
  * first: when the line is too long, the programme is what gets cut short. While the row has the
  * focus, a line too long slides to show its end ([slidesWhenCut]). [isCurrent]: the channel
  * playing, marked with ▶ before its number, where it takes none of the name's or programme's width.
- * [onLongClick]: a long press on a touch screen, and OK held on a remote ([RemoteOk]).
+ * [onLongClick]: a long press on a touch screen, and OK held on a remote ([RemoteOk]). [badge]: the
+ * label the provider put before the name ("MA" of "|MA| 2M"), on a small badge before it, where it
+ * takes less room than in the name and reads as what it is.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -519,7 +606,8 @@ fun ChannelRow(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     numberWidth: Dp = 64.dp,
-    programme: String? = null
+    programme: String? = null,
+    badge: String? = null
 ) {
     var focused by remember { mutableStateOf(false) }
     val remoteOk = remember { RemoteOk() }
@@ -528,11 +616,13 @@ fun ChannelRow(
     val textColor = if (focused) OnAccent else FluxOnSurface
     val label = remember(name, programme, focused) {
         buildAnnotatedString {
-            append(name)
+            // Each set apart in its own direction: an Arabic name before an English programme, or
+            // the other way round, keeps its words and its digits in their places.
+            append(isolatedText(name))
             if (!programme.isNullOrBlank()) {
                 withStyle(SpanStyle(color = if (focused) OnAccent.copy(alpha = 0.7f) else FluxMuted, fontSize = 18.sp)) {
                     append("   ")
-                    append(programme)
+                    append(isolatedText(programme))
                 }
             }
         }
@@ -588,6 +678,10 @@ fun ChannelRow(
         if (!logoUrl.isNullOrBlank()) {
             NetworkImage(model = logoUrl, modifier = Modifier.size(44.dp))
             Spacer(Modifier.width(12.dp))
+        }
+        if (badge != null) {
+            TagBadge(badge, fontSize = 16.sp, onAccent = focused)
+            Spacer(Modifier.width(10.dp))
         }
         InTextDirection(name, Modifier.weight(1f)) {
             BasicText(

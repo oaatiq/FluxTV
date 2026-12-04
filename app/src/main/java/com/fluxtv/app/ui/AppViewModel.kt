@@ -989,7 +989,9 @@ class AppViewModel(
         val playlistId = container.channelRepository.playlistId ?: return
         if (announce) {
             val was = channel.stableId in _state.value.favorites
-            showTransient(if (was) "${channel.name} removed from Favorites" else "${channel.name} added to Favorites")
+            // The name set apart, so that an Arabic one does not carry the words after it to its side.
+            val name = "\u2068${channel.name}\u2069"
+            showTransient(if (was) "$name removed from Favorites" else "$name added to Favorites")
         }
         viewModelScope.launch { container.settingsRepository.toggleFavorite(playlistId, channel.stableId) }
     }
@@ -1497,6 +1499,10 @@ class AppViewModel(
 
     fun setProgrammeInList(value: Boolean) {
         viewModelScope.launch { container.settingsRepository.setProgrammeInList(value) }
+    }
+
+    fun setTidyNames(value: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setTidyNames(value) }
     }
 
     fun setViewerSwitching(value: Boolean) {

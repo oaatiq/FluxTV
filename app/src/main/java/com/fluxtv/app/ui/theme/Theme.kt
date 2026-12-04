@@ -47,6 +47,12 @@ val LocalTouchUi = staticCompositionLocalOf { false }
 val LocalTextScale = staticCompositionLocalOf { 1f }
 
 /**
+ * Whether names written all in capitals are shown in ordinary ones (Preferences → Tidy capitals):
+ * [com.fluxtv.app.data.settings.FluxSettings.tidyNames].
+ */
+val LocalTidyNames = staticCompositionLocalOf { true }
+
+/**
  * [content] with all its text [scale] times its normal size, for Viewers who see poorly. Everything
  * in sp grows, on top of the TV's own font size setting; sizes in dp stay as they are.
  */

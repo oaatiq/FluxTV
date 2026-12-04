@@ -17,9 +17,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -83,6 +85,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,6 +154,8 @@ import com.fluxtv.app.ui.components.InTextDirection
 import com.fluxtv.app.ui.components.LoadProgressBlock
 import com.fluxtv.app.ui.components.NetworkImage
 import com.fluxtv.app.ui.components.overscan
+import com.fluxtv.app.ui.components.TagBadge
+import com.fluxtv.app.ui.components.isolatedText
 import com.fluxtv.app.ui.components.slidesWhenCut
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
@@ -162,6 +167,7 @@ import com.fluxtv.app.ui.theme.LocalTextScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Date
@@ -880,8 +886,10 @@ private fun SmallPictureOverlay(state: UiState, pausedBySystem: Boolean) {
             ) { ProblemIcon(connection.problem, 14.dp, FluxOnSurface) }
         }
         if (state.showInfoBanner && channel != null) {
+            val shown = rememberShownName(channel.name, channel.group)
             BasicText(
-                "${channel.number}  ${channel.name}",
+                // The name set apart, so that an Arabic one leaves the number before it, at the left.
+                "${channel.number}  ${isolatedText(shown.text)}",
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
@@ -1170,7 +1178,8 @@ private fun FoundCount(count: Int, modifier: Modifier) {
  * The channels, opening on the channel playing. A new category or search starts there too (or at
  * the top, when it is not in it), and a channel changed by a swipe is scrolled into view: out from
  * under the small player too, which the list makes [endSpace] of room for after its last channel.
- * [heading]: the category shown, whose name the channels' names do not repeat ([withoutSharedStart]).
+ * [heading]: the category shown, whose name the channels' names do not repeat ([withoutSharedStart]),
+ * nor the provider's label it says ([NameShower]).
  */
 @Composable
 private fun ChannelColumn(
@@ -1206,6 +1215,7 @@ private fun ChannelColumn(
     val now = if (guide != null && guide.channelCount > 0) rememberMinuteClock() else 0L
     val digits = remember(all) { (all.maxOfOrNull { it.number } ?: 0).toString().length }
     val names = remember(channels, heading) { withoutSharedStart(channels.map { it.name }, heading) }
+    val shower = rememberNameShower(heading)
 
     LazyColumn(
         state = listState,
@@ -1216,9 +1226,12 @@ private fun ChannelColumn(
             val programme = remember(guide, channel, now) {
                 if (now == 0L) null else guide?.nowAndNext(channel, now)?.now?.title
             }
+            val name = names.getOrElse(index) { channel.name }
+            val shown = remember(name, shower) { shower.show(name) }
             TouchChannelRow(
                 channel = channel,
-                name = names.getOrElse(index) { channel.name },
+                name = shown.text,
+                badge = shown.badge,
                 isCurrent = channel.stableId == currentId,
                 isFavorite = channel.stableId in favorites,
                 programme = programme,
@@ -1244,15 +1257,18 @@ private fun LazyListState.inSight(index: Int): Boolean {
  * One channel: number, logo and name, with what is on now under the name when the guide has it. The
  * channel playing is marked with ▶ and a lighter background; a favorite with ★. A tap watches it;
  * pressing on it for a moment adds it to the favorites or takes it out. [name]: the channel's name as
- * the list shows it, without what its category's name already says. The channel playing's name and
- * programme, when too long for the row, slide to show their end ([slidesWhenCut]): a phone has no
- * row the remote rests on, and the channel playing is the one just tapped.
+ * the list shows it, without what its category's name already says; [badge]: the provider's label
+ * before it ("MA"), when the category does not say it. A long name goes on to a second line rather
+ * than being cut: what tells "Quraan Mahir Al Muaiqly" from "Quraan Saad Al Ghamdi" is at its end.
+ * Nothing in the list slides: the channel playing's whole name is in the heading above it, and a
+ * line moving at the edge of the eye while watching draws it away from the picture.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TouchChannelRow(
     channel: Channel,
     name: String,
+    badge: String?,
     isCurrent: Boolean,
     isFavorite: Boolean,
     programme: String?,
@@ -1296,12 +1312,15 @@ private fun TouchChannelRow(
             NetworkImage(model = logo, modifier = Modifier.size(36.dp))
             Spacer(Modifier.width(10.dp))
         }
+        if (badge != null) {
+            TagBadge(badge, fontSize = 12.sp)
+            Spacer(Modifier.width(8.dp))
+        }
         Column(Modifier.weight(1f)) {
             InTextDirection(name) {
                 BasicText(
                     name,
-                    modifier = Modifier.slidesWhenCut(isCurrent),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(
                         color = FluxOnSurface,
@@ -1314,7 +1333,6 @@ private fun TouchChannelRow(
                 InTextDirection(programme) {
                     BasicText(
                         programme,
-                        modifier = Modifier.slidesWhenCut(isCurrent),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(color = FluxMuted, fontSize = 15.sp)
@@ -1329,6 +1347,11 @@ private fun TouchChannelRow(
     }
 }
 
+/**
+ * The categories, side by side, the one shown filled. The provider's label before a category's name
+ * is on a badge in its chip ("ARAB", then "Rotana روتانا"). The chip shown is brought whole into the
+ * middle of the row, when the list opens and when another is picked, never left cut off at an edge.
+ */
 @Composable
 private fun CategoryChips(
     entries: List<CategoryEntry>,
@@ -1338,10 +1361,16 @@ private fun CategoryChips(
     onLibrary: ((LibraryKind) -> Unit)? = null,
     onPlaylists: (() -> Unit)? = null
 ) {
-    // Opens with the category shown in sight (past Playlists, Movies and Series, when they lead the row).
+    // Past Playlists, Movies and Series, when they lead the row.
     val leading = (if (onLibrary != null) 2 else 0) + (if (onPlaylists != null) 1 else 0)
-    val start = remember { entries.indexOfFirst { it.key == selected }.coerceAtLeast(0) + leading }
-    val rowState = rememberLazyListState(initialFirstVisibleItemIndex = (start - 1).coerceAtLeast(0))
+    val index = entries.indexOfFirst { it.key == selected }.let { if (it < 0) -1 else it + leading }
+    val rowState = rememberLazyListState(initialFirstVisibleItemIndex = index.coerceAtLeast(0))
+    var opened by remember { mutableStateOf(false) }
+    LaunchedEffect(index) {
+        if (index >= 0) rowState.centre(index, animate = opened)
+        opened = true
+    }
+    val shower = rememberNameShower(null)
     LazyRow(
         modifier = modifier,
         state = rowState,
@@ -1361,6 +1390,7 @@ private fun CategoryChips(
         }
         items(entries, key = { it.key }) { entry ->
             val isSelected = entry.key == selected
+            val shown = remember(entry.name, shower) { shower.show(entry.name) }
             Row(
                 Modifier
                     .heightIn(min = 48.dp)
@@ -1370,8 +1400,12 @@ private fun CategoryChips(
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (shown.badge != null) {
+                    TagBadge(shown.badge, fontSize = 11.sp, onAccent = isSelected)
+                    Spacer(Modifier.width(6.dp))
+                }
                 BasicText(
-                    entry.name,
+                    shown.text,
                     modifier = Modifier.widthIn(max = 200.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1389,6 +1423,21 @@ private fun CategoryChips(
             }
         }
     }
+}
+
+/**
+ * Brings item [index] whole into the middle of the row, or as near as the row's ends allow: at once,
+ * or sliding there when [animate]. An item out of sight is first brought in at the start.
+ */
+private suspend fun LazyListState.centre(index: Int, animate: Boolean) {
+    // Not before the row has been laid out once: until then it knows of no item.
+    snapshotFlow { layoutInfo.totalItemsCount > index }.first { it }
+    if (layoutInfo.visibleItemsInfo.none { it.index == index }) scrollToItem(index)
+    val info = layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+    val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+    val by = item.offset + item.size / 2f - middle
+    if (animate) animateScrollBy(by) else scrollBy(by)
 }
 
 /** Movies or Series at the start of the category row: outlined in the accent colour, with its icon. */
@@ -1465,6 +1514,11 @@ private fun SearchField(
 /**
  * The channel playing: number, logo, name, and what is on now and next when the programme guide has
  * it, with a thin bar under Now for how much of it has gone. Without a guide, its category.
+ *
+ * The name is what is read first, the largest and brightest; it goes on to a second line rather than
+ * being cut, without what its category already says ("|MA|" under "ARAB| MOROCCO"). The number, for
+ * zapping, is smaller beside it. The programme on now, when too long for its line, slides to show
+ * its end ([slidesWhenCut]): the list under the heading keeps still.
  */
 @Composable
 private fun NowPlaying(channel: Channel, guide: Guide, isFavorite: Boolean, modifier: Modifier = Modifier) {
@@ -1473,10 +1527,11 @@ private fun NowPlaying(channel: Channel, guide: Guide, isFavorite: Boolean, modi
     val timeFormat = rememberTimeFormat()
     val logo = channel.logoUrl
     val group = channel.group
+    val name = rememberShownName(channel.name, group)
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         BasicText(
             channel.number.toString(),
-            style = TextStyle(color = FluxAccent, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            style = TextStyle(color = FluxAccent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         )
         Spacer(Modifier.width(12.dp))
         if (!logo.isNullOrBlank()) {
@@ -1485,13 +1540,18 @@ private fun NowPlaying(channel: Channel, guide: Guide, isFavorite: Boolean, modi
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicText(
-                    channel.name,
-                    modifier = Modifier.weight(1f, fill = false),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = FluxOnSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                )
+                if (name.badge != null) {
+                    TagBadge(name.badge, fontSize = 12.sp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                InTextDirection(name.text, Modifier.weight(1f, fill = false)) {
+                    BasicText(
+                        name.text,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp)
+                    )
+                }
                 if (isFavorite) {
                     Spacer(Modifier.width(6.dp))
                     BasicText("★", style = TextStyle(color = FluxWarning, fontSize = 18.sp))
@@ -1500,7 +1560,7 @@ private fun NowPlaying(channel: Channel, guide: Guide, isFavorite: Boolean, modi
             val on = nowNext?.now
             val next = nowNext?.next
             if (on == null && next == null && !group.isNullOrBlank()) {
-                BasicText(group, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = FluxMuted, fontSize = 14.sp))
+                CategoryLine(group)
             }
             if (on != null) {
                 ProgrammeRow("Now", on.title, "${timeFormat.format(Date(on.startMs))} – ${timeFormat.format(Date(on.endMs))}", current = true)
@@ -1527,13 +1587,30 @@ private fun ProgrammeRow(label: String, title: String, time: String, current: Bo
         )
         BasicText(
             title,
-            modifier = Modifier.weight(1f, fill = false),
+            // What is on now, too long for its line, slides to its end: the list under it keeps still.
+            modifier = Modifier.weight(1f, fill = false).slidesWhenCut(current),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = FluxOnSurface, fontSize = 16.sp, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal)
         )
         Spacer(Modifier.width(8.dp))
         BasicText(time, maxLines = 1, style = TextStyle(color = FluxMuted, fontSize = 14.sp))
+    }
+}
+
+/**
+ * The category of the channel playing, under its name when the guide has nothing: the provider's
+ * label on a badge ("ARAB"), then the rest of it ("Morocco المغرب").
+ */
+@Composable
+private fun CategoryLine(group: String) {
+    val shown = rememberShownName(group, null)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (shown.badge != null) {
+            TagBadge(shown.badge, fontSize = 11.sp)
+            Spacer(Modifier.width(6.dp))
+        }
+        BasicText(shown.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = FluxMuted, fontSize = 15.sp))
     }
 }
 

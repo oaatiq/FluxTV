@@ -1167,6 +1167,16 @@ private fun TouchPreferences(state: UiState, vm: AppViewModel) {
         )
 
         FluxToggleRow(
+            "Tidy capitals in channel names",
+            state.settings.tidyNames,
+            Modifier.formWidth(0.7f)
+        ) { vm.setTidyNames(it) }
+        BasicText(
+            TIDY_NAMES_DESCRIPTION,
+            style = TextStyle(color = FluxMuted, fontSize = 15.sp)
+        )
+
+        FluxToggleRow(
             "Even out the volume between channels",
             state.settings.evenVolume,
             Modifier.formWidth(0.7f)
@@ -1287,6 +1297,13 @@ private fun TvPreferences(state: UiState, vm: AppViewModel) {
             description = "The programme on now, in smaller grey letters after each channel name, when the " +
                 "programme guide has it.",
             kind = TvSettingKind.Toggle(settings.programmeInList) { vm.setProgrammeInList(it) }
+        ),
+        TvSettingItem(
+            key = "tidyNames",
+            label = "Tidy capitals",
+            title = "Tidy capitals in channel names",
+            description = TIDY_NAMES_DESCRIPTION,
+            kind = TvSettingKind.Toggle(settings.tidyNames) { vm.setTidyNames(it) }
         ),
         TvSettingItem(
             key = "evenVolume",
@@ -1720,3 +1737,8 @@ private fun String.capitalized(): String = replaceFirstChar { it.uppercase() }
 /** Diagnostics' history: to the second, as a log is read. */
 private fun formatTime(ms: Long): String =
     if (ms <= 0) "—" else SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(ms))
+
+/** What Preferences → Tidy capitals does, on the phone and on the TV. */
+private const val TIDY_NAMES_DESCRIPTION =
+    "Names written all in capitals, such as “POP MASRAHIYAT”, read “Pop Masrahiyat”: quicker to read, " +
+        "and more of a long name fits. Initials and codes stay as they are (MBC, HD, 2M)."
