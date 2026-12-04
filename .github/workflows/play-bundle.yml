@@ -162,7 +162,7 @@ jobs:
             echo "3. Upload the bundle in a new release on the track you want (play/README.md → Updating MotionTV later)."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: MotionTV-${{ steps.version.outputs.name }}
           path: dist/MotionTV-${{ steps.version.outputs.name }}.aab
