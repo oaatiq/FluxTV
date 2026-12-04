@@ -160,9 +160,7 @@ import com.fluxtv.app.ui.theme.LocalTextScale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.text.Normalizer
 import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -1069,9 +1067,7 @@ private fun ChannelBrowser(
     val searchNames = remember(all) { lazy(LazyThreadSafetyMode.NONE) { all.map { foldForSearch(it.name) } } }
     val shown = remember(key, query, all, favorites, state.groups) {
         if (query.isNotEmpty()) {
-            val folded = foldForSearch(query)
-            val names = searchNames.value
-            all.filterIndexed { i, c -> names[i].contains(folded) || c.number.toString().startsWith(query) }
+            searchChannels(all, searchNames.value, query)
         } else {
             when (key) {
                 BROWSE_ALL -> all
@@ -1847,9 +1843,3 @@ private fun FullscreenGlyph(leave: Boolean, color: Color, modifier: Modifier) {
         }
     }
 }
-
-private val CombiningMarks = Regex("\\p{Mn}+")
-
-/** For search: "Météo" and "meteo" alike. */
-private fun foldForSearch(text: String): String =
-    CombiningMarks.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase(Locale.ROOT)

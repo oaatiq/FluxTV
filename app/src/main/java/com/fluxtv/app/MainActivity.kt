@@ -23,6 +23,7 @@ import com.fluxtv.app.playback.FrameRateController
 import com.fluxtv.app.ui.AppMode
 import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.EasyOverlay
+import com.fluxtv.app.ui.easymode.TvTextEntry
 import com.fluxtv.app.ui.FluxApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -367,6 +368,8 @@ class MainActivity : ComponentActivity() {
             }
 
             in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
+                // Typed into the channel list's search ("TF1"), not a channel number.
+                if (TvTextEntry.focused) return false
                 if (firstDown) viewModel.onDigit(code - KeyEvent.KEYCODE_0)
                 return true
             }
