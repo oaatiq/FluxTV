@@ -578,7 +578,7 @@ class AppViewModel(
         // Read again: Settings may have changed the playlist's link meanwhile, or put another in use.
         val settings = container.settingsRepository.settings.first()
         val playlist = settings.activePlaylist ?: return
-        container.channelRepository.refresh(playlist, settings.effectiveUserAgent)
+        container.channelRepository.refresh(playlist, settings.effectiveUserAgent, inBackground = true)
     }
 
     /**

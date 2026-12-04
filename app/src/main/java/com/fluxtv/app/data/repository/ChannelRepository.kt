@@ -13,6 +13,7 @@ import com.fluxtv.app.data.settings.AccountNote
 import com.fluxtv.app.data.settings.SavedPlaylist
 import com.fluxtv.app.data.xtream.AccountProblem
 import com.fluxtv.app.data.xtream.XtreamAccount
+import com.fluxtv.app.util.atBackgroundPriority
 import com.fluxtv.app.util.sha1Hex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -161,18 +162,24 @@ class ChannelRepository(
      * [onProgress], here and in [activate] and [check]: where the load is, for a screen that waits on
      * it (see [LoadStep]), called on the thread the load runs on. Nothing is reported while another
      * load still holds the playlist: that one's steps are not this one's.
+     *
+     * [inBackground]: nobody is waiting for it, and a channel is likely playing (the refresh after
+     * start-up, the scheduled one). Reading, numbering and saving a large playlist is a lot of work
+     * for a TV box's processor; it then gives way to the picture and to the remote, as the guide's
+     * loading does.
      */
     suspend fun refresh(
         playlist: SavedPlaylist,
         userAgent: String = DEFAULT_USER_AGENT,
-        onProgress: ((LoadStep) -> Unit)? = null
+        onProgress: ((LoadStep) -> Unit)? = null,
+        inBackground: Boolean = false
     ): RefreshOutcome =
         refreshLock.withLock {
             val loaded = playlistId
             if (loaded != null && loaded != playlist.id) {
                 return@withLock RefreshOutcome.Failed("another playlist is in use", keptExisting = true)
             }
-            load(playlist, keepNumbers = true, userAgent, progress = LoadProgress(onProgress))
+            load(playlist, keepNumbers = true, userAgent, progress = LoadProgress(onProgress), inBackground = inBackground)
         }
 
     /**
@@ -204,17 +211,23 @@ class ChannelRepository(
             }
         }
 
-    /** [userAgent]: the player name the provider gets (FluxSettings.effectiveUserAgent). */
+    /**
+     * [userAgent]: the player name the provider gets (FluxSettings.effectiveUserAgent).
+     * [inBackground]: see [refresh].
+     */
     private suspend fun load(
         playlist: SavedPlaylist,
         keepNumbers: Boolean,
         userAgent: String,
         renumberIfMostlyNew: Boolean = false,
-        progress: LoadProgress = LoadProgress.NONE
+        progress: LoadProgress = LoadProgress.NONE,
+        inBackground: Boolean = false
     ): RefreshOutcome =
         withContext(Dispatchers.IO) {
+            // Only around what does not suspend ([atBackgroundPriority]): the account's note does.
+            fun <T> gently(block: () -> T): T = if (inBackground) atBackgroundPriority(block) else block()
             val old = if (keepNumbers) _channels.value else emptyList()
-            val fetched = fetch(playlist.url, playlist.type, old, userAgent, renumberIfMostlyNew, progress)
+            val fetched = gently { fetch(playlist.url, playlist.type, old, userAgent, renumberIfMostlyNew, progress) }
             val outcome = fetched.failure ?: RefreshOutcome.Success(fetched.channels!!.size, fetched.account)
             outcome.accountNote()?.let { note ->
                 // A note that cannot be written is only a note: the load goes on.
@@ -228,7 +241,7 @@ class ChannelRepository(
                 _guideUrls.value = fetched.guideUrls
                 _lastUpdatedMs.value = now
             }
-            cache.save(CachedPlaylist(merged, now, playlist.name, playlist.id, fetched.guideUrls))
+            gently { cache.save(CachedPlaylist(merged, now, playlist.name, playlist.id, fetched.guideUrls)) }
             outcome
         }
 

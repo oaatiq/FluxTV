@@ -7,6 +7,7 @@ import android.util.Xml
 import com.fluxtv.app.AppName
 import com.fluxtv.app.thisDevice
 import com.fluxtv.app.data.model.Channel
+import com.fluxtv.app.util.atBackgroundPriority
 import com.fluxtv.app.util.localFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -110,16 +111,7 @@ class GuideRepository(
      */
     suspend fun covers(channels: List<Channel>): Boolean {
         val guide = _guide.value
-        return withContext(Dispatchers.Default) {
-            val thread = Process.myTid()
-            val priority = Process.getThreadPriority(thread)
-            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-            try {
-                guide.covers(channels)
-            } finally {
-                Process.setThreadPriority(thread, priority)
-            }
-        }
+        return withContext(Dispatchers.Default) { atBackgroundPriority { guide.covers(channels) } }
     }
 
     /** The playlist in use names no guide, and none is set in Settings: there is nothing to show. */

@@ -261,7 +261,9 @@ class CatalogueIndex private constructor(
          */
         fun add(item: LibraryItem, num: Long, categoryIds: List<String> = listOfNotNull(item.categoryId)) {
             check(!done)
-            data.flush()
+            // Where the record starts is counted as bytes go into the buffer ([CountingOutput]), and
+            // [data] keeps none of its own, so it is right without writing anything out first. Writing
+            // out for each film made some 100,000 small writes to the box's storage for a large account.
             if (out.count > Int.MAX_VALUE - (1 shl 20)) throw IOException("index too large")
             val position = recordStarts.size
             recordStarts.add(out.count.toInt())

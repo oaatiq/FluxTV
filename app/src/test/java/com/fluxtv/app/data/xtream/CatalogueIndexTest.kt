@@ -286,6 +286,34 @@ class CatalogueIndexTest {
         assertTrue(index.file.length() < 12L * 1024 * 1024)
     }
 
+    @Test
+    fun everyFilmIsReadBackAsItWasWritten() {
+        // Films of very different sizes, one larger than the writer's buffer, so that records start
+        // anywhere in it: where each starts is counted without anything being written out first.
+        val films = (1..3_000).map { n ->
+            LibraryItem(
+                kind = LibraryKind.MOVIES,
+                id = "$n",
+                name = "Film $n " + "é".repeat(if (n == 1_500) 40_000 else n % 97),
+                posterUrl = if (n % 3 == 0) null else "http://provider.example/p/$n.jpg",
+                categoryId = "${n % 7}",
+                rating = if (n % 5 == 0) null else (n % 20) / 2.0,
+                year = 1950 + n % 70,
+                extension = "mkv",
+                addedSec = 1_600_000_000L + n
+            )
+        }
+        val target = File(folder.newFolder("written"), "movies.index")
+        val index = CatalogueIndex.Writer(target, LibraryKind.MOVIES).use { writer ->
+            films.forEachIndexed { i, film -> writer.add(film, num = i.toLong()) }
+            writer.finish(now)
+        }
+        assertEquals(films.size, index.size)
+        for (category in 0 until 7) {
+            assertEquals(films.filter { it.categoryId == "$category" }, index.category("$category"))
+        }
+    }
+
     // ---- refreshing ----
 
     @Test

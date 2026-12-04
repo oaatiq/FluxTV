@@ -265,7 +265,12 @@ class LibraryModel(
         }
     }
 
-    /** Leaving Movies or Series: nothing goes on loading. */
+    /**
+     * Leaving Movies or Series: nothing goes on loading, and what was shown (the categories, a
+     * category's films, a search's) is let go, [open] starting afresh anyway. On a low-memory box the
+     * catalogue kept goes too, as when a film starts ([makeRoom]): live TV's buffer needs the room as
+     * much, and for as long as it plays. Elsewhere it stays, for Movies and Series to open at once.
+     */
     fun close() {
         listOf(categoriesJob, itemsJob, searchJob, detailJob, prefetchJob, updatedJob, resumeJob).forEach { it?.cancel() }
         resumeSeriesId = null
@@ -273,7 +278,8 @@ class LibraryModel(
         indexBuilds.clear()
         detailReads.values.forEach { it.cancel() }
         detailReads.clear()
-        _state.update { it.copy(playing = null, detail = null, indexing = emptyMap()) }
+        _state.update { LibraryUiState(kind = it.kind, playlistId = it.playlistId) }
+        makeRoom()
     }
 
     fun switchKind(kind: LibraryKind) {
@@ -958,7 +964,7 @@ class LibraryModel(
             extension = extension
         )
         val start = if (fromStart) 0 else WatchRules.resumeAtMs(watchedEntry(playable))
-        makeRoomForPlayback()
+        makeRoom()
         _state.update { it.copy(playing = PlayRequest(listOf(playable), 0, start)) }
     }
 
@@ -988,17 +994,17 @@ class LibraryModel(
         }
         if (queue.isEmpty()) return
         val start = if (fromStart) 0 else WatchRules.resumeAtMs(watchedEntry(queue.first()))
-        makeRoomForPlayback()
+        makeRoom()
         _state.update { it.copy(playing = PlayRequest(queue, 0, start)) }
     }
 
     /**
-     * On a low-memory box, the catalogue kept lets go of all but the categories as a film starts: the
-     * film's buffer needs the room. What is on screen (the category, the page) stays, being shown; a
-     * category opened after the film is read again (from the box, at once). So do the indexes' names,
-     * opened again for the next search.
+     * On a low-memory box, the catalogue kept lets go of all but the categories as a film starts, or
+     * as live TV comes back ([close]): the player's buffer needs the room. What is on screen (the
+     * category, the page) stays, being shown; a category opened after the film is read again (from
+     * the box, at once). So do the indexes' names, opened again for the next search.
      */
-    private fun makeRoomForPlayback() {
+    private fun makeRoom() {
         if (lowMemory) {
             cache.trim()
             indexes.clear()

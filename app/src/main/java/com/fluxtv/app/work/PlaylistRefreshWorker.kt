@@ -34,7 +34,8 @@ class PlaylistRefreshWorker(
         if (app.container.channelRepository.channels.value.isEmpty()) {
             app.container.channelRepository.loadFromCache(playlist.id)
         }
-        val outcome = app.container.channelRepository.refresh(playlist, settings.effectiveUserAgent)
+        // Nobody waits for it, and a channel may be playing: it gives way to the picture.
+        val outcome = app.container.channelRepository.refresh(playlist, settings.effectiveUserAgent, inBackground = true)
         return when {
             outcome is RefreshOutcome.Success -> Result.success()
             // Too large for this TV: trying again within minutes would only run it out of memory
