@@ -11,7 +11,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.imageLoader
 import kotlinx.coroutines.delay
 
 /**
@@ -28,14 +31,17 @@ private const val NETWORK_SETTLE_MS = 2_000L
  * again once the network has come back if it could not be loaded. One that failed while the Wi-Fi was
  * gone stayed blank after it was back, until it was scrolled out of sight and back, or for good on a
  * screen that does not scroll. A picture that loaded is not asked for again, nor is one that fails
- * with the network there (a logo the provider no longer has) more than once per return.
+ * with the network there (a logo the provider no longer has) more than once per return. [imageLoader]:
+ * the app's when none is given.
  */
 @Composable
 fun NetworkImage(
     model: Any?,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Fit
+    contentScale: ContentScale = ContentScale.Fit,
+    imageLoader: ImageLoader? = null
 ) {
+    val loader = imageLoader ?: LocalContext.current.imageLoader
     val returns = LocalNetworkReturns.current
     var attempt by remember(model) { mutableIntStateOf(0) }
     // The network's count of returns when this try started, and whether it failed.
@@ -53,6 +59,7 @@ fun NetworkImage(
         AsyncImage(
             model = model,
             contentDescription = null,
+            imageLoader = loader,
             modifier = modifier,
             contentScale = contentScale,
             onSuccess = { failed = false },

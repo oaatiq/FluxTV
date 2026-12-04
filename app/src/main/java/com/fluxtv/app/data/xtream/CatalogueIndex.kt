@@ -24,13 +24,14 @@ import java.nio.ByteBuffer
  * instead, straight into this file ([Writer]), and searched here as the viewer types.
  *
  * Little of it is held in memory, as TV boxes give apps 192 MB at most and a film's buffer takes up
- * to 48 of them: the folded names, one after another in one array (about 40 bytes a film), and where
- * each one's details start in the file. The details of what a search finds are read from the file.
+ * to 48 of them: the folded names, one after another in one array (about 40 bytes a film), where
+ * each one's details start in the file, and which of them each category holds (4 bytes a film per
+ * category it is in). The details of what a search finds, or a category holds, are read from the file.
  *
  * The file: a header, the details of each film or series one after another ([writeRecord]), then the
- * folded names, where each name ends, where each one's details start, and a trailer that says where
- * all of these are. Written whole to a file of its own, so a box switched off mid-write leaves the
- * previous index as it was.
+ * folded names, where each name ends, where each one's details start, which ones each category holds,
+ * and a trailer that says where all of these are. Written whole to a file of its own, so a box
+ * switched off mid-write leaves the previous index as it was.
  */
 class CatalogueIndex private constructor(
     val file: File,
@@ -42,8 +43,17 @@ class CatalogueIndex private constructor(
     private val names: ByteArray,
     private val nameEnds: IntArray,
     private val recordStarts: IntArray,
-    private val recordsEnd: Int
+    private val recordsEnd: Int,
+    /** For each category, the films or series it holds, in the file's order; null in a version 1 file. */
+    private val categories: Map<String, IntArray>?
 ) {
+
+    /**
+     * Whether the file says which films or series each category holds, as one written since version
+     * 2 does: [category] then reads only those. A version 1 file is read through for each category, a
+     * second or more on a TV box with a large account, and is to be written again.
+     */
+    val knowsCategories: Boolean get() = categories != null
 
     /**
      * What a search for [query] finds: the films or series whose name holds it, ignoring case and
@@ -125,11 +135,19 @@ class CatalogueIndex private constructor(
 
     /**
      * What the provider's list gave [categoryId], in its order: what a category holds, as far as this
-     * index knows, to show before the provider has answered for it. Null when the file can no longer
-     * be read, or [stop] said to stop: a large catalogue's file takes a moment to read through, and the
-     * viewer may have moved on to another category.
+     * index knows, to show before the provider has answered for it. Only those are read from the file,
+     * in milliseconds; a version 1 file is read through ([knowsCategories]). Null when the file can no
+     * longer be read, or [stop] said to stop: reading a large catalogue's file through takes a moment,
+     * and the viewer may have moved on to another category.
      */
-    fun category(categoryId: String, stop: () -> Boolean = { false }): List<LibraryItem>? = try {
+    fun category(categoryId: String, stop: () -> Boolean = { false }): List<LibraryItem>? {
+        val table = categories ?: return readThrough(categoryId, stop)
+        val positions = table[categoryId] ?: return emptyList()
+        return records(positions)?.sortedBy { it.num }?.map { it.item }
+    }
+
+    /** [category] in a version 1 file, which does not say what each category holds: every one is read. */
+    private fun readThrough(categoryId: String, stop: () -> Boolean): List<LibraryItem>? = try {
         val found = ArrayList<Record>()
         DataInputStream(BufferedInputStream(FileInputStream(file), 64 * 1024)).use { input ->
             skipFully(input, HEADER_SIZE.toLong())
@@ -145,22 +163,44 @@ class CatalogueIndex private constructor(
     }
 
     /** The films or series at [positions] (in the order given), read from the file. */
-    private fun read(positions: IntList): List<LibraryItem>? {
-        if (positions.size == 0) return emptyList()
-        // Read in the file's order, handed back in the order asked for.
-        val order = (0 until positions.size).sortedBy { recordStarts[positions[it]] }
-        val out = arrayOfNulls<LibraryItem>(positions.size)
+    private fun read(positions: IntList): List<LibraryItem>? = records(positions.toArray())?.map { it.item }
+
+    /**
+     * The records at [positions] (in the order given), read from the file in its order: those that lie
+     * close together in one read ([RUN_GAP], [RUN_MAX]), the others each on its own, so that neither a
+     * category of thousands nor a search's few hundred spread over the file reads what lies between.
+     */
+    private fun records(positions: IntArray): List<Record>? {
+        if (positions.isEmpty()) return emptyList()
+        val order = positions.indices.sortedBy { positions[it] }
+        val out = arrayOfNulls<Record>(positions.size)
+        fun startOf(i: Int) = recordStarts[i]
+        fun endOf(i: Int) = if (i + 1 < size) recordStarts[i + 1] else recordsEnd
         return try {
             RandomAccessFile(file, "r").use { raf ->
-                var buffer = ByteArray(1024)
-                for (k in order) {
-                    val i = positions[k]
-                    val start = recordStarts[i]
-                    val length = (if (i + 1 < size) recordStarts[i + 1] else recordsEnd) - start
-                    if (length > buffer.size) buffer = ByteArray(length)
-                    raf.seek(start.toLong())
+                var buffer = ByteArray(4096)
+                var j = 0
+                while (j < order.size) {
+                    val runStart = startOf(positions[order[j]])
+                    var runEnd = endOf(positions[order[j]])
+                    var m = j + 1
+                    while (m < order.size) {
+                        val next = positions[order[m]]
+                        if (startOf(next) - runEnd > RUN_GAP || endOf(next) - runStart > RUN_MAX) break
+                        runEnd = maxOf(runEnd, endOf(next))
+                        m++
+                    }
+                    val length = runEnd - runStart
+                    if (length > buffer.size) buffer = ByteArray(maxOf(length, buffer.size * 2))
+                    raf.seek(runStart.toLong())
                     raf.readFully(buffer, 0, length)
-                    out[k] = readRecord(DataInputStream(buffer.inputStream(0, length)), kind).item
+                    for (n in j until m) {
+                        val k = order[n]
+                        val i = positions[k]
+                        val from = startOf(i) - runStart
+                        out[k] = readRecord(DataInputStream(buffer.inputStream(from, endOf(i) - startOf(i))), kind)
+                    }
+                    j = m
                 }
             }
             out.map { it!! }
@@ -186,7 +226,8 @@ class CatalogueIndex private constructor(
     /**
      * Writes an index as the provider's list is read, one film or series at a time ([add]), into a
      * file of its own beside [target]; [finish] puts it in [target]'s place. [abort], or a read that
-     * fails, leaves nothing behind. Only the positions are held meanwhile, eight bytes a film.
+     * fails, leaves nothing behind. Only the positions are held meanwhile, eight bytes a film, and the
+     * categories each is in, four bytes a category.
      */
     class Writer(private val target: File, private val kind: LibraryKind) : Closeable {
         private val part = File(target.parentFile, target.name + ".part")
@@ -196,6 +237,8 @@ class CatalogueIndex private constructor(
         private val namesOut: BufferedOutputStream
         private val nameEnds = IntList(1024)
         private val recordStarts = IntList(1024)
+        /** For each category, in the order first met, the films or series it holds. */
+        private val categories = LinkedHashMap<String, IntList>()
         private var namesLength = 0
         private var done = false
 
@@ -220,8 +263,12 @@ class CatalogueIndex private constructor(
             check(!done)
             data.flush()
             if (out.count > Int.MAX_VALUE - (1 shl 20)) throw IOException("index too large")
+            val position = recordStarts.size
             recordStarts.add(out.count.toInt())
             writeRecord(data, item, num, categoryIds.filter { it != item.categoryId }.joinToString(","))
+            for (id in (listOfNotNull(item.categoryId) + categoryIds).distinct()) {
+                categories.getOrPut(id) { IntList(16) }.add(position)
+            }
             val folded = XtreamLibrary.fold(item.name).toByteArray(Charsets.UTF_8)
             namesOut.write(folded)
             namesLength += folded.size
@@ -237,10 +284,20 @@ class CatalogueIndex private constructor(
             FileInputStream(namesPart).use { it.copyTo(data, 64 * 1024) }
             writeInts(data, nameEnds)
             writeInts(data, recordStarts)
+            val categoriesStart = out.count
+            data.writeInt(categories.size)
+            for ((id, positions) in categories) {
+                writeText(data, id)
+                data.writeInt(positions.size)
+                writeInts(data, positions)
+            }
+            val categoriesLength = out.count - categoriesStart
+            if (categoriesLength > Int.MAX_VALUE) throw IOException("index too large")
             data.writeLong(builtAtMs)
             data.writeInt(size)
             data.writeLong(recordsEnd)
             data.writeInt(namesLength)
+            data.writeInt(categoriesLength.toInt())
             data.writeInt(TRAILER_MAGIC)
             data.flush()
             out.syncAndClose()
@@ -292,9 +349,18 @@ class CatalogueIndex private constructor(
     companion object {
         private const val MAGIC = 0x46584349 // "FXCI"
         private const val TRAILER_MAGIC = 0x46584345 // "FXCE"
-        private const val VERSION = 1
+        /** Version 2 says which films or series each category holds ([knowsCategories]). */
+        private const val VERSION = 2
+        private const val VERSION_WITHOUT_CATEGORIES = 1
         private const val HEADER_SIZE = 9
-        private const val TRAILER_SIZE = 8 + 4 + 8 + 4 + 4
+        private const val TRAILER_SIZE = 8 + 4 + 8 + 4 + 4 + 4
+        private const val TRAILER_SIZE_WITHOUT_CATEGORIES = 8 + 4 + 8 + 4 + 4
+
+        /** Records this close to the one before are read with it rather than on their own ([records]). */
+        private const val RUN_GAP = 2048
+
+        /** The most read at once by [records], unless one record is longer. */
+        private const val RUN_MAX = 64 * 1024
 
         private const val RANKS = 4
         private const val RANK_NAME = 0
@@ -302,32 +368,72 @@ class CatalogueIndex private constructor(
         private const val RANK_WORD = 2
         private const val RANK_INSIDE = 3
 
-        /** The index in [file], or null when there is none or it cannot be read (written by another version). */
+        /**
+         * The index in [file], or null when there is none or it cannot be read (written by another
+         * version). One written by version 1, which does not say what each category holds, is still
+         * searched until the next one is written ([knowsCategories]).
+         */
         fun open(file: File): CatalogueIndex? = try {
             RandomAccessFile(file, "r").use { raf ->
                 val length = raf.length()
-                if (length < HEADER_SIZE + TRAILER_SIZE) return null
-                if (raf.readInt() != MAGIC || raf.readInt() != VERSION) return null
+                if (length < HEADER_SIZE + TRAILER_SIZE_WITHOUT_CATEGORIES) return null
+                if (raf.readInt() != MAGIC) return null
+                val withCategories = when (raf.readInt()) {
+                    VERSION -> true
+                    VERSION_WITHOUT_CATEGORIES -> false
+                    else -> return null
+                }
+                val trailerSize = if (withCategories) TRAILER_SIZE else TRAILER_SIZE_WITHOUT_CATEGORIES
+                if (length < HEADER_SIZE + trailerSize) return null
                 val kind = LibraryKind.entries.getOrNull(raf.readUnsignedByte()) ?: return null
-                raf.seek(length - TRAILER_SIZE)
+                raf.seek(length - trailerSize)
                 val builtAt = raf.readLong()
                 val size = raf.readInt()
                 val recordsEnd = raf.readLong()
                 val namesLength = raf.readInt()
+                val categoriesLength = if (withCategories) raf.readInt() else 0
                 if (raf.readInt() != TRAILER_MAGIC) return null
-                if (size < 0 || namesLength < 0 || recordsEnd < HEADER_SIZE || recordsEnd > Int.MAX_VALUE) return null
-                if (recordsEnd + namesLength + 8L * size + TRAILER_SIZE != length) return null
+                if (size < 0 || namesLength < 0 || categoriesLength < 0 || recordsEnd < HEADER_SIZE || recordsEnd > Int.MAX_VALUE) return null
+                if (recordsEnd + namesLength + 8L * size + categoriesLength + trailerSize != length) return null
                 raf.seek(recordsEnd)
                 val names = ByteArray(namesLength)
                 raf.readFully(names)
                 val nameEnds = readInts(raf, size)
                 val recordStarts = readInts(raf, size)
-                CatalogueIndex(file, kind, builtAt, size, names, nameEnds, recordStarts, recordsEnd.toInt())
+                val categories = if (withCategories) readCategories(raf, categoriesLength, size) else null
+                CatalogueIndex(file, kind, builtAt, size, names, nameEnds, recordStarts, recordsEnd.toInt(), categories)
             }
         } catch (_: IOException) {
             null
         } catch (_: OutOfMemoryError) {
             null
+        }
+
+        /** Which films or series each category holds: [length] bytes from where [raf] is, of an index of [size]. */
+        private fun readCategories(raf: RandomAccessFile, length: Int, size: Int): Map<String, IntArray> {
+            val bytes = ByteArray(length)
+            raf.readFully(bytes)
+            val buffer = ByteBuffer.wrap(bytes)
+            val input = DataInputStream(bytes.inputStream())
+            val count = input.readInt()
+            if (count < 0 || count > length) throw IOException("bad category count")
+            val table = HashMap<String, IntArray>(count * 2)
+            repeat(count) {
+                val id = readText(input)
+                val held = input.readInt()
+                if (held < 0 || held > size) throw IOException("bad category size")
+                // The positions as one block, straight from the bytes rather than one read at a time.
+                val start = length - input.available()
+                if (start + 4L * held > length) throw IOException("bad category size")
+                val positions = IntArray(held)
+                buffer.position(start)
+                buffer.asIntBuffer().get(positions)
+                if (positions.any { it !in 0 until size }) throw IOException("bad position")
+                skipFully(input, 4L * held)
+                table[id] = positions
+            }
+            if (input.available() != 0) throw IOException("bad categories")
+            return table
         }
 
         private fun readInts(raf: RandomAccessFile, count: Int): IntArray {
@@ -527,6 +633,8 @@ internal class IntList(capacity: Int) {
     }
 
     operator fun get(index: Int): Int = values[index]
+
+    fun toArray(): IntArray = values.copyOf(size)
 
     fun clear() {
         size = 0

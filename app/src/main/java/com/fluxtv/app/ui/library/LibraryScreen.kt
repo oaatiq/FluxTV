@@ -49,6 +49,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -102,7 +103,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.request.ImageRequest
+import coil.request.Disposable
 import com.fluxtv.app.data.library.WatchEntry
 import com.fluxtv.app.data.library.WatchRules
 import com.fluxtv.app.data.xtream.Episode
@@ -136,11 +137,14 @@ import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.LocalTouchUi
 import java.util.Locale
 import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** How long the remote rests on a category before the grid shows it, as the channel list previews. */
@@ -157,6 +161,13 @@ private val TV_TITLE_GAP = 4.dp
 private val TV_ROW_GAP = 14.dp
 private val TV_COLUMN_GAP = 14.dp
 private val TV_GRID_PADDING = 8.dp
+private val TV_GRID_SIDE_PADDING = 6.dp
+
+/**
+ * How long the posters of a category shown have the line to themselves before those of the categories
+ * above and below it are read ahead.
+ */
+private const val NEIGHBOUR_POSTERS_DELAY_MS = 700L
 
 /**
  * Movies and Series: the provider's films and series in a poster grid by category, with Continue
@@ -225,9 +236,15 @@ private class BrowseMemory {
 
     /** The list of languages was just closed: the focus goes back to its button. */
     var refocusLanguages = false
+
+    /** The TV grid's posters, once it has been laid out: for reading the next categories' posters ahead. */
+    var posterLayout: PosterLayout? = null
 }
 
 private class BeforeSearch(val listKey: String?, val cardKey: String?, val index: Int, val offset: Int)
+
+/** How wide the TV grid's posters are decoded, in pixels, and how many show before it is scrolled. */
+private data class PosterLayout(val widthPx: Int, val perScreen: Int)
 
 // =====================================================================================================
 // The grid
@@ -450,6 +467,38 @@ private fun TvBrowse(
         if (lib.results != null || key == lib.categoryKey) return@LaunchedEffect
         delay(PREVIEW_DELAY_MS)
         model.selectCategory(key)
+    }
+    // The first posters of the categories below and above the one shown are read ahead, once its own
+    // have had the line for a moment ([NEIGHBOUR_POSTERS_DELAY_MS]): moving to one of them then shows
+    // its posters at once, rather than one after another. Those still on their way stop when another
+    // category is shown, whose cards then read their own.
+    val context = LocalContext.current
+    val shownReady = load is Load.Done && !searching
+    LaunchedEffect(lib.categoryKey, shownReady, entries, prefs) {
+        val key = lib.categoryKey
+        if (!shownReady || key == null) return@LaunchedEffect
+        delay(NEIGHBOUR_POSTERS_DELAY_MS)
+        val layout = memory.posterLayout ?: return@LaunchedEffect
+        val at = entries.indexOfFirst { it.key == key }
+        if (at < 0) return@LaunchedEffect
+        val loader = posterLoader(context)
+        val reading = ArrayList<Disposable>()
+        try {
+            for (entry in listOfNotNull(entries.getOrNull(at + 1), entries.getOrNull(at - 1))) {
+                val items = model.peekCategory(entry.key) ?: continue
+                val urls = withContext(Dispatchers.Default) {
+                    prefs.order.sort(items.filterNot { LanguageTags.isHidden(it.name, prefs.hiddenLanguages) })
+                        .asSequence()
+                        .mapNotNull { item -> item.posterUrl?.takeIf { it.isNotBlank() } }
+                        .take(layout.perScreen)
+                        .toList()
+                }
+                urls.forEach { reading += loader.enqueue(posterRequest(context, it, layout.widthPx)) }
+            }
+            awaitCancellation()
+        } finally {
+            reading.forEach { it.dispose() }
+        }
     }
     // On opening: the focus on the category shown, or on the tabs when there is nothing yet. Back
     // from a page: on the card that was opened.
@@ -856,6 +905,15 @@ private fun TvPosterGrid(
                     }
                 }
                 val posterWidth = with(density) { sizes.posterWidthPx.toDp() }
+                // As many columns as GridCells.FixedSize fits, two rows of them on screen.
+                val layout = remember(constraints.maxWidth, sizes, density) {
+                    with(density) {
+                        val gap = TV_COLUMN_GAP.roundToPx()
+                        val columns = (constraints.maxWidth - (TV_GRID_SIDE_PADDING * 2).roundToPx() + gap) / (sizes.posterWidthPx + gap)
+                        PosterLayout(sizes.posterWidthPx, columns.coerceAtLeast(1) * 2)
+                    }
+                }
+                SideEffect { memory.posterLayout = layout }
                 CompositionLocalProvider(LocalBringIntoViewSpec provides sizes.scroll) {
                     LazyVerticalGrid(
                         columns = GridCells.FixedSize(posterWidth),
@@ -878,7 +936,7 @@ private fun TvPosterGrid(
                             }
                             true
                         },
-                        contentPadding = PaddingValues(vertical = TV_GRID_PADDING, horizontal = 6.dp),
+                        contentPadding = PaddingValues(vertical = TV_GRID_PADDING, horizontal = TV_GRID_SIDE_PADDING),
                         horizontalArrangement = Arrangement.spacedBy(TV_COLUMN_GAP),
                         verticalArrangement = Arrangement.spacedBy(TV_ROW_GAP)
                     ) {
@@ -1155,15 +1213,13 @@ private fun TouchPosterCard(card: Card, empty: State<Set<String>>, onOpen: () ->
     }
 }
 
-/** A poster or a picture, decoded at the size it is shown at rather than the provider's full size. */
+/** A poster or a picture, decoded at the size it is shown at rather than the provider's full size ([posterRequest]). */
 @Composable
 private fun Poster(url: String?, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop, widthPx: Int = 360) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
-    val request = remember(url, widthPx) {
-        ImageRequest.Builder(context).data(url).size(widthPx, widthPx * 3 / 2).build()
-    }
-    NetworkImage(model = request, modifier = modifier, contentScale = contentScale)
+    val request = remember(url, widthPx) { posterRequest(context, url, widthPx) }
+    NetworkImage(model = request, modifier = modifier, contentScale = contentScale, imageLoader = posterLoader(context))
 }
 
 @Composable

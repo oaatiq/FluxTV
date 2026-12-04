@@ -351,9 +351,71 @@ class CatalogueIndexTest {
                 ]""")
         }
         val index = ok(build())
+        assertTrue(index.knowsCategories)
         assertEquals(listOf("First", "Third", "Fourth"), index.category("20")!!.map { it.name })
         assertEquals(listOf("Second"), index.category("22")!!.map { it.name })
         assertEquals(emptyList<LibraryItem>(), index.category("99"))
+        // And once opened again from the file, as after a restart.
+        val again = CatalogueIndex.open(index.file)!!
+        assertEquals(listOf("First", "Third", "Fourth"), again.category("20")!!.map { it.name })
+        assertEquals(listOf("First"), again.category("21")!!.map { it.name })
+    }
+
+    @Test
+    fun aLargeCategoryIsReadWholeAndInOrder() {
+        // Every third series in category 7, the others in 8; given in reverse order of their numbers.
+        answers["get_series"] = {
+            json(
+                (0 until 3000).reversed().joinToString(",", "[", "]") { i ->
+                    """{"num":${i + 1},"name":"Show $i","series_id":"$i","category_id":"${if (i % 3 == 0) 7 else 8}","cover":"http://img/$i.jpg"}"""
+                }
+            )
+        }
+        val index = ok(build())
+        val seven = index.category("7")!!
+        assertEquals((0 until 3000 step 3).map { "Show $it" }, seven.map { it.name })
+        assertEquals("http://img/2997.jpg", seven.last().posterUrl)
+        assertEquals(2000, index.category("8")!!.size)
+        // Searching still finds the right details, read from between the others.
+        assertEquals(listOf("2998"), index.search("show 2998")!!.map { it.id })
+    }
+
+    @Test
+    fun anIndexWrittenByTheVersionBeforeIsStillReadAndToBeWrittenAgain() {
+        answers["get_series"] = {
+            json("""[
+                {"num":1,"name":"First","series_id":"1","category_id":"21","category_ids":[21,20]},
+                {"num":2,"name":"Second","series_id":"2","category_id":"20"}
+                ]""")
+        }
+        val index = ok(build())
+        val file = index.file
+        file.writeBytes(asVersion1(file.readBytes()))
+        val old = CatalogueIndex.open(file)
+        assertNotNull(old)
+        assertFalse(old!!.knowsCategories)
+        assertEquals(listOf("Second"), old.search("second")!!.map { it.name })
+        assertEquals(listOf("First", "Second"), old.category("20")!!.map { it.name })
+    }
+
+    /**
+     * [bytes] of an index as version 1 wrote it: no list of what each category holds, and a trailer
+     * without its length.
+     */
+    private fun asVersion1(bytes: ByteArray): ByteArray {
+        val trailer = java.nio.ByteBuffer.wrap(bytes, bytes.size - 32, 32)
+        val builtAt = trailer.long
+        val size = trailer.int
+        val recordsEnd = trailer.long
+        val namesLength = trailer.int
+        val categoriesLength = trailer.int
+        val categoriesStart = (recordsEnd + namesLength + 8L * size).toInt()
+        assertEquals(bytes.size - 32, categoriesStart + categoriesLength)
+        val out = java.nio.ByteBuffer.allocate(categoriesStart + 28)
+        out.put(bytes, 0, categoriesStart)
+        out.putInt(4, 1)
+        out.putLong(builtAt).putInt(size).putLong(recordsEnd).putInt(namesLength).putInt(0x46584345)
+        return out.array()
     }
 
     // ---- saved lists and pages ----

@@ -410,7 +410,7 @@ class LibraryModel(
         itemsJob = scope.launch {
             fun shown() = _state.value.kind == kind && _state.value.categoryKey == key
             val saved: Saved<List<LibraryItem>>? = withContext(Dispatchers.IO) {
-                store?.items(account, kind, key) ?: index?.category(key, stop = { !isActive })?.let { Saved(it, 0L) }
+                store?.items(account, kind, key) ?: index?.category(key, stop = { !isActive })?.let { Saved(it, index.builtAtMs) }
             }
             if (saved != null) {
                 if (shown()) _state.update { it.copy(items = Load.Done(saved.value)) }
@@ -447,6 +447,23 @@ class LibraryModel(
                     if (saved == null) _state.update { it.copy(items = Load.Failed(describe(result.problem, kind))) }
                 }
             }
+        }
+    }
+
+    /**
+     * What [key] holds as far as the box knows (read a moment ago, kept from before, or in the index),
+     * without asking the provider: for its posters to be read ahead, before it is opened. Null when
+     * the box has nothing of it, or only an index that would have to be read through for it.
+     */
+    suspend fun peekCategory(key: String): List<LibraryItem>? {
+        if (key == CONTINUE_KEY) return null
+        val account = login ?: return null
+        val kind = _state.value.kind
+        @Suppress("UNCHECKED_CAST")
+        (cache.get(fullKey("items|${kind.name}|$key"), now()) as? List<LibraryItem>)?.let { return it }
+        val index = indexes[kind]?.takeIf { it.knowsCategories }
+        return withContext(Dispatchers.IO) {
+            store?.items(account, kind, key)?.value ?: index?.category(key)
         }
     }
 
@@ -601,8 +618,9 @@ class LibraryModel(
 
     /**
      * Opens the index of [kind] kept on the box, and reads the provider's whole list into a new one
-     * when there is none or it is over a day old ([INDEX_MAX_AGE_MS]); the old one is searched
-     * meanwhile. A read that failed is not tried again for [INDEX_RETRY_MS].
+     * when there is none, it is over a day old ([INDEX_MAX_AGE_MS]), or it does not say what each
+     * category holds (written by an earlier FluxTV: [CatalogueIndex.knowsCategories]); the old one is
+     * searched meanwhile. A read that failed is not tried again for [INDEX_RETRY_MS].
      */
     private fun ensureIndex(kind: LibraryKind) {
         val account = login ?: return
@@ -612,7 +630,7 @@ class LibraryModel(
             val index = indexes[kind] ?: withContext(Dispatchers.IO) { store.index(account, kind) }
             if (login?.sameAccount(account) != true) return@launch
             if (index != null && indexes[kind] == null) indexes[kind] = index
-            val stale = index == null || now() - index.builtAtMs > INDEX_MAX_AGE_MS
+            val stale = index == null || now() - index.builtAtMs > INDEX_MAX_AGE_MS || !index.knowsCategories
             val failedAt = indexFailedAt[kind]
             if (stale && (failedAt == null || now() - failedAt > INDEX_RETRY_MS)) buildIndex(account, kind, index?.size ?: 0)
         }
