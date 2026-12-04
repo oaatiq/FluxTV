@@ -56,6 +56,9 @@ sealed interface StreamNotice {
 
     /** Android paused the channel for another app's sound; on a TV, OK plays it again. */
     data object Paused : StreamNotice
+
+    /** The Viewer paused the channel (Play/Pause); OK, or Play, goes on from there. */
+    data object Held : StreamNotice
 }
 
 /**
@@ -88,7 +91,7 @@ private const val BUSY_GRACE_MS = 1_500L
  * the phone layout passes false and shows its own Play button instead.
  */
 @Composable
-fun rememberStreamNotice(playback: PlaybackStatus, pausedBySystem: Boolean): StreamNotice? {
+fun rememberStreamNotice(playback: PlaybackStatus, pausedBySystem: Boolean, pausedByViewer: Boolean = false): StreamNotice? {
     val waiting = when (playback.phase) {
         PlaybackPhase.PREPARING, PlaybackPhase.BUFFERING -> true
         // A retry with nothing to say: the one more try a decoder gets, a frozen picture restarting.
@@ -109,6 +112,7 @@ fun rememberStreamNotice(playback: PlaybackStatus, pausedBySystem: Boolean): Str
     return when {
         playback.showRecoveryPrompt -> null
         playback.phase == PlaybackPhase.RECOVERING && message != null -> StreamNotice.Retrying(message, playback.problem)
+        pausedByViewer -> StreamNotice.Held
         pausedBySystem -> StreamNotice.Paused
         waiting && waitedLong -> StreamNotice.Busy
         picture != null && playback.phase == PlaybackPhase.PLAYING -> StreamNotice.Picture(picture)
@@ -128,7 +132,7 @@ fun StreamNoticeOverlay(notice: StreamNotice) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             StreamNoticeCard(notice, compact = false)
-            if (notice == StreamNotice.Paused) {
+            if (notice == StreamNotice.Paused || notice == StreamNotice.Held) {
                 Spacer(Modifier.height(16.dp))
                 // On the scrim too: its white words would be lost over a bright picture.
                 Box(
@@ -153,6 +157,14 @@ fun StreamNoticeCard(notice: StreamNotice, compact: Boolean, modifier: Modifier 
             notice.problem,
             working = notice.problem.healing,
             detail = notice.problem.hint,
+            compact = compact,
+            modifier = modifier
+        )
+        StreamNotice.Held -> NoticeCard(
+            PlaybackProblem.PAUSED.title,
+            PlaybackProblem.PAUSED,
+            working = false,
+            detail = "The channel waits for you here.",
             compact = compact,
             modifier = modifier
         )

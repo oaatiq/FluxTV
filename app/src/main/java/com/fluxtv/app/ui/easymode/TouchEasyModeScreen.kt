@@ -233,7 +233,10 @@ fun TouchEasyModeScreen(
     onPictureBounds: ((Rect) -> Unit)? = null
 ) {
     val player by vm.controller.activePlayer.collectAsStateWithLifecycle()
-    val pausedBySystem by vm.controller.pausedBySystem.collectAsStateWithLifecycle()
+    val pausedByAndroid by vm.controller.pausedBySystem.collectAsStateWithLifecycle()
+    val pausedByViewer by vm.controller.pausedByViewer.collectAsStateWithLifecycle()
+    // Paused either way, the phone shows the same Play button, and Play goes on from there.
+    val pausedBySystem = pausedByAndroid || pausedByViewer
     val surfaceGeneration by vm.surfaceGeneration.collectAsStateWithLifecycle()
     val guide by vm.guide.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
@@ -839,7 +842,7 @@ private fun SmallPictureOverlay(state: UiState, pausedBySystem: Boolean) {
         playback.showRecoveryPrompt -> playback.problem ?: PlaybackProblem.UNAVAILABLE
         notice is StreamNotice.Retrying -> notice.problem
         notice is StreamNotice.Picture -> notice.problem
-        notice == StreamNotice.Paused -> PlaybackProblem.PAUSED
+        notice == StreamNotice.Paused || notice == StreamNotice.Held -> PlaybackProblem.PAUSED
         else -> null
     }
     val working = notice == StreamNotice.Busy || notice is StreamNotice.Retrying ||
