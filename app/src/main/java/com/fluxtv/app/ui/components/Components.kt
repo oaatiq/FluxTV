@@ -2,10 +2,13 @@ package com.fluxtv.app.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,16 +48,19 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -426,6 +432,7 @@ fun FluxChip(
  * smaller and greyer after the name on the same line, so the row keeps its height and the name comes
  * first: when the line is too long, the programme is what gets cut short. [isCurrent]: the channel
  * playing, marked with ▶ before its number, where it takes none of the name's or programme's width.
+ * [onLongClick]: a long press on a touch screen, and OK held on a remote ([RemoteOk]).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -442,6 +449,9 @@ fun ChannelRow(
     programme: String? = null
 ) {
     var focused by remember { mutableStateOf(false) }
+    val remoteOk = remember { RemoteOk() }
+    val touch = LocalTouchUi.current
+    val holdMillis = LocalViewConfiguration.current.longPressTimeoutMillis
     val textColor = if (focused) OnAccent else FluxOnSurface
     val label = remember(name, programme, focused) {
         buildAnnotatedString {
@@ -457,9 +467,25 @@ fun ChannelRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) remoteOk.cancel()
+            }
+            .then(
+                // A second action under a held OK, on a remote: timed here, not by combinedClickable.
+                if (onLongClick != null && !touch) {
+                    Modifier.onPreviewKeyEvent { event -> remoteOk.onKey(event, holdMillis, onClick, onLongClick) }
+                } else {
+                    Modifier
+                }
+            )
             .clip(RoundedCornerShape(10.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(
+                interactionSource = remoteOk.interactions,
+                indication = LocalIndication.current,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .background(
                 when {
                     focused -> FluxAccent
@@ -503,6 +529,52 @@ fun ChannelRow(
         }
     }
 }
+
+/**
+ * OK on a remote, on a control with a second action under a held OK: let go at once, the click; held
+ * past the long-press time, the long click. Compose 1.7's combinedClickable knows a long press only
+ * from a touch screen, so a held OK was a click: "Hold OK: favorite" watched the channel instead.
+ * The pressed look combinedClickable gave a key press goes through [interactions], shared with it.
+ */
+private class RemoteOk {
+    val interactions = MutableInteractionSource()
+    private val press = OkPress()
+    private var shown: PressInteraction.Press? = null
+
+    fun onKey(event: KeyEvent, holdMillis: Long, onClick: () -> Unit, onLongClick: () -> Unit): Boolean {
+        if (event.key !in RemoteOkKeys) return false
+        val native = event.nativeKeyEvent
+        when (event.type) {
+            KeyEventType.KeyDown -> if (press.down(native.eventTime, native.repeatCount)) showPressed()
+            KeyEventType.KeyUp -> {
+                val release = press.up(native.eventTime, holdMillis)
+                shown?.let { interactions.tryEmit(PressInteraction.Release(it)) }
+                shown = null
+                when (release) {
+                    OkRelease.TAP -> onClick()
+                    OkRelease.HOLD -> onLongClick()
+                    null -> Unit
+                }
+            }
+        }
+        // Down, its repeats, and up: none of them reaches combinedClickable, which would click.
+        return true
+    }
+
+    /** The focus left in the middle of a press. */
+    fun cancel() {
+        press.cancel()
+        shown?.let { interactions.tryEmit(PressInteraction.Cancel(it)) }
+        shown = null
+    }
+
+    private fun showPressed() {
+        shown?.let { interactions.tryEmit(PressInteraction.Cancel(it)) }
+        shown = PressInteraction.Press(Offset.Zero).also { interactions.tryEmit(it) }
+    }
+}
+
+private val RemoteOkKeys = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.ButtonA)
 
 /**
  * One category in the channel list's left column: its name and channel count (none when not known,
