@@ -38,6 +38,7 @@ import com.fluxtv.app.playback.PlaybackPhase
 import com.fluxtv.app.playback.PlaybackStatus
 import com.fluxtv.app.playback.PlayerFactory
 import com.fluxtv.app.playback.streamRequestFor
+import com.fluxtv.app.ui.library.GridOrder
 import com.fluxtv.app.ui.library.LibraryModel
 import com.fluxtv.app.setup.AddStatus
 import com.fluxtv.app.setup.PhoneSetupServer
@@ -377,6 +378,7 @@ class AppViewModel(
                 container.playerController.setMaxVideoHeight(s.maxVideoHeight)
                 container.playerController.setUserAgent(s.effectiveUserAgent)
                 container.playerController.setEvenVolume(s.evenVolume)
+                library.setHiddenLanguages(s.hiddenLanguages)
             }
         }
         viewModelScope.launch {
@@ -1486,6 +1488,17 @@ class AppViewModel(
 
     fun setViewerSwitching(value: Boolean) {
         viewModelScope.launch { container.settingsRepository.setViewerSwitching(value) }
+    }
+
+    /** Movies and Series: the languages left out (see LanguageTags). */
+    fun setHiddenLanguages(languages: Set<String>) {
+        library.setHiddenLanguages(languages)
+        viewModelScope.launch { container.settingsRepository.setHiddenLanguages(languages) }
+    }
+
+    /** Movies and Series: the order of a category's posters (a GridOrder). */
+    fun setGridOrder(order: GridOrder) {
+        viewModelScope.launch { container.settingsRepository.setGridOrder(order.name) }
     }
 
     /** A programme guide link for a saved playlist; blank goes back to the ones the playlist names. */

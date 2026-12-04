@@ -139,6 +139,26 @@ class CatalogueStore(private val dir: File, private val clock: () -> Long = Syst
     fun saveSeries(login: XtreamLogin, seriesId: String, details: SeriesDetails) =
         writeJson(file(login, PAGE + "series", safeName(seriesId)), SeriesDetails.serializer(), details)
 
+    // ---- series with no episodes ----
+
+    /**
+     * The series of [login]'s account the provider was last seen to list no episodes for, learnt as
+     * their pages were read: marked on their posters, so that nobody waits for one to find it empty.
+     */
+    fun emptySeries(login: XtreamLogin): Set<String> =
+        read(file(login, LIST + "series", "no-episodes")) { input ->
+            val count = input.readInt()
+            if (count < 0 || count > MAX_EMPTY_SERIES) throw IOException("bad count")
+            HashSet<String>(count * 2).apply { repeat(count) { add(input.readUTF()) } }
+        }?.value.orEmpty()
+
+    fun saveEmptySeries(login: XtreamLogin, seriesIds: Set<String>) =
+        write(file(login, LIST + "series", "no-episodes")) { out ->
+            val ids = seriesIds.take(MAX_EMPTY_SERIES)
+            out.writeInt(ids.size)
+            ids.forEach(out::writeUTF)
+        }
+
     // ---- keeping it small ----
 
     /**
@@ -255,6 +275,7 @@ class CatalogueStore(private val dir: File, private val clock: () -> Long = Syst
         private const val PROGRESS_EVERY = 250
         private const val MAX_ITEMS = 2_000_000
         private const val MAX_JSON = 64 * 1024 * 1024
+        private const val MAX_EMPTY_SERIES = 20_000
 
         const val MAX_PAGES = 600
         const val MAX_LISTS = 400

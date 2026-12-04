@@ -370,6 +370,19 @@ class CatalogueIndexTest {
         assertEquals(emptyList<File>(), dir.listFiles()!!.toList())
     }
 
+    @Test
+    fun seriesWithNoEpisodesAreKeptForEachAccount() {
+        val account = login()
+        assertEquals(emptySet<String>(), store.emptySeries(account))
+        store.saveEmptySeries(account, setOf("101", "abc/def"))
+        val again = CatalogueStore(folder.root.resolve("catalogue")) { now }
+        assertEquals(setOf("101", "abc/def"), again.emptySeries(account))
+        val otherAccount = XtreamLogin.fromParts(server.url("/").toString(), "someone", PASSWORD)!!
+        assertEquals(emptySet<String>(), again.emptySeries(otherAccount))
+        store.saveEmptySeries(account, emptySet())
+        assertEquals(emptySet<String>(), store.emptySeries(account))
+    }
+
     private companion object {
         const val USER = "viewer"
         const val PASSWORD = "s3cret"

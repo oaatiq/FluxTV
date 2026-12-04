@@ -587,7 +587,15 @@ implementation.
   healing behind its error screen, every 30 s (60 s for 403/429/458/509) and on the network's
   return, for as long as it is on screen (`healsFrom`, `healRoundMs`); a stall says why after 8 s
   and is reconnected once it has filled no further for 28 s (`stuckAfter`); a lost network is said
-  at the top right while the buffer plays.
+  at the top right while the buffer plays. On a TV the grid shows two whole rows (`TvPosterGrid`),
+  scrolls a row at a time (`RowScroll`) and pages two rows on CH+ CH− (`pageJumpTarget`); a
+  category can be sorted (`GridOrder`). A name's language label is a badge (`LanguageTags`), and
+  the languages turned off in **Languages** leave out their categories, films, series and search
+  results (`hiddenLanguages`). The keyboard's Search key focuses the first result; Back from a search
+  returns the focus where it began. Continue watching: OK plays on (`LibraryModel.resumeWatched`),
+  hold OK opens the page. Series found with no episodes are kept per account
+  (`CatalogueStore.emptySeries`) and marked. Episode rows leave out what repeats the series' name
+  and number (`EpisodeTitles`).
 - **REQ-REC-001..005** — Detect→Recover→Inform; bounded backoff; success returns silently; once
   exhausted, a calm *Reconnecting…* screen made to be understood without reading
   (`ReconnectingScreen`): the channel's logo and number, slowly moving dots, one word, and nothing

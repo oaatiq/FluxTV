@@ -8,6 +8,7 @@ import com.fluxtv.app.data.xtream.CallCanceller
 import com.fluxtv.app.data.xtream.CatalogueIndex
 import com.fluxtv.app.data.xtream.CatalogueStore
 import com.fluxtv.app.data.xtream.Episode
+import com.fluxtv.app.data.xtream.LanguageTags
 import com.fluxtv.app.data.xtream.LibraryCategory
 import com.fluxtv.app.data.xtream.LibraryItem
 import com.fluxtv.app.data.xtream.LibraryKind
@@ -186,6 +187,22 @@ class LibraryModel(
     /** How far each film and episode was watched, for the bars, Resume and Continue watching. */
     val watched: StateFlow<List<WatchEntry>> get() = progress.entries
 
+    /**
+     * The series of this account the provider was seen to list no episodes for, as their pages were
+     * read (the page of the poster the remote rests on is read ahead, [prefetch]): marked on their
+     * posters. One used to be found empty only on its page, after waiting 8 to 10 seconds for it.
+     */
+    private val _emptySeries = MutableStateFlow<Set<String>>(emptySet())
+    val emptySeries: StateFlow<Set<String>> = _emptySeries.asStateFlow()
+    private var emptySeriesSave: Job? = null
+
+    /** The languages left out (Settings), which a search leaves out too: see [LanguageTags]. */
+    private var hiddenLanguages: Set<String> = emptySet()
+
+    /** A series to play on as soon as its page is read: OK on its Continue watching card ([resumeWatched]). */
+    private var resumeSeriesId: String? = null
+    private var resumeJob: Job? = null
+
     private var login: XtreamLogin? = null
     private var userAgent: String = ""
     private var categoriesJob: Job? = null
@@ -222,6 +239,13 @@ class LibraryModel(
             indexFailedAt.clear()
             indexBuilds.values.forEach { it.cancel() }
             indexBuilds.clear()
+            _emptySeries.value = emptySet()
+            store?.let { store ->
+                scope.launch {
+                    val empty = withContext(Dispatchers.IO) { store.emptySeries(login) }
+                    if (this@LibraryModel.login?.sameAccount(login) == true) _emptySeries.update { it + empty }
+                }
+            }
         }
         this.login = login
         this.userAgent = userAgent
@@ -237,7 +261,8 @@ class LibraryModel(
 
     /** Leaving Movies or Series: nothing goes on loading. */
     fun close() {
-        listOf(categoriesJob, itemsJob, searchJob, detailJob, prefetchJob, updatedJob).forEach { it?.cancel() }
+        listOf(categoriesJob, itemsJob, searchJob, detailJob, prefetchJob, updatedJob, resumeJob).forEach { it?.cancel() }
+        resumeSeriesId = null
         indexBuilds.values.forEach { it.cancel() }
         indexBuilds.clear()
         detailReads.values.forEach { it.cancel() }
@@ -266,6 +291,7 @@ class LibraryModel(
             st.playing != null -> closePlayer()
             st.detail != null -> {
                 detailJob?.cancel()
+                resumeSeriesId = null
                 _state.update { it.copy(detail = null) }
             }
             st.query.isNotEmpty() || st.results != null -> setQuery("")
@@ -322,7 +348,7 @@ class LibraryModel(
                         _state.update { it.copy(categories = Load.Done(result.value)) }
                         val shown = _state.value.categoryKey
                         if (shown != CONTINUE_KEY && result.value.none { it.id == shown }) {
-                            selectCategory(result.value.firstOrNull()?.id ?: CONTINUE_KEY)
+                            selectCategory(firstShown(result.value)?.id ?: CONTINUE_KEY)
                         }
                     }
                 }
@@ -344,8 +370,12 @@ class LibraryModel(
         val st = _state.value
         if (st.kind != kind) return
         val resume = WatchRules.continueWatching(progress.entries.value, st.playlistId.orEmpty(), kind).isNotEmpty()
-        selectCategory(if (resume) CONTINUE_KEY else categories.firstOrNull()?.id ?: CONTINUE_KEY)
+        selectCategory(if (resume) CONTINUE_KEY else firstShown(categories)?.id ?: CONTINUE_KEY)
     }
+
+    /** The first of [categories] not in a hidden language. */
+    private fun firstShown(categories: List<LibraryCategory>): LibraryCategory? =
+        categories.firstOrNull { !LanguageTags.isHidden(it.name, hiddenLanguages) }
 
     /**
      * Shows what [key] holds: from memory when it was read a moment ago; else what was kept of it from
@@ -450,6 +480,27 @@ class LibraryModel(
         }
     }
 
+    /**
+     * The languages to leave out: a search shown is made again without them. Categories and what they
+     * hold are left out where they are shown ([LanguageTags.isHidden]).
+     */
+    fun setHiddenLanguages(languages: Set<String>) {
+        if (languages == hiddenLanguages) return
+        hiddenLanguages = languages
+        val st = _state.value
+        if (st.results != null) submitQuery()
+        // The category shown just went: the first one left takes its place.
+        val categories = (st.categories as? Load.Done)?.value
+        val shown = categories?.firstOrNull { it.id == st.categoryKey }
+        if (categories != null && shown != null && LanguageTags.isHidden(shown.name, languages)) {
+            selectCategory(firstShown(categories)?.id ?: CONTINUE_KEY)
+        }
+    }
+
+    /** [items] without those in a hidden language. */
+    private fun visible(items: List<LibraryItem>): List<LibraryItem> =
+        if (hiddenLanguages.isEmpty()) items else items.filterNot { LanguageTags.isHidden(it.name, hiddenLanguages) }
+
     /** Searches at once (the keyboard's Search key). */
     fun submitQuery() {
         val query = _state.value.query
@@ -466,7 +517,7 @@ class LibraryModel(
         if (indexes[kind] == null) _state.update { it.copy(results = Load.Loading) }
         val indexed = searchIndex(account, kind, query)
         if (indexed != null) {
-            if (_state.value.query == query && _state.value.kind == kind) _state.update { it.copy(results = Load.Done(indexed)) }
+            if (_state.value.query == query && _state.value.kind == kind) _state.update { it.copy(results = Load.Done(visible(indexed))) }
             return
         }
         _state.update { it.copy(results = Load.Loading) }
@@ -485,7 +536,7 @@ class LibraryModel(
         _state.update {
             it.copy(
                 results = when (result) {
-                    is LibraryResult.Ok -> Load.Done(result.value)
+                    is LibraryResult.Ok -> Load.Done(visible(result.value))
                     is LibraryResult.Failed -> {
                         log("Could not search the ${noun(kind)}: ${result.reason}")
                         Load.Failed(describe(result.problem, kind))
@@ -517,7 +568,12 @@ class LibraryModel(
             }
         }
         if (index == null) return null
-        val found = withContext(Dispatchers.Default) { index.search(query) }
+        // With languages left out, more are looked for, so that as many are left to show.
+        val hidden = hiddenLanguages
+        val limit = if (hidden.isEmpty()) XtreamLibrary.SEARCH_LIMIT else XtreamLibrary.SEARCH_LIMIT * 3
+        val found = withContext(Dispatchers.Default) {
+            index.search(query, limit)?.filterNot { LanguageTags.isHidden(it.name, hidden) }?.take(XtreamLibrary.SEARCH_LIMIT)
+        }
         if (found == null && indexes[kind] === index) indexes.remove(kind)
         return found
     }
@@ -587,6 +643,8 @@ class LibraryModel(
     fun openItem(item: LibraryItem, focusEpisodeId: String? = null) {
         val account = login ?: return
         detailJob?.cancel()
+        resumeJob?.cancel()
+        resumeSeriesId = null
         val inMemory = savedInMemory(item)
         when (item.kind) {
             LibraryKind.MOVIES -> _state.update {
@@ -658,6 +716,14 @@ class LibraryModel(
                 null -> st
             }
         }
+        // Opened from Continue watching with OK: plays on, now that its episodes are known.
+        val details = (result as? LibraryResult.Ok)?.value as? SeriesDetails
+        if (item.kind == LibraryKind.SERIES && item.id == resumeSeriesId && details != null) {
+            resumeSeriesId = null
+            if (_state.value.detail?.item?.id == item.id && _state.value.playing == null) {
+                nextEpisode(item.id, details, focusEpisodeId)?.let { playEpisode(item, details, it) }
+            }
+        }
     }
 
     /**
@@ -699,7 +765,10 @@ class LibraryModel(
         val saved: Saved<Any>? = withContext(Dispatchers.IO) {
             if (item.kind == LibraryKind.MOVIES) store.movie(account, item.id) else store.series(account, item.id)
         }
-        if (saved != null && login?.sameAccount(account) == true) cache.put(fullKey(detailKey(item)), saved, now())
+        if (saved != null && login?.sameAccount(account) == true) {
+            cache.put(fullKey(detailKey(item)), saved, now())
+            (saved.value as? SeriesDetails)?.let { noteEpisodes(account, item.id, it) }
+        }
         return saved
     }
 
@@ -743,6 +812,7 @@ class LibraryModel(
                                 }
                             }
                         }
+                        if (value is SeriesDetails) noteEpisodes(account, item.id, value)
                     }
                     saved
                 }
@@ -757,6 +827,53 @@ class LibraryModel(
     /** Opens what a Continue watching card stands for: the film's page, or the series on its next episode. */
     fun openWatched(entry: WatchEntry) {
         openItem(watchedItem(entry) ?: return, if (entry.isEpisode) entry.id else null)
+    }
+
+    /**
+     * OK on a Continue watching card: plays on at once, a film from where it was stopped, a series from
+     * the episode to watch next (the one stopped in, or the one after it once finished). It used to open
+     * the page, where a second OK played. A series whose page is not kept on the box opens on its page,
+     * and plays as soon as the page is read. Holding OK opens the page ([openWatched]).
+     */
+    fun resumeWatched(entry: WatchEntry) {
+        val account = login ?: return
+        val item = watchedItem(entry) ?: return
+        if (!entry.isEpisode) {
+            playMovie(item, null, fromStart = false)
+            return
+        }
+        resumeJob?.cancel()
+        resumeJob = scope.launch {
+            val details = savedDetails(account, item)?.value as? SeriesDetails
+            val next = details?.let { nextEpisode(item.id, it, entry.id) }
+            if (details != null && next != null) {
+                playEpisode(item, details, next)
+            } else {
+                // Ends here: the page takes over (openItem stops a resume still waiting).
+                resumeJob = null
+                openItem(item, entry.id)
+                resumeSeriesId = item.id
+            }
+        }
+    }
+
+    /**
+     * What a series' page just said about its episodes: whether the provider lists none, kept for its
+     * poster's mark ([emptySeries]) and on the box. Saved a moment later, once for several.
+     */
+    private fun noteEpisodes(account: XtreamLogin, seriesId: String, details: SeriesDetails) {
+        if (login?.sameAccount(account) != true) return
+        val before = _emptySeries.value
+        val after = if (details.seasons.isEmpty()) before + seriesId else before - seriesId
+        if (after.size == before.size) return
+        _emptySeries.value = after
+        val store = store ?: return
+        emptySeriesSave?.cancel()
+        emptySeriesSave = scope.launch {
+            delay(EMPTY_SERIES_SAVE_MS)
+            val ids = _emptySeries.value
+            withContext(Dispatchers.IO) { store.saveEmptySeries(account, ids) }
+        }
     }
 
     private fun watchedItem(entry: WatchEntry): LibraryItem? {
@@ -823,7 +940,7 @@ class LibraryModel(
                 id = e.id,
                 url = account.episodeUrl(e.id, e.extension),
                 title = name,
-                subtitle = "S${e.season} E${e.number} · ${e.title}",
+                subtitle = "S${e.season} E${e.number}" + (EpisodeTitles.shown(e.title, name, e.number)?.let { " · $it" } ?: ""),
                 posterUrl = series.posterUrl ?: details.posterUrl,
                 extension = e.extension,
                 seriesId = series.id,
@@ -1033,6 +1150,9 @@ class LibraryModel(
 
         /** A page read less long ago is not read again; an older one shows at once and is read again. */
         const val DETAILS_FRESH_MS = 6 * 60 * 60 * 1000L
+
+        /** How long a series found to have no episodes waits before the list of them is saved, for the next ones. */
+        private const val EMPTY_SERIES_SAVE_MS = 2_000L
 
         /** Enough for any season and a few after it, without a soap's thousands of episodes at once. */
         private const val MAX_QUEUE = 200

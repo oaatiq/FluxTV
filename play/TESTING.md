@@ -93,11 +93,18 @@ Tick what works, and note what does not (see section 5).
 press ◀ until the left edge, then ▼ to **Movies**)
 
 - [ ] Browse the categories and posters; search for a film by name.
+- [ ] TV: two rows of posters; ▼ moves a row, **CH+ CH−** two rows. **Order** above the posters
+      (▲ from the first row) sorts them: newest first, A–Z, by year, top rated.
+- [ ] **Languages** at the top: turn one off; its categories and films leave the lists and search.
+      Turn it back on.
+- [ ] TV: type a name, then the keyboard's Search key: the first poster found gets the focus.
+      **Back**: you are back where you started the search.
 - [ ] Open a film: its page, then **Play**.
 - [ ] While it plays: any arrow or OK shows the controls; pause, the time bar (◀ ▶ on it), 10 s
       back and 30 s forward, sound and subtitles. They hide by themselves after 5 s.
 - [ ] Watch a minute, press **Back**: the film's page now offers **Resume from …**, and the film is
-      under **Continue watching**.
+      under **Continue watching**, where OK plays it on and holding OK (a long press on a phone)
+      opens its page.
 - [ ] The film under **Test cases** (*… HLS behind .mp4*) should play too.
 
 **Series** (the **Series** chip, or **Series** under Movies on the TV)
@@ -106,6 +113,9 @@ press ◀ until the left edge, then ▼ to **Movies**)
 - [ ] Play an episode; let it end (or skip to near its end): in the last 15 s a card says which
       episode is next and counts down, then the next one starts by itself.
 - [ ] Back to the series: it shows how far each episode was watched, and offers the next one.
+- [ ] Episodes are named without the series' name or S01E02 repeated (*Episode 2* when the provider
+      gives no other name).
+- [ ] Under **Continue watching**, OK plays the next episode at once; holding OK opens the series.
 
 **Back to live TV**
 

@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fluxtv.app.ui.theme.FluxAccent
@@ -513,6 +514,10 @@ fun CategoryRow(
     count: Int?,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    /** The language label the provider put before the name ("FR"), shown small before it. */
+    badge: String? = null,
+    /** A long name goes on to a second line rather than being cut, where the list has room for it. */
+    maxLines: Int = 1,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -533,10 +538,14 @@ fun CategoryRow(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (badge != null) {
+            TagBadge(badge, onAccent = focused)
+            Spacer(Modifier.width(8.dp))
+        }
         BasicText(
             name,
             modifier = Modifier.weight(1f),
-            maxLines = 1,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(
                 color = textColor,
@@ -552,6 +561,24 @@ fun CategoryRow(
             )
         }
     }
+}
+
+/**
+ * A provider's language label ("FR", "MULTI", "AR 4K") as a small badge, before a name or over a
+ * poster. [onAccent]: on the accent fill of a focused row.
+ */
+@Composable
+fun TagBadge(text: String, modifier: Modifier = Modifier, fontSize: TextUnit = 13.sp, onAccent: Boolean = false) {
+    BasicText(
+        text,
+        modifier = modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(if (onAccent) Color(0x2600131C) else Color(0xD90B1220))
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+        maxLines = 1,
+        softWrap = false,
+        style = TextStyle(color = if (onAccent) OnAccent else FluxOnSurface, fontSize = fontSize, fontWeight = FontWeight.Bold)
+    )
 }
 
 @Composable

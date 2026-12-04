@@ -685,6 +685,25 @@ playlist that is an account (signed in, or a `get.php` link) has them.
   series of the one picked as posters, and **Continue watching** first once something has been
   started. The search field goes through the whole catalogue, ignoring case and accents. Movies and
   Series switch with one press at the top; Back returns to live TV.
+- **Posters on a TV.** Two rows show whole, as many posters across as the screen holds (five on a
+  1280×720 TV), each with one line of title; the line under the grid gives the whole title, its
+  year and rating, and what the keys do. ▲ ▼ move a row at a time, **CH+ CH−** (Page up, Page down)
+  two rows; ▶ from the categories goes to the top row's first poster. The categories' column is
+  wider, and a long name goes on to a second line rather than being cut.
+- **Order.** Above a category's posters (▲ from its first row on a TV): the provider's order,
+  newest first, A–Z, by year or top rated, the next one at each press; kept for next time.
+- **Languages.** The label a provider starts a name with (*|FR|*, *|MULTI|*, *[EN]*) shows as a
+  small badge on the poster instead of in its title, and not at all in a category with the same
+  label. **Languages**, at the top (the first chip on a phone), lists the languages the categories
+  have, with how many each: one turned off leaves out its categories, films and series, in the
+  lists and in search, so a film the provider has in five languages shows once or twice.
+- **Search on a TV.** The keyboard's Search key moves to the first poster found; Back clears the
+  search and goes back to the poster, or the category, it was started from.
+- **Continue watching.** OK plays on at once, a film from where it was stopped, a series from the
+  episode to watch next; holding OK opens its page (on a phone: a tap, and a long press).
+- **Series with no episodes.** A series whose page the provider gives without an episode, found as
+  the page is read (also when it is read ahead, the remote resting on its poster), is dimmed and
+  marked *No episodes*, then and the next times.
 - **One category at a time.** A large account lists tens of thousands of films, tens of megabytes
   at once, too slow over a weak line and too large for some TV boxes. So a category is read when it
   is opened and kept for three hours; a search reads the whole list as it arrives, keeping only what
@@ -712,7 +731,9 @@ playlist that is an account (signed in, or a `get.php` link) has them.
   **Remove from Continue watching** takes it off that list.
 - **A series' page**: its seasons, and each season's episodes, with how much of each was watched.
   It opens on the episode to watch next: the one stopped in, or the one after the last finished.
-  An episode plays on into the next, across seasons.
+  An episode plays on into the next, across seasons. Episodes go by their own names, without the
+  series' name, the S01E03 or the file name a provider repeats in them: *Episode 3* when nothing
+  else is left.
 - **The player** has FluxTV's own controls, large and named as the rest of the TV's screens, for
   the remote and for touch: any arrow or OK shows them, on **Play/Pause**; the time bar with the time
   gone and the length in large figures (◀ ▶ on it move 10 s at a time, and the film goes there

@@ -1,12 +1,20 @@
 package com.fluxtv.app.ui.library
 
+import android.os.SystemClock
+import android.view.ViewConfiguration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,9 +32,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -38,23 +47,36 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -65,12 +87,14 @@ import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -82,22 +106,27 @@ import coil.request.ImageRequest
 import com.fluxtv.app.data.library.WatchEntry
 import com.fluxtv.app.data.library.WatchRules
 import com.fluxtv.app.data.xtream.Episode
+import com.fluxtv.app.data.xtream.LanguageTags
 import com.fluxtv.app.data.xtream.LibraryCategory
 import com.fluxtv.app.data.xtream.LibraryItem
 import com.fluxtv.app.data.xtream.LibraryKind
 import com.fluxtv.app.data.xtream.MovieDetails
 import com.fluxtv.app.data.xtream.SeriesDetails
+import com.fluxtv.app.data.xtream.TaggedName
 import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.UiState
 import com.fluxtv.app.ui.components.ButtonRow
 import com.fluxtv.app.ui.components.CategoryRow
 import com.fluxtv.app.ui.components.FluxButton
 import com.fluxtv.app.ui.components.FluxChip
+import com.fluxtv.app.ui.components.FluxToggleRow
 import com.fluxtv.app.ui.components.NetworkImage
+import com.fluxtv.app.ui.components.TagBadge
 import com.fluxtv.app.ui.components.TouchBackButton
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.easymode.InstantScroll
 import com.fluxtv.app.ui.easymode.WaitingDots
+import com.fluxtv.app.ui.easymode.withoutSharedStart
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
@@ -105,9 +134,14 @@ import com.fluxtv.app.ui.theme.FluxOnSurface
 import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.LocalTouchUi
-import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.max
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** How long the remote rests on a category before the grid shows it, as the channel list previews. */
 private const val PREVIEW_DELAY_MS = 300L
@@ -116,6 +150,13 @@ private const val PREVIEW_DELAY_MS = 300L
 private const val PREFETCH_DELAY_MS = 400L
 
 private val OnAccent = Color(0xFF00131C)
+
+/** The TV grid's title under each poster: one line, the focused card's whole title being in the line below the grid. */
+private val TV_TITLE_SIZE = 17.sp
+private val TV_TITLE_GAP = 4.dp
+private val TV_ROW_GAP = 14.dp
+private val TV_COLUMN_GAP = 14.dp
+private val TV_GRID_PADDING = 8.dp
 
 /**
  * Movies and Series: the provider's films and series in a poster grid by category, with Continue
@@ -134,6 +175,11 @@ fun LibraryScreen(state: UiState, vm: AppViewModel, onFullscreen: (Boolean) -> U
     val detail = lib.detail
     // The grid's place, kept while a page or the player is over it (per Movies or Series).
     val memory = remember(lib.kind) { BrowseMemory() }
+    val hiddenLanguages = state.settings.hiddenLanguages
+    val gridOrder = state.settings.gridOrder
+    val prefs = remember(hiddenLanguages, gridOrder) {
+        BrowsePrefs(hiddenLanguages, GridOrder.named(gridOrder), vm::setHiddenLanguages, vm::setGridOrder)
+    }
     when {
         playing != null -> VodPlayer(
             request = playing,
@@ -147,9 +193,17 @@ fun LibraryScreen(state: UiState, vm: AppViewModel, onFullscreen: (Boolean) -> U
         )
         detail is LibraryDetail.Movie -> MoviePage(detail, model, watched, lib.playlistId.orEmpty(), onBack = vm::libraryBack)
         detail is LibraryDetail.Series -> SeriesPage(detail, model, watched, lib.playlistId.orEmpty(), onBack = vm::libraryBack)
-        else -> Browse(lib, model, watched, memory, onBack = vm::libraryBack)
+        else -> Browse(lib, model, watched, memory, prefs, onBack = vm::libraryBack)
     }
 }
+
+/** What the viewer chose for the grid, kept in the settings: languages left out, and the posters' order. */
+private class BrowsePrefs(
+    val hiddenLanguages: Set<String>,
+    val order: GridOrder,
+    val setHiddenLanguages: (Set<String>) -> Unit,
+    val setOrder: (GridOrder) -> Unit
+)
 
 /**
  * What the grid keeps while a film's or a series' page, or the player, is over it: where it was
@@ -163,7 +217,17 @@ private class BrowseMemory {
     var listKey: String? = null
     var openedKey: String? = null
     var focusedOnce = false
+
+    /** The card the focus was on last in the grid, or null when it was on the categories. */
+    var lastCardKey: String? = null
+    /** Where the category's grid was when a search took its place: back there once it is cleared. */
+    var beforeSearch: BeforeSearch? = null
+
+    /** The list of languages was just closed: the focus goes back to its button. */
+    var refocusLanguages = false
 }
+
+private class BeforeSearch(val listKey: String?, val cardKey: String?, val index: Int, val offset: Int)
 
 // =====================================================================================================
 // The grid
@@ -172,36 +236,60 @@ private class BrowseMemory {
 /** A card of the grid: a film or series of the provider's, or one from Continue watching. */
 private class Card(
     val key: String,
+    /** A series' id, for the mark of one with no episodes; null for a film. */
+    val seriesId: String?,
+    /** Under the poster: without the language label, and without the start a category's names share. */
     val title: String,
+    /** The whole name without its label, for the line under the TV grid. */
+    val fullTitle: String,
+    /** The language label, when the heading above the grid does not already say it. */
+    val badge: String?,
     val posterUrl: String?,
     val caption: String?,
     val progress: Float?,
     /** Reads its page ahead, the remote resting on it ([LibraryModel.prefetch]). */
     val prefetch: () -> Unit,
-    val open: () -> Unit
+    val open: () -> Unit,
+    /** Holding OK (a long press): Continue watching's way to the page rather than playing on. */
+    val hold: (() -> Unit)? = null,
+    /** What holding OK opens, for the hint under the grid. */
+    val holdLabel: String? = null
 )
 
 @Composable
-private fun Browse(lib: LibraryUiState, model: LibraryModel, watched: List<WatchEntry>, memory: BrowseMemory, onBack: () -> Unit) {
+private fun Browse(lib: LibraryUiState, model: LibraryModel, watched: List<WatchEntry>, memory: BrowseMemory, prefs: BrowsePrefs, onBack: () -> Unit) {
     val touch = LocalTouchUi.current
     val kind = lib.kind
-    val categories = (lib.categories as? Load.Done)?.value.orEmpty()
+    val hidden = prefs.hiddenLanguages
+    val allCategories = (lib.categories as? Load.Done)?.value.orEmpty()
+    val categories = remember(allCategories, hidden) { allCategories.filterNot { LanguageTags.isHidden(it.name, hidden) } }
     val continueEntries = remember(watched, lib.playlistId, kind) {
         WatchRules.continueWatching(watched, lib.playlistId.orEmpty(), kind)
     }
     val entries = remember(categories, continueEntries.size) {
         buildList {
-            if (continueEntries.isNotEmpty()) add(CategoryEntry(CONTINUE_KEY, "Continue watching", continueEntries.size))
-            categories.forEach { add(CategoryEntry(it.id, it.name, null)) }
+            if (continueEntries.isNotEmpty()) add(CategoryEntry(CONTINUE_KEY, "Continue watching", null, continueEntries.size))
+            categories.forEach {
+                val name = LanguageTags.split(it.name)
+                add(CategoryEntry(it.id, name.rest, name.tag?.let(LanguageTags::badge), null))
+            }
         }
+    }
+    // The languages there are to hide, the most used first, and those hidden already.
+    val languages = remember(allCategories, hidden) {
+        val found = LanguageTags.languagesIn(allCategories.map { it.name })
+        found + hidden.filter { code -> found.none { it.first == code } }.sorted().map { it to 0 }
     }
     val searching = lib.results != null
     val shownKey = lib.categoryKey
-    val title = when {
-        searching -> "Results for “${lib.query.trim()}”"
-        shownKey == CONTINUE_KEY -> "Continue watching"
-        else -> categories.firstOrNull { it.id == shownKey }?.name ?: LibraryModel.noun(kind).replaceFirstChar { it.uppercase() }
+    val shownCategory = categories.firstOrNull { it.id == shownKey }
+    val heading = when {
+        searching -> TaggedName(null, "Results for “${lib.query.trim()}”")
+        shownKey == CONTINUE_KEY -> TaggedName(null, "Continue watching")
+        shownCategory != null -> LanguageTags.split(shownCategory.name)
+        else -> TaggedName(null, LibraryModel.noun(kind).replaceFirstChar { it.uppercase() })
     }
+    val order = prefs.order
 
     // How far each film was watched, looked up once per change rather than once per card.
     val movieProgress = remember(watched, lib.playlistId) {
@@ -209,30 +297,56 @@ private fun Browse(lib: LibraryUiState, model: LibraryModel, watched: List<Watch
     }
     // What the grid shows: search results, Continue watching, or the category. A category can hold
     // thousands; its cards are made once when it changes, not again at every redraw of the screen.
-    val load: Load<List<Card>> = remember(searching, lib.results, shownKey, continueEntries, lib.categories, lib.items, movieProgress) {
+    val load: Load<List<Card>> = remember(searching, lib.results, shownKey, continueEntries, lib.categories, lib.items, movieProgress, hidden, order, heading) {
         when {
-            searching -> lib.results!!.mapCards { items -> items.map { cardOf(it, movieProgress, model) } }
+            searching -> lib.results!!.mapCards { items -> cardsOf(items, null, movieProgress, model) }
             shownKey == CONTINUE_KEY -> Load.Done(continueEntries.map { cardOf(it, model) })
             lib.categories is Load.Failed -> lib.categories
-            else -> lib.items.mapCards { items -> items.map { cardOf(it, movieProgress, model) } }
+            else -> lib.items.mapCards { items ->
+                cardsOf(order.sort(items.filterNot { LanguageTags.isHidden(it.name, hidden) }), heading, movieProgress, model)
+            }
         }
     }
+    val emptySeries = model.emptySeries.collectAsStateWithLifecycle()
 
-    val listKey = "${lib.kind}|${lib.results != null}|${lib.query.trim()}|$shownKey"
+    val listKey = "${lib.kind}|${lib.results != null}|${lib.query.trim()}|$shownKey|$order"
     // The first search of an account waits for its whole list to be read, once: say so, and how far.
     val loadingText = lib.indexing[kind]?.takeIf { searching }?.let { count ->
         "Reading the whole list of ${LibraryModel.noun(kind)} for search, once" + (if (count > 0) ": $count so far…" else "…")
     } ?: "Loading…"
+    // The order applies to a category, not to what a search found (best first) or Continue watching.
+    val orderShown = !searching && shownKey != CONTINUE_KEY && shownKey != null
+    var languagesOpen by remember { mutableStateOf(false) }
+    if (languagesOpen) {
+        // In the grid's place rather than over it, where the remote's arrows would reach what is behind.
+        LanguagesPanel(languages, hidden, prefs.setHiddenLanguages) {
+            languagesOpen = false
+            memory.refocusLanguages = true
+        }
+        return
+    }
+    val view = BrowseView(entries, heading, load, listKey, loadingText, orderShown, emptySeries)
     if (touch) {
-        TouchBrowse(lib, model, entries, title, load, memory, listKey, loadingText, onBack)
+        TouchBrowse(lib, model, view, memory, prefs, { languagesOpen = true }, onBack)
     } else {
         // The grid and lists jump to the focused card, as the channel list does: an animated scroll
         // trails behind the remote on a slow TV box.
-        InstantScroll { TvBrowse(lib, model, entries, title, load, memory, listKey, loadingText) }
+        InstantScroll { TvBrowse(lib, model, view, memory, prefs) { languagesOpen = true } }
     }
 }
 
-private class CategoryEntry(val key: String, val name: String, val count: Int?)
+/** What [Browse] works out for the TV's and the phone's layouts alike. */
+private class BrowseView(
+    val entries: List<CategoryEntry>,
+    val heading: TaggedName,
+    val load: Load<List<Card>>,
+    val listKey: String,
+    val loadingText: String,
+    val orderShown: Boolean,
+    val emptySeries: State<Set<String>>
+)
+
+private class CategoryEntry(val key: String, val name: String, val badge: String?, val count: Int?)
 
 private inline fun <T> Load<T>.mapCards(f: (T) -> List<Card>): Load<List<Card>> = when (this) {
     is Load.Done -> Load.Done(f(value))
@@ -240,39 +354,92 @@ private inline fun <T> Load<T>.mapCards(f: (T) -> List<Card>): Load<List<Card>> 
     Load.Loading -> Load.Loading
 }
 
-private fun cardOf(item: LibraryItem, movieProgress: Map<String, WatchEntry>, model: LibraryModel): Card {
+/**
+ * The cards of [items]. Under a category's [heading], the language label the heading already says is
+ * not repeated on each poster, and the start all its names share with the heading goes, as in the
+ * channel list ([withoutSharedStart]): "WWE Raw" and "WWE SmackDown" under "WWE" are "Raw" and "SmackDown".
+ */
+private fun cardsOf(items: List<LibraryItem>, heading: TaggedName?, movieProgress: Map<String, WatchEntry>, model: LibraryModel): List<Card> {
+    val names = items.map { LanguageTags.split(it.name) }
+    val rests = names.map { it.rest }
+    val titles = if (heading == null) rests else withoutSharedStart(rests, heading.rest)
+    return items.mapIndexed { i, item -> cardOf(item, names[i], titles[i], heading?.tag, movieProgress, model) }
+}
+
+private fun cardOf(
+    item: LibraryItem,
+    name: TaggedName,
+    title: String,
+    headingTag: String?,
+    movieProgress: Map<String, WatchEntry>,
+    model: LibraryModel
+): Card {
     val entry = if (item.kind == LibraryKind.MOVIES) movieProgress[item.id] else null
     val caption = listOfNotNull(item.year?.toString(), item.rating?.let { "★ " + String.format(Locale.ROOT, "%.1f", it) })
         .joinToString("  ·  ").ifEmpty { null }
-    return Card("${item.kind}|${item.id}", item.name, item.posterUrl, caption, WatchRules.fraction(entry), { model.prefetch(item) }) {
-        model.openItem(item)
-    }
+    val badge = name.tag?.takeUnless { headingTag != null && it.equals(headingTag, ignoreCase = true) }?.let(LanguageTags::badge)
+    return Card(
+        key = "${item.kind}|${item.id}",
+        seriesId = item.id.takeIf { item.kind == LibraryKind.SERIES },
+        title = title,
+        fullTitle = name.rest,
+        badge = badge,
+        posterUrl = item.posterUrl,
+        caption = caption,
+        progress = WatchRules.fraction(entry),
+        prefetch = { model.prefetch(item) },
+        open = { model.openItem(item) }
+    )
 }
 
+/** A Continue watching card: OK plays on, holding OK opens the page. */
 private fun cardOf(entry: WatchEntry, model: LibraryModel): Card {
-    val caption = if (entry.isEpisode) "S${entry.season ?: 1} E${entry.episode ?: 0}" + (entry.episodeTitle?.let { " · $it" } ?: "")
-    else formatClock(entry.positionMs).let { "Stopped at $it" }
-    return Card("w|${entry.kind}|${entry.id}", entry.title, entry.posterUrl, caption, WatchRules.fraction(entry), { model.prefetchWatched(entry) }) {
-        model.openWatched(entry)
+    val name = LanguageTags.split(entry.title)
+    val caption = if (entry.isEpisode) {
+        val episodeName = entry.episodeTitle?.let { EpisodeTitles.shown(it, entry.title, entry.episode ?: 0) }
+        "S${entry.season ?: 1} E${entry.episode ?: 0}" + (episodeName?.let { " · $it" } ?: "")
+    } else {
+        "Stopped at ${formatClock(entry.positionMs)}"
     }
+    return Card(
+        key = "w|${entry.kind}|${entry.id}",
+        seriesId = entry.seriesId.takeIf { entry.isEpisode },
+        title = name.rest,
+        fullTitle = name.rest,
+        badge = name.tag?.let(LanguageTags::badge),
+        posterUrl = entry.posterUrl,
+        caption = caption,
+        progress = WatchRules.fraction(entry),
+        prefetch = { model.prefetchWatched(entry) },
+        open = { model.resumeWatched(entry) },
+        hold = { model.openWatched(entry) },
+        holdLabel = if (entry.isEpisode) "series page" else "film page"
+    )
 }
 
 @Composable
 private fun TvBrowse(
     lib: LibraryUiState,
     model: LibraryModel,
-    entries: List<CategoryEntry>,
-    title: String,
-    load: Load<List<Card>>,
+    view: BrowseView,
     memory: BrowseMemory,
-    listKey: String,
-    loadingText: String
+    prefs: BrowsePrefs,
+    openLanguages: () -> Unit
 ) {
+    val entries = view.entries
+    val load = view.load
     val categoryFocus = remember { FocusRequester() }
     val gridFocus = remember { FocusRequester() }
     val tabFocus = remember { FocusRequester() }
     val restoreFocus = remember { FocusRequester() }
+    val languagesFocus = remember { FocusRequester() }
+    val jump = remember { PageJump() }
     var focusedKey by remember { mutableStateOf<String?>(null) }
+    // The card the focus is on, for the line under the grid; null while it is elsewhere.
+    var focusedCard by remember { mutableStateOf<Card?>(null) }
+    // The keyboard's Search key was pressed: the focus goes to what is found, once it is there.
+    var awaitingResults by remember { mutableStateOf(false) }
+    val searching = lib.results != null
 
     // The category the remote rests on is shown, after a moment, as the channel list previews; not
     // while search results are shown, which passing over the categories must not replace (OK does).
@@ -295,24 +462,95 @@ private fun TvBrowse(
         val target = if (entries.isNotEmpty()) categoryFocus else tabFocus
         if (runCatching { target.requestFocus() }.isSuccess && entries.isNotEmpty()) memory.focusedOnce = true
     }
+    // After the Search key: the first of what was found, rather than the categories, where ▶ was
+    // needed to reach them. Nothing found: the focus stays in the field, to type again.
+    LaunchedEffect(awaitingResults, load) {
+        if (!awaitingResults || !searching || load !is Load.Done) return@LaunchedEffect
+        // Cleared only once done: clearing it first ended this effect at its first wait.
+        if (load.value.isNotEmpty()) {
+            repeat(10) {
+                delay(50)
+                if (runCatching { gridFocus.requestFocus() }.isSuccess) {
+                    awaitingResults = false
+                    return@LaunchedEffect
+                }
+            }
+        }
+        awaitingResults = false
+    }
+    // A search takes the grid's place, and Back (or emptying the field) gives it back: the focus goes
+    // back where it was, the card in the grid or the category, rather than to the Movies tab, where
+    // OK switched to films.
+    val currentLoad by rememberUpdatedState(load)
+    LaunchedEffect(searching) {
+        if (searching) {
+            if (memory.beforeSearch == null) {
+                memory.beforeSearch = BeforeSearch(
+                    memory.listKey, memory.lastCardKey, memory.grid.firstVisibleItemIndex, memory.grid.firstVisibleItemScrollOffset
+                )
+            }
+            return@LaunchedEffect
+        }
+        val before = memory.beforeSearch ?: return@LaunchedEffect
+        try {
+            // The category's cards, once they are there; the grid scrolls back to where it was
+            // ([TvPosterGrid]), then the card is sent the focus as a page jump's is.
+            val cards = withTimeoutOrNull(3_000) { snapshotFlow { (currentLoad as? Load.Done)?.value }.filterNotNull().first() }
+            delay(80)
+            val index = cards?.indexOfFirst { it.key == before.cardKey } ?: -1
+            if (index >= 0 && memory.grid.layoutInfo.visibleItemsInfo.any { it.index == index }) {
+                jump.target.intValue = index
+            } else {
+                runCatching { categoryFocus.requestFocus() }
+            }
+        } finally {
+            if (memory.beforeSearch === before) memory.beforeSearch = null
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (!memory.refocusLanguages) return@LaunchedEffect
+        memory.refocusLanguages = false
+        delay(80)
+        runCatching { languagesFocus.requestFocus() }
+    }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF080C14)).overscan()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             KindTabs(lib.kind, model, tabFocus)
             Spacer(Modifier.width(24.dp))
-            LibrarySearchField(lib.query, LibraryModel.noun(lib.kind), model, Modifier.width(360.dp))
+            LibrarySearchField(lib.query, LibraryModel.noun(lib.kind), model, Modifier.width(320.dp), onSubmitted = { awaitingResults = true })
+            Spacer(Modifier.width(16.dp))
+            LanguagesChip(prefs.hiddenLanguages, Modifier.focusRequester(languagesFocus), openLanguages)
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(state = memory.categories, modifier = Modifier.width(220.dp).fillMaxHeight()) {
+            // As wide as the channel list's on TV and more: a provider's long names ("RAMADANK
+            // MAGHREBI 2026 رمضانك مغربي") go on to a second line rather than being cut.
+            LazyColumn(
+                state = memory.categories,
+                modifier = Modifier.width(270.dp).fillMaxHeight().onPreviewKeyEvent { event ->
+                    // ▶ lands on the first card of the top row, not on the one level with the category.
+                    if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionRight) return@onPreviewKeyEvent false
+                    if ((load as? Load.Done)?.value.isNullOrEmpty()) return@onPreviewKeyEvent false
+                    jump.target.intValue = firstOfTopRow(memory.grid)
+                    true
+                }
+            ) {
                 items(entries, key = { it.key }) { entry ->
                     val selected = entry.key == lib.categoryKey && lib.results == null
                     CategoryRow(
                         name = entry.name,
                         count = entry.count,
                         selected = selected,
+                        badge = entry.badge,
+                        maxLines = 2,
                         modifier = (if (selected || (lib.categoryKey == null && entry === entries.first())) Modifier.focusRequester(categoryFocus) else Modifier)
-                            .onFocusChanged { if (it.isFocused) focusedKey = entry.key },
+                            .onFocusChanged {
+                                if (it.isFocused) {
+                                    focusedKey = entry.key
+                                    memory.lastCardKey = null
+                                }
+                            },
                         onClick = {
                             if (entry.key != lib.categoryKey || lib.results != null) {
                                 if (lib.query.isNotEmpty()) model.setQuery("")
@@ -327,15 +565,66 @@ private fun TvBrowse(
             Spacer(Modifier.width(2.dp).fillMaxHeight().background(Color(0x1AFFFFFF)))
             Spacer(Modifier.width(18.dp))
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                GridHeading(title, load, lib.updated && !searching(lib))
-                Spacer(Modifier.height(12.dp))
-                PosterGrid(load, model, Modifier.weight(1f), GridCells.Adaptive(140.dp), gridFocus, emptyText(lib), memory, listKey, restoreFocus, loadingText)
+                GridHeading(view.heading, load, lib.updated && !searching) {
+                    if (view.orderShown) OrderChip(prefs.order) { prefs.setOrder(prefs.order.next) }
+                }
+                Spacer(Modifier.height(6.dp))
+                TvPosterGrid(
+                    load = load,
+                    model = model,
+                    modifier = Modifier.weight(1f).onFocusChanged { if (!it.hasFocus) focusedCard = null },
+                    firstFocus = gridFocus,
+                    restoreFocus = restoreFocus,
+                    emptyText = emptyText(lib),
+                    memory = memory,
+                    listKey = view.listKey,
+                    loadingText = view.loadingText,
+                    emptySeries = view.emptySeries,
+                    jump = jump,
+                    onFocused = { focusedCard = it }
+                )
             }
         }
         Spacer(Modifier.height(8.dp))
+        FocusLine(focusedCard)
+    }
+}
+
+/**
+ * Under the TV grid: the whole title of the card the focus is on, its label, year and rating, which
+ * the one line under each poster has no room for; else what the keys do.
+ */
+@Composable
+private fun FocusLine(card: Card?) {
+    val hint = TextStyle(color = FluxMuted, fontSize = 18.sp)
+    Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (card == null) {
+            BasicText("OK: open  •  ◀ ▶ ▲ ▼: move  •  Back: live TV", style = TextStyle(color = FluxMuted, fontSize = 20.sp))
+            return@Row
+        }
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            card.badge?.let {
+                TagBadge(it, fontSize = 15.sp)
+                Spacer(Modifier.width(10.dp))
+            }
+            BasicText(
+                card.fullTitle,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = FluxOnSurface, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            )
+            card.caption?.let {
+                Spacer(Modifier.width(14.dp))
+                BasicText(it, maxLines = 1, softWrap = false, style = hint)
+            }
+        }
+        Spacer(Modifier.width(16.dp))
         BasicText(
-            "OK: open  •  ◀ ▶ ▲ ▼: move  •  Back: live TV",
-            style = TextStyle(color = FluxMuted, fontSize = 20.sp)
+            if (card.holdLabel != null) "OK: play on  •  Hold OK: ${card.holdLabel}" else "CH+ CH−: page",
+            maxLines = 1,
+            softWrap = false,
+            style = hint
         )
     }
 }
@@ -344,14 +633,13 @@ private fun TvBrowse(
 private fun TouchBrowse(
     lib: LibraryUiState,
     model: LibraryModel,
-    entries: List<CategoryEntry>,
-    title: String,
-    load: Load<List<Card>>,
+    view: BrowseView,
     memory: BrowseMemory,
-    listKey: String,
-    loadingText: String,
+    prefs: BrowsePrefs,
+    openLanguages: () -> Unit,
     onBack: () -> Unit
 ) {
+    val entries = view.entries
     Column(Modifier.fillMaxSize().background(Color(0xFF080C14)).overscan()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TouchBackButton("Live TV", onClick = onBack)
@@ -363,21 +651,24 @@ private fun TouchBrowse(
         if (lib.results == null && entries.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             val start = remember(entries) { entries.indexOfFirst { it.key == lib.categoryKey }.coerceAtLeast(0) }
-            val rowState = rememberLazyListState(initialFirstVisibleItemIndex = (start - 1).coerceAtLeast(0))
+            val rowState = rememberLazyListState(initialFirstVisibleItemIndex = start)
             LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = "\u0000languages") {
+                    TouchChip(if (prefs.hiddenLanguages.isEmpty()) "Languages" else "Languages · ${prefs.hiddenLanguages.size} hidden", false, openLanguages)
+                }
                 items(entries, key = { it.key }) { entry ->
-                    TouchChip(entry.name, entry.key == lib.categoryKey) { model.selectCategory(entry.key) }
+                    TouchChip(entry.badge?.let { "$it · ${entry.name}" } ?: entry.name, entry.key == lib.categoryKey) { model.selectCategory(entry.key) }
                 }
             }
         }
         Spacer(Modifier.height(12.dp))
-        GridHeading(title, load, lib.updated && !searching(lib))
+        GridHeading(view.heading, view.load, lib.updated && lib.results == null) {
+            if (view.orderShown) TouchChip(prefs.order.label, false) { prefs.setOrder(prefs.order.next) }
+        }
         Spacer(Modifier.height(8.dp))
-        PosterGrid(load, model, Modifier.weight(1f), GridCells.Adaptive(116.dp), null, emptyText(lib), memory, listKey, null, loadingText)
+        TouchPosterGrid(view.load, model, Modifier.weight(1f), emptyText(lib), memory, view.listKey, view.loadingText, view.emptySeries)
     }
 }
-
-private fun searching(lib: LibraryUiState) = lib.results != null
 
 private fun emptyText(lib: LibraryUiState): String = when {
     lib.results != null -> "Nothing matches “${lib.query.trim()}”."
@@ -404,52 +695,126 @@ private fun KindTabs(kind: LibraryKind, model: LibraryModel, focusRequester: Foc
     }
 }
 
+/** Opens the list of languages to show or hide; says how many are hidden. */
+@Composable
+private fun LanguagesChip(hidden: Set<String>, modifier: Modifier, onClick: () -> Unit) {
+    FluxChip(if (hidden.isEmpty()) "Languages" else "Languages · ${hidden.size} hidden", selected = false, modifier = modifier, onClick = onClick)
+}
+
+/** The order of a category's posters: each press goes on to the next one. */
+@Composable
+private fun OrderChip(order: GridOrder, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        Modifier
+            .onFocusChanged { focused = it.isFocused }
+            .clip(shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .background(if (focused) FluxAccent else FluxSurfaceVariant)
+            .padding(horizontal = 16.dp, vertical = 5.dp)
+    ) {
+        BasicText(
+            "Order: ${order.label}",
+            maxLines = 1,
+            softWrap = false,
+            style = TextStyle(color = if (focused) OnAccent else FluxOnSurface, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        )
+    }
+}
+
 /**
  * The grid's title and how many it shows; [updated]: what a category held before was just replaced by
- * what the provider says it holds now, which differs (see [LibraryUiState.updated]).
+ * what the provider says it holds now, which differs (see [LibraryUiState.updated]). [end]: at the
+ * right of the line (the order).
  */
 @Composable
-private fun GridHeading(title: String, load: Load<List<Card>>, updated: Boolean) {
+private fun GridHeading(title: TaggedName, load: Load<List<Card>>, updated: Boolean, end: @Composable () -> Unit = {}) {
     val touch = LocalTouchUi.current
-    Row(verticalAlignment = Alignment.Bottom) {
-        BasicText(
-            title,
-            modifier = Modifier.weight(1f, fill = false),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = FluxOnSurface, fontSize = if (touch) 20.sp else 26.sp, fontWeight = FontWeight.Bold)
-        )
-        (load as? Load.Done)?.value?.size?.let { count ->
-            Spacer(Modifier.width(12.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            title.tag?.let {
+                TagBadge(LanguageTags.badge(it), fontSize = if (touch) 13.sp else 16.sp)
+                Spacer(Modifier.width(10.dp))
+            }
             BasicText(
-                count.toString(),
-                modifier = Modifier.padding(bottom = 3.dp),
-                style = TextStyle(color = FluxMuted, fontSize = if (touch) 14.sp else 20.sp)
+                title.rest,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = FluxOnSurface, fontSize = if (touch) 20.sp else 24.sp, fontWeight = FontWeight.Bold)
             )
+            (load as? Load.Done)?.value?.size?.let { count ->
+                Spacer(Modifier.width(12.dp))
+                BasicText(count.toString(), style = TextStyle(color = FluxMuted, fontSize = if (touch) 14.sp else 20.sp))
+            }
+            if (updated) {
+                Spacer(Modifier.width(12.dp))
+                BasicText(
+                    "Updated",
+                    style = TextStyle(color = FluxAccent, fontSize = if (touch) 14.sp else 20.sp, fontWeight = FontWeight.SemiBold)
+                )
+            }
         }
-        if (updated) {
-            Spacer(Modifier.width(12.dp))
-            BasicText(
-                "Updated",
-                modifier = Modifier.padding(bottom = 3.dp),
-                style = TextStyle(color = FluxAccent, fontSize = if (touch) 14.sp else 20.sp, fontWeight = FontWeight.SemiBold)
-            )
+        Spacer(Modifier.width(12.dp))
+        end()
+    }
+}
+
+/** Where a page jump is to put the focus, once the card is in the grid; -1 for none. */
+/** A card the focus is sent to once it is composed: a page away (CH+ CH−), or the top row's first. */
+private class PageJump {
+    val target = mutableIntStateOf(-1)
+    val focus = FocusRequester()
+}
+
+/** The first card of the first row shown whole. */
+private fun firstOfTopRow(grid: LazyGridState): Int =
+    grid.layoutInfo.visibleItemsInfo.firstOrNull { it.column == 0 && it.offset.y >= 0 }?.index ?: grid.firstVisibleItemIndex
+
+/**
+ * Scrolls the TV grid a whole row at a time, so the rows shown are always whole: Compose's own way
+ * brought the card's edge to the grid's, past the padding, which cut the focused title and showed a
+ * strip of the row before. It goes by the card's middle, which the focus's zoom does not move.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private class RowScroll(private val paddingPx: Float, private val cardPx: Float) : BringIntoViewSpec {
+    override val scrollAnimationSpec: AnimationSpec<Float> = snap()
+
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val middle = offset + size / 2
+        val highest = paddingPx + cardPx / 2
+        val lowest = containerSize - paddingPx - cardPx / 2
+        return when {
+            middle < highest - 1 -> middle - highest
+            middle > lowest + 1 -> middle - lowest
+            else -> 0f
         }
     }
 }
 
+/**
+ * The TV's grid: posters sized so that two rows show whole, whatever the screen (the MiTV's 961 by
+ * 541 dp showed one row of three, so a category of 769 series took some 257 presses of ▼). CH+ and
+ * CH− (Page up and Page down) jump a page. The focus is drawn without composing the card again
+ * ([TvPosterCard]), and a poster is decoded at the size it is shown at: on a slow box each ▼
+ * composed a row in the frame it scrolled in, and more than half the frames came late.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PosterGrid(
+private fun TvPosterGrid(
     load: Load<List<Card>>,
     model: LibraryModel,
     modifier: Modifier,
-    columns: GridCells,
-    focusRequester: FocusRequester?,
+    firstFocus: FocusRequester,
+    restoreFocus: FocusRequester,
     emptyText: String,
     memory: BrowseMemory,
     listKey: String,
-    restoreFocus: FocusRequester?,
-    loadingText: String
+    loadingText: String,
+    emptySeries: State<Set<String>>,
+    jump: PageJump,
+    onFocused: (Card) -> Unit
 ) {
     when (load) {
         Load.Loading -> Message(loadingText, modifier)
@@ -460,7 +825,262 @@ private fun PosterGrid(
                 Message(emptyText, modifier)
                 return
             }
-            val touch = LocalTouchUi.current
+            // Another list starts at its top; the same one, back from a page, where it was; the
+            // category a search took the place of, where it was then.
+            LaunchedEffect(listKey) {
+                if (memory.listKey != listKey) {
+                    val before = memory.listKey
+                    memory.listKey = listKey
+                    val saved = memory.beforeSearch?.takeIf { it.listKey == listKey }
+                    when {
+                        saved != null -> memory.grid.scrollToItem(saved.index, saved.offset)
+                        before != null -> memory.grid.scrollToItem(0)
+                    }
+                }
+            }
+            val scope = rememberCoroutineScope()
+            val focusedIndex = remember { intArrayOf(0) }
+            val measurer = rememberTextMeasurer(cacheSize = 1)
+            BoxWithConstraints(modifier.fillMaxWidth()) {
+                // Worked out in pixels, so that two rows fill the height exactly and scroll whole.
+                val density = LocalDensity.current
+                val sizes = remember(constraints.maxHeight, density) {
+                    with(density) {
+                        val title = measurer.measure("Ag", TextStyle(fontSize = TV_TITLE_SIZE, fontWeight = FontWeight.SemiBold), maxLines = 1).size.height
+                        val padding = TV_GRID_PADDING.roundToPx()
+                        val poster = ((constraints.maxHeight - padding * 2 - TV_ROW_GAP.roundToPx() - (TV_TITLE_GAP.roundToPx() + title) * 2) / 2)
+                            .coerceIn(120.dp.roundToPx(), 300.dp.roundToPx())
+                        GridSizes(poster.toDp(), poster * 2 / 3, title.toDp(), RowScroll(padding.toFloat(), (poster + TV_TITLE_GAP.roundToPx() + title).toFloat()))
+                    }
+                }
+                val posterWidth = with(density) { sizes.posterWidthPx.toDp() }
+                CompositionLocalProvider(LocalBringIntoViewSpec provides sizes.scroll) {
+                    LazyVerticalGrid(
+                        columns = GridCells.FixedSize(posterWidth),
+                        state = memory.grid,
+                        modifier = Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            val down = when (event.key) {
+                                Key.ChannelDown, Key.PageDown -> true
+                                Key.ChannelUp, Key.PageUp -> false
+                                else -> return@onPreviewKeyEvent false
+                            }
+                            val info = memory.grid.layoutInfo
+                            val columns = (info.visibleItemsInfo.maxOfOrNull { it.column } ?: 0) + 1
+                            val rowHeight = (info.visibleItemsInfo.firstOrNull()?.size?.height ?: 1) + info.mainAxisItemSpacing
+                            val rows = ((info.viewportEndOffset - info.viewportStartOffset) / rowHeight.coerceAtLeast(1)).coerceAtLeast(1)
+                            val target = pageJumpTarget(focusedIndex[0], cards.size, columns, rows, down)
+                            if (target != focusedIndex[0]) {
+                                jump.target.intValue = target
+                                scope.launch { memory.grid.scrollToItem(target - target % columns) }
+                            }
+                            true
+                        },
+                        contentPadding = PaddingValues(vertical = TV_GRID_PADDING, horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(TV_COLUMN_GAP),
+                        verticalArrangement = Arrangement.spacedBy(TV_ROW_GAP)
+                    ) {
+                        itemsIndexed(cards, key = { _, card -> card.key }) { index, card ->
+                            val isJumpTarget by remember(index) { derivedStateOf { jump.target.intValue == index } }
+                            if (isJumpTarget) {
+                                LaunchedEffect(Unit) {
+                                    runCatching { jump.focus.requestFocus() }
+                                    jump.target.intValue = -1
+                                }
+                            }
+                            TvPosterCard(
+                                card,
+                                empty = emptySeries,
+                                posterHeight = sizes.posterHeight,
+                                posterPx = sizes.posterWidthPx,
+                                titleHeight = sizes.titleHeight,
+                                modifier = Modifier
+                                    .then(if (card === cards.first()) Modifier.focusRequester(firstFocus) else Modifier)
+                                    .then(if (card.key == memory.openedKey) Modifier.focusRequester(restoreFocus) else Modifier)
+                                    .then(if (isJumpTarget) Modifier.focusRequester(jump.focus) else Modifier),
+                                onFocused = {
+                                    focusedIndex[0] = index
+                                    memory.lastCardKey = card.key
+                                    onFocused(card)
+                                },
+                                onOpen = { memory.openedKey = card.key }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private class GridSizes(val posterHeight: Dp, val posterWidthPx: Int, val titleHeight: Dp, val scroll: BringIntoViewSpec)
+
+/** Whether a card has the focus, the read of its page waiting for the remote to rest on it, and OK held on it. */
+private class CardFocus {
+    val focused = mutableStateOf(false)
+    var prefetch: Job? = null
+    private var okDownAt = 0L
+
+    /**
+     * OK on a card that has a second action (Continue watching): let go at once, [open]; held, [hold].
+     * Compose 1.7's combinedClickable knows a held key from a tap only on a touch screen. Both act on
+     * letting go, so the page that opens does not get the rest of the hold (its repeats and its
+     * release pressed the episode the page puts the focus on).
+     */
+    fun onOk(event: KeyEvent, open: () -> Unit, hold: () -> Unit): Boolean {
+        if (event.key !in OK_KEYS) return false
+        when (event.type) {
+            KeyEventType.KeyDown -> if (event.nativeKeyEvent.repeatCount == 0) okDownAt = SystemClock.uptimeMillis()
+            KeyEventType.KeyUp -> {
+                val since = okDownAt
+                okDownAt = 0L
+                // A release whose press this card never saw (the OK that opened the list) does nothing.
+                if (since != 0L) {
+                    if (SystemClock.uptimeMillis() - since >= ViewConfiguration.getLongPressTimeout()) hold() else open()
+                }
+            }
+        }
+        return true
+    }
+}
+
+private val OK_KEYS = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.ButtonA)
+
+/**
+ * A poster on the TV, with its language badge, its bar, and one line of title under it. The focus
+ * (scale, frame, title colour) is read only where it is drawn, so moving it draws the two cards again
+ * without composing them; the page is read ahead the same way, without an effect per card.
+ */
+@Composable
+private fun TvPosterCard(
+    card: Card,
+    empty: State<Set<String>>,
+    posterHeight: Dp,
+    posterPx: Int,
+    titleHeight: Dp,
+    modifier: Modifier,
+    onFocused: () -> Unit,
+    onOpen: () -> Unit
+) {
+    val state = remember { CardFocus() }
+    val scope = rememberCoroutineScope()
+    val isEmpty by remember(card.seriesId) { derivedStateOf { card.seriesId != null && card.seriesId in empty.value } }
+    val shape = RoundedCornerShape(8.dp)
+    Column(
+        modifier
+            .onFocusChanged { f ->
+                if (f.isFocused == state.focused.value) return@onFocusChanged
+                state.focused.value = f.isFocused
+                state.prefetch?.cancel()
+                if (f.isFocused) {
+                    onFocused()
+                    state.prefetch = scope.launch {
+                        delay(PREFETCH_DELAY_MS)
+                        card.prefetch()
+                    }
+                }
+            }
+            .graphicsLayer {
+                val scale = if (state.focused.value) 1.06f else 1f
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                card.hold?.let { hold ->
+                    Modifier.onPreviewKeyEvent { event -> state.onOk(event, { onOpen(); card.open() }, { onOpen(); hold() }) }
+                } ?: Modifier
+            )
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    onOpen()
+                    card.open()
+                }
+            )
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(posterHeight)
+                .clip(shape)
+                .background(FluxSurfaceVariant)
+                .drawWithContent {
+                    drawContent()
+                    if (state.focused.value) {
+                        val stroke = 3.dp.toPx()
+                        drawRoundRect(
+                            FluxFocus,
+                            topLeft = Offset(stroke / 2, stroke / 2),
+                            size = Size(size.width - stroke, size.height - stroke),
+                            cornerRadius = CornerRadius(8.dp.toPx() - stroke / 2),
+                            style = Stroke(stroke)
+                        )
+                    }
+                }
+        ) {
+            if (card.posterUrl.isNullOrBlank()) {
+                BasicText(
+                    card.title,
+                    modifier = Modifier.align(Alignment.Center).padding(8.dp),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = FluxMuted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                )
+            } else {
+                Poster(card.posterUrl, Modifier.fillMaxSize().then(if (isEmpty) Modifier.graphicsLayer { alpha = 0.35f } else Modifier), widthPx = posterPx)
+            }
+            card.badge?.let { TagBadge(it, Modifier.align(Alignment.TopStart).padding(5.dp), fontSize = 12.sp) }
+            if (isEmpty) NoEpisodesMark(Modifier.align(Alignment.BottomCenter).padding(6.dp))
+            card.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).padding(5.dp)) }
+        }
+        Spacer(Modifier.height(TV_TITLE_GAP))
+        BasicText(
+            card.title,
+            modifier = Modifier.height(titleHeight),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(fontSize = TV_TITLE_SIZE, fontWeight = FontWeight.SemiBold),
+            color = { if (state.focused.value) FluxAccent else FluxOnSurface }
+        )
+    }
+}
+
+/** Over the poster of a series the provider lists no episodes for, learnt as its page was read. */
+@Composable
+private fun NoEpisodesMark(modifier: Modifier) {
+    BasicText(
+        "No episodes",
+        modifier = modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xE60B1220)).padding(horizontal = 6.dp, vertical = 2.dp),
+        maxLines = 1,
+        softWrap = false,
+        style = TextStyle(color = FluxOnSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    )
+}
+
+/** The phone's grid: posters with two lines of title and the year and rating under them. */
+@Composable
+private fun TouchPosterGrid(
+    load: Load<List<Card>>,
+    model: LibraryModel,
+    modifier: Modifier,
+    emptyText: String,
+    memory: BrowseMemory,
+    listKey: String,
+    loadingText: String,
+    emptySeries: State<Set<String>>
+) {
+    when (load) {
+        Load.Loading -> Message(loadingText, modifier)
+        is Load.Failed -> Problem(load, model, modifier)
+        is Load.Done -> {
+            val cards = load.value
+            if (cards.isEmpty()) {
+                Message(emptyText, modifier)
+                return
+            }
             // Another list starts at its top; the same one, back from a page, where it was.
             LaunchedEffect(listKey) {
                 if (memory.listKey != listKey) {
@@ -470,71 +1090,54 @@ private fun PosterGrid(
                 }
             }
             LazyVerticalGrid(
-                columns = columns,
+                columns = GridCells.Adaptive(116.dp),
                 state = memory.grid,
                 modifier = modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = 16.dp, top = 6.dp, start = 6.dp, end = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (touch) 10.dp else 18.dp),
-                verticalArrangement = Arrangement.spacedBy(if (touch) 14.dp else 20.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 items(cards, key = { it.key }) { card ->
-                    PosterCard(
-                        card,
-                        Modifier
-                            .then(if (focusRequester != null && card === cards.first()) Modifier.focusRequester(focusRequester) else Modifier)
-                            .then(if (restoreFocus != null && card.key == memory.openedKey) Modifier.focusRequester(restoreFocus) else Modifier),
-                        onOpen = { memory.openedKey = card.key }
-                    )
+                    TouchPosterCard(card, emptySeries, onOpen = { memory.openedKey = card.key })
                 }
             }
         }
     }
 }
 
-/**
- * A poster with its title under it, and a bar for how much has been watched. The remote resting on it
- * reads its page ahead, so that OK opens it without waiting for the provider.
- */
+/** A poster on a phone, its title on up to two lines and the year and rating under it. Holding it opens Continue watching's page. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PosterCard(card: Card, modifier: Modifier, onOpen: () -> Unit) {
-    val touch = LocalTouchUi.current
-    var focused by remember { mutableStateOf(false) }
+private fun TouchPosterCard(card: Card, empty: State<Set<String>>, onOpen: () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
-    LaunchedEffect(focused) {
-        if (!focused || touch) return@LaunchedEffect
-        delay(PREFETCH_DELAY_MS)
-        card.prefetch()
-    }
+    val isEmpty by remember(card.seriesId) { derivedStateOf { card.seriesId != null && card.seriesId in empty.value } }
     Column(
-        modifier
-            .onFocusChanged { focused = it.isFocused }
-            .graphicsLayer {
-                val scale = if (focused && !touch) 1.06f else 1f
-                scaleX = scale
-                scaleY = scale
-            }
+        Modifier
             .clip(shape)
-            .clickable(role = Role.Button) {
-                onOpen()
-                card.open()
-            }
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .clip(shape)
-                .background(FluxSurfaceVariant)
-                .border(3.dp, if (focused) FluxFocus else Color.Transparent, shape)
-        ) {
-            BasicText(
-                card.title,
-                modifier = Modifier.align(Alignment.Center).padding(10.dp),
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = FluxMuted, fontSize = if (touch) 14.sp else 17.sp, fontWeight = FontWeight.SemiBold)
+            .combinedClickable(
+                role = Role.Button,
+                onLongClick = card.hold?.let { hold -> { onOpen(); hold() } },
+                onLongClickLabel = card.holdLabel?.let { "Open the $it" },
+                onClick = {
+                    onOpen()
+                    card.open()
+                }
             )
-            Poster(card.posterUrl, Modifier.fillMaxSize())
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(shape).background(FluxSurfaceVariant)) {
+            if (card.posterUrl.isNullOrBlank()) {
+                BasicText(
+                    card.title,
+                    modifier = Modifier.align(Alignment.Center).padding(10.dp),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = FluxMuted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                )
+            } else {
+                Poster(card.posterUrl, Modifier.fillMaxSize().then(if (isEmpty) Modifier.graphicsLayer { alpha = 0.35f } else Modifier))
+            }
+            card.badge?.let { TagBadge(it, Modifier.align(Alignment.TopStart).padding(5.dp), fontSize = 11.sp) }
+            if (isEmpty) NoEpisodesMark(Modifier.align(Alignment.BottomCenter).padding(6.dp))
             card.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).padding(6.dp)) }
         }
         Spacer(Modifier.height(6.dp))
@@ -542,19 +1145,10 @@ private fun PosterCard(card: Card, modifier: Modifier, onOpen: () -> Unit) {
             card.title,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            style = TextStyle(
-                color = if (focused) FluxAccent else FluxOnSurface,
-                fontSize = if (touch) 15.sp else 20.sp,
-                fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold
-            )
+            style = TextStyle(color = FluxOnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         )
         card.caption?.let {
-            BasicText(
-                it,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = FluxMuted, fontSize = if (touch) 13.sp else 17.sp)
-            )
+            BasicText(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = FluxMuted, fontSize = 13.sp))
         }
     }
 }
@@ -641,11 +1235,86 @@ private fun TouchChip(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * Search through the whole catalogue: typing pauses, or the keyboard's Search key, and it searches.
- * On a remote, ▲ ▼ leave the field, as Settings' fields do.
+ * The languages providers label their films, series and categories with, each shown or hidden: a
+ * provider lists the same series once per language ("|IT| The Crown", "|FR| The Crown"), and the
+ * ones not wanted crowded the grid and the search. Kept in the settings; Back closes it.
  */
 @Composable
-private fun LibrarySearchField(query: String, noun: String, model: LibraryModel, modifier: Modifier) {
+private fun LanguagesPanel(languages: List<Pair<String, Int>>, hidden: Set<String>, setHidden: (Set<String>) -> Unit, onClose: () -> Unit) {
+    val touch = LocalTouchUi.current
+    val first = remember { FocusRequester() }
+    BackHandler(onBack = onClose)
+    LaunchedEffect(Unit) {
+        if (!touch) {
+            delay(80)
+            runCatching { first.requestFocus() }
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color(0xFF080C14)), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier
+                .then(if (touch) Modifier.fillMaxSize() else Modifier.width(680.dp).fillMaxHeight())
+                .overscan()
+        ) {
+            if (touch) {
+                TouchBackButton("Done", onClick = onClose)
+                Spacer(Modifier.height(8.dp))
+            }
+            BasicText("Languages", style = TextStyle(color = FluxOnSurface, fontSize = if (touch) 22.sp else 28.sp, fontWeight = FontWeight.Bold))
+            Spacer(Modifier.height(6.dp))
+            BasicText(
+                "The films, series and categories of a language turned off are left out, in the lists and in search.",
+                style = TextStyle(color = FluxMuted, fontSize = if (touch) 15.sp else 18.sp)
+            )
+            Spacer(Modifier.height(14.dp))
+            if (languages.isEmpty()) {
+                BasicText(
+                    "This provider does not label its categories with languages.",
+                    style = TextStyle(color = FluxOnSurface, fontSize = if (touch) 16.sp else 20.sp)
+                )
+            }
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(languages, key = { _, it -> it.first }) { index, (code, count) ->
+                    FluxToggleRow(
+                        label = languageLabel(code) + if (count > 0) "  ·  $count ${if (count == 1) "category" else "categories"}" else "",
+                        checked = code !in hidden,
+                        focusRequester = if (index == 0) first else null,
+                        onToggle = { on -> setHidden(if (on) hidden - code else hidden + code) }
+                    )
+                }
+            }
+            if (!touch) {
+                Spacer(Modifier.height(8.dp))
+                BasicText("OK: show or hide  •  Back: done", style = TextStyle(color = FluxMuted, fontSize = 18.sp))
+            }
+        }
+    }
+}
+
+/** The language a label stands for, named when it is a well-known language's code: "French (FR)". */
+private fun languageLabel(code: String): String {
+    if (code == "MULTI") return "Several languages (MULTI)"
+    if (code !in KNOWN_LANGUAGES) return code
+    val name = Locale(code.lowercase(Locale.ROOT)).getDisplayLanguage(Locale.ENGLISH)
+    return if (name.isBlank() || name.equals(code, ignoreCase = true)) code else "$name ($code)"
+}
+
+/**
+ * Codes that are a language's whatever the provider meant: "UK", "US", "IN" or "LAT" (a country or a
+ * region) stay as they are written rather than be named wrongly.
+ */
+private val KNOWN_LANGUAGES = setOf(
+    "AR", "BG", "CS", "DA", "DE", "EL", "EN", "ES", "FA", "FI", "FR", "HE", "HI", "HR", "HU", "IT", "JA", "KO",
+    "KU", "NL", "NO", "PL", "PT", "RO", "RU", "SK", "SQ", "SR", "SV", "TH", "TR", "UR", "VI", "ZH"
+)
+
+/**
+ * Search through the whole catalogue: typing pauses, or the keyboard's Search key, and it searches.
+ * On a remote, ▲ ▼ leave the field, as Settings' fields do; after the Search key, [onSubmitted] (the
+ * focus goes to what is found).
+ */
+@Composable
+private fun LibrarySearchField(query: String, noun: String, model: LibraryModel, modifier: Modifier, onSubmitted: () -> Unit = {}) {
     val touch = LocalTouchUi.current
     val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
@@ -659,9 +1328,8 @@ private fun LibrarySearchField(query: String, noun: String, model: LibraryModel,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = {
             model.submitQuery()
-            // A phone puts the keyboard away; a remote moves on to what was found, rather than
-            // being left with nothing in focus.
-            if (touch) focusManager.clearFocus() else focusManager.moveFocus(FocusDirection.Down)
+            // A phone puts the keyboard away; a remote moves on to what is found, once it is there.
+            if (touch) focusManager.clearFocus() else onSubmitted()
         }),
         modifier = modifier
             .onPreviewKeyEvent { event ->

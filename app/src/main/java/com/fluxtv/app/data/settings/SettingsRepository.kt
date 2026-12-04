@@ -75,6 +75,8 @@ private object Keys {
     val UPDATE_URL = stringPreferencesKey("update_url")
     val PLAY_WITH_SCREEN_OFF = booleanPreferencesKey("play_with_screen_off")
     val VIEWER_SWITCHING = booleanPreferencesKey("viewer_switching")
+    val HIDDEN_LANGUAGES = stringSetPreferencesKey("hidden_languages")
+    val GRID_ORDER = stringPreferencesKey("library_order")
 }
 
 /** Where versions before multiple playlists kept their one playlist; read once by [SinglePlaylistMigration]. */
@@ -185,7 +187,14 @@ data class FluxSettings(
      * Whether the Viewer may put another saved playlist on TV from the channel list (Playlists), by
      * the names given in Settings. Off: playlists are chosen in Settings only, as always before.
      */
-    val viewerSwitching: Boolean = false
+    val viewerSwitching: Boolean = false,
+    /**
+     * Movies and Series: the languages whose films, series and categories are left out, by the label
+     * providers put before names ("FR" of "|FR| Lupin", see LanguageTags).
+     */
+    val hiddenLanguages: Set<String> = emptySet(),
+    /** Movies and Series: the order of a category's posters (a GridOrder's name); blank for the provider's. */
+    val gridOrder: String = ""
 ) {
     /** The User-Agent for the playlists and for channels whose playlist entry names none. */
     val effectiveUserAgent: String get() = headerValue(userAgent).ifBlank { DEFAULT_USER_AGENT }
@@ -235,7 +244,9 @@ class SettingsRepository(private val context: Context) {
             autoUpdate = p[Keys.AUTO_UPDATE] ?: true,
             updateUrl = p[Keys.UPDATE_URL] ?: "",
             playWithScreenOff = p[Keys.PLAY_WITH_SCREEN_OFF] ?: false,
-            viewerSwitching = p[Keys.VIEWER_SWITCHING] ?: false
+            viewerSwitching = p[Keys.VIEWER_SWITCHING] ?: false,
+            hiddenLanguages = p[Keys.HIDDEN_LANGUAGES] ?: emptySet(),
+            gridOrder = p[Keys.GRID_ORDER] ?: ""
         )
     }
 
@@ -338,6 +349,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setViewerSwitching(value: Boolean) {
         context.dataStore.edit { it[Keys.VIEWER_SWITCHING] = value }
+    }
+
+    suspend fun setHiddenLanguages(languages: Set<String>) {
+        context.dataStore.edit { it[Keys.HIDDEN_LANGUAGES] = languages }
+    }
+
+    suspend fun setGridOrder(order: String) {
+        context.dataStore.edit { it[Keys.GRID_ORDER] = order }
     }
 
     suspend fun setAutoUpdate(value: Boolean) {
