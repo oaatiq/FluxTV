@@ -60,7 +60,6 @@ import com.fluxtv.app.ui.theme.FluxOnSurface
 fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
     val player by vm.controller.activePlayer.collectAsStateWithLifecycle()
     val pausedBySystem by vm.controller.pausedBySystem.collectAsStateWithLifecycle()
-    val pausedByViewer by vm.controller.pausedByViewer.collectAsStateWithLifecycle()
     val surfaceGeneration by vm.surfaceGeneration.collectAsStateWithLifecycle()
     val guide by vm.guide.collectAsStateWithLifecycle()
     val okHeldSince by vm.okHeldSince.collectAsStateWithLifecycle()
@@ -84,7 +83,7 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
         val channel = state.currentChannel
         val watching = state.overlay == EasyOverlay.NONE
         val showRecovery = state.playback.showRecoveryPrompt && watching
-        val notice = rememberStreamNotice(state.playback, pausedBySystem, pausedByViewer)
+        val notice = rememberStreamNotice(state.playback, pausedBySystem)
         val showBanner = state.showInfoBanner && channel != null && watching && !showRecovery
         // Not twice: a retry and the reconnecting screen show the connection's icon themselves.
         val connection = state.playback.connectionNotice()

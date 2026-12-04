@@ -988,11 +988,8 @@ class AppViewModel(
 
     fun retryCurrent() = container.playerController.retryNow()
 
-    /** Play on, after the Viewer or Android paused the channel (headphones unplugged, another app's sound). */
-    fun resumePlayback() = container.playerController.resumeLive()
-
-    /** The remote's Play/Pause key, or the phone's Pause button: pause the channel, or play it on. */
-    fun togglePause() = container.playerController.togglePause()
+    /** Play on a phone, after Android paused the channel (headphones unplugged, another app's sound). */
+    fun resumePlayback() = container.playerController.onResume()
 
     // ---------- admin ----------
 
@@ -1680,7 +1677,7 @@ class AppViewModel(
         val playback = controller.status.value
         if (playback.channel?.stableId != channel.stableId) return false
         if (playback.phase == PlaybackPhase.IDLE || playback.phase == PlaybackPhase.FAILED) return false
-        if (controller.pausedBySystem.value || controller.pausedByViewer.value) return false
+        if (controller.pausedBySystem.value) return false
         if (container.updateManager.status.value.updatingOnScreen) return false
         val power = getApplication<Application>().getSystemService(PowerManager::class.java) ?: return false
         return !power.isInteractive

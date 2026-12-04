@@ -298,7 +298,6 @@ A channel this TV cannot play at all (protected, or in a format it cannot decode
 | **0–9** | Go directly to a channel number: the channel's logo and name show as the digits are typed (or *No channel 55*) | Same |
 | **Last channel** (on remotes that have it) | Back to the channel watched before; again to return (as **◀**) | Same |
 | **Info / Guide** (on remotes that have it) | Show the channel banner with what is on now and next; again to hide it (as **▶**) | — |
-| **Play/Pause** (on remotes that have it) | Pause the channel (*Paused.*, with OK Play); again, or OK, plays on from there | — |
 | **Volume** | Standard TV volume | Standard TV volume |
 | **MENU / SETTINGS** | Open **Settings** | — |
 
@@ -337,12 +336,6 @@ Settings opens when OK is let go (not as the ring fills, so that the rest of the
 what has the focus in Settings). Let go sooner, OK is an ordinary press: the channel list. A plain
 press never shows the ring. While there are no channels to list (*Loading channels…*, *Can't load the channels*, *No
 channels yet*), the screen shows **Open Settings** and OK opens it.
-
-**Pausing live TV.** The Play/Pause key (or Pause and Play, on remotes that have them; on a phone,
-Pause among the sideways controls) pauses the channel where it is, with the pause sign and
-*Paused.* on screen. Play, or OK, goes on from that moment while the provider still has it, and from
-the live picture otherwise, or after a pause of more than 30 minutes. Another channel, Try again or
-the TV leaving standby plays live.
 
 Back takes two presses: watching → the channel list → leave FluxTV (◀ in the list is what reaches
 the categories and Settings). The last channel (one watched for a few seconds) is remembered, so the next launch resumes

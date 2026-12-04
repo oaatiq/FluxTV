@@ -203,16 +203,6 @@ class FluxPlayerController(
     val pausedBySystem: StateFlow<Boolean> = _pausedBySystem.asStateFlow()
 
     /**
-     * The Viewer paused the channel (the remote's Play/Pause key, or Pause on a phone). Unlike
-     * [pausedBySystem] it is asked for: Play goes on from where it was paused while the provider
-     * still has that moment, and from the live picture after [LIVE_PAUSE_MAX_MS] or when it no longer
-     * does. A new channel, Try again and a return from standby play live, and clear it.
-     */
-    private val _pausedByViewer = MutableStateFlow(false)
-    val pausedByViewer: StateFlow<Boolean> = _pausedByViewer.asStateFlow()
-    private var pausedAtMs = 0L
-
-    /**
      * A phone's screen went off with the channel playing, and the channel plays on, sound only
      * ([continueWithScreenOff]). Never on a TV. Cleared when FluxTV is back on screen, when the sound
      * is stopped ([endScreenOffPlayback]), and when Android pauses it for good.
@@ -275,7 +265,6 @@ class FluxPlayerController(
         _status.value = _status.value.copy(slowConnection = false, pictureProblem = null)
         // Choosing a channel is the Viewer asking for it to play, whatever Android paused before.
         _pausedBySystem.value = false
-        _pausedByViewer.value = false
         bufferingEvents = 0
         droppedFramesTotal = 0
         stabilityJob?.cancel()
@@ -324,49 +313,8 @@ class FluxPlayerController(
         hlsTried = loadAsHls
         plainTried = !loadAsHls
         _pausedBySystem.value = false
-        _pausedByViewer.value = false
         updateStatus(PlaybackPhase.PREPARING, message = null, prompt = false)
         reprepareCurrent("manual retry")
-    }
-
-    /** The remote's Play/Pause key, or Pause and Play on a phone: pause the channel, or play it on. */
-    fun togglePause() {
-        if (_pausedByViewer.value || _pausedBySystem.value) resumeLive() else pauseLive()
-    }
-
-    /** Pauses the channel where it is. Nothing to pause while it is not playing or being retried. */
-    fun pauseLive() {
-        val p = bundle?.player ?: return
-        val channel = currentChannel ?: return
-        if (_status.value.phase != PlaybackPhase.PLAYING && _status.value.phase != PlaybackPhase.BUFFERING) return
-        bufferingWatchdog?.cancel()
-        pausedAtMs = SystemClock.elapsedRealtime()
-        p.pause()
-        // After the pause, whose listener counts every pause as not Android's.
-        _pausedByViewer.value = true
-        logEvent("playback", "Paused ${channel.name} by the Viewer")
-    }
-
-    /**
-     * Plays the paused channel on: from where it was paused, while the provider still has that
-     * moment, else from the live picture. A long pause, or a channel the player cannot seek back in,
-     * goes back to live, as a stream left that long has dropped its connection anyway.
-     */
-    fun resumeLive() {
-        val p = bundle?.player ?: return
-        val channel = currentChannel ?: return
-        val wasViewer = _pausedByViewer.value
-        _pausedByViewer.value = false
-        _pausedBySystem.value = false
-        val pausedFor = if (wasViewer) SystemClock.elapsedRealtime() - pausedAtMs else 0L
-        if (wasViewer && pausedFor > LIVE_PAUSE_MAX_MS) {
-            logEvent("playback", "Playing ${channel.name} on after ${pausedFor / 1000} s paused: back to live")
-            reprepareCurrent("resume after a long pause")
-            return
-        }
-        if (wasViewer) logEvent("playback", "Playing ${channel.name} on after ${pausedFor / 1000} s paused")
-        p.play()
-        if (p.playbackState == Player.STATE_BUFFERING && bufferingWatchdog?.isActive != true) startBufferingWatchdog()
     }
 
     fun onResume() {
@@ -376,8 +324,6 @@ class FluxPlayerController(
         _playingWithScreenOff.value = false
         val p = bundle?.player ?: return
         if (currentChannel == null) return
-        // Paused by the Viewer: back on screen it stays paused, as it was left; Play goes on.
-        if (_pausedByViewer.value) return
         p.play()
         // A stall the watchdog let pass while FluxTV was off screen gets its turn now.
         if (p.playbackState == Player.STATE_BUFFERING && bufferingWatchdog?.isActive != true) {
@@ -667,7 +613,7 @@ class FluxPlayerController(
         // A retry while FluxTV is off screen reconnects, and only plays once FluxTV is back. One
         // while Android has the channel paused (headphones unplugged, another app's sound) stays
         // paused: it used to start the sound again, out of the phone's speaker or over that app.
-        p.playWhenReady = onScreen && !_pausedBySystem.value && !_pausedByViewer.value
+        p.playWhenReady = onScreen && !_pausedBySystem.value
         true
     } catch (e: RuntimeException) {
         // setMediaItem threw before replacing anything: cannotPlay() stops the previous channel rather
@@ -1397,12 +1343,6 @@ class FluxPlayerController(
          * again. Longer than a stall: a slow server or a TV just out of boot needs a few seconds more
          * to start, and restarting it then only throws that start away.
          */
-        /**
-         * A pause longer than this plays on from the live picture: providers drop a connection left
-         * idle long before, and few keep more than this of a channel to go back in.
-         */
-        const val LIVE_PAUSE_MAX_MS = 30 * 60_000L
-
         const val START_TIMEOUT_MS = 15_000L
 
         /** How long playback that had started may stay buffering before it is prepared again (REQ-BUF-003). */
