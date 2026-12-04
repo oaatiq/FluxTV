@@ -100,6 +100,16 @@ class SharedStartTest {
     }
 
     @Test
+    fun aBrandThatBeginsAWordOfTheHeadingStays() {
+        // "CINE" begins "CINEMA", but only a code of two or three letters stands for a word.
+        val names = listOf("FR| CINE+ PREMIER HD", "FR| CINE+ FRISSON HD", "FR| CINE+ EMOTION", "FR| OCS MAX")
+        assertEquals(listOf("CINE+ PREMIER HD", "CINE+ FRISSON HD", "CINE+ EMOTION", "OCS MAX"), withoutSharedStart(names, "FR| CINEMA"))
+        val codes = listOf("MA| 2M", "MA| AL AOULA", "ESP: LA 1")
+        assertEquals(listOf("2M", "AL AOULA", "ESP: LA 1"), withoutSharedStart(codes, "MAROC"))
+        assertEquals(listOf("LA 1", "LA 2"), withoutSharedStart(listOf("ESP: LA 1", "ESP: LA 2"), "ESPANA"))
+    }
+
+    @Test
     fun aBrandFollowedByASignIsKeptWhole() {
         // "CANAL" is followed by "+", not by a space: the cut is after "CANAL+".
         val names = listOf("CANAL+ CINEMA", "CANAL+ SPORT")

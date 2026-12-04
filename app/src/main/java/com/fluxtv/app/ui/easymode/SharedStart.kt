@@ -24,8 +24,10 @@ private fun words(text: String): List<String> =
  * then reads the same. Under the heading "FR| DISNEYPLUS EVENTS", "01" and "02" say what they are.
  *
  * Only whole words go: a start ends where a name goes on with a space or a sign between words
- * (| : - · / and the like), which goes too. Each of its words must be in [heading], or begin one of
- * its words as "AR" does "ARAB", so that a start the names share for another reason stays: "TF1" in
+ * (| : - · / and the like), which goes too. Each of its words must be in [heading], or be a code of
+ * two or three letters one of its words begins with, as "AR" does "ARAB" and "MA" "MAROC" (a longer
+ * word is a name: "CINE+" stays under "FR| CINEMA"), so that a start the names share for another
+ * reason stays: "TF1" in
  * "TF1 HD" and "TF1 Séries Films", under "FR| TNT".
  *
  * More than half the names must start with it, not all of them: one entry named otherwise (a
@@ -60,6 +62,9 @@ internal fun withoutSharedStart(names: List<String>, heading: String?): List<Str
     return if (changed) result else names
 }
 
+/** The longest code of a language or a country ("FR", "ESP") that stands for a longer word of the heading. */
+private const val MAX_CODE = 3
+
 /** A place [end] where a name can be cut after its first [words] (folded, one space between them). */
 private class Cut(val end: Int, val words: String)
 
@@ -79,7 +84,7 @@ private fun saidStarts(name: String, headingWords: List<String>): List<Cut> {
         val start = i
         while (i < n && isWordChar(name[i])) i++
         val word = foldWord(name.substring(start, i))
-        if (headingWords.none { h -> h == word || (word.length >= 2 && h.startsWith(word)) }) break
+        if (headingWords.none { h -> h == word || (word.length in 2..MAX_CODE && h.startsWith(word)) }) break
         if (said.isNotEmpty()) said.append(' ')
         said.append(word)
         var j = i
