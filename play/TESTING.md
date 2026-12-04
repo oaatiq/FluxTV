@@ -89,6 +89,21 @@ Tick what works, and note what does not (see section 5).
 - [ ] In the category **Test cases**: *Missing channel (404)* and *Refused channel (403)* should say
       the channel is unavailable, calmly, without freezing the app.
 
+**Channel names** (new in 1.2.5)
+
+- [ ] A label the provider puts before names (*|FR|*, *AR:*, *ARAB|*) shows as a small badge before
+      the name, in the list, the category chips and the channel playing; inside a category that
+      already says it (*FR* under *FRANCE*), it is left out.
+- [ ] Names written all in capitals read in ordinary ones (*Pop Masrahiyat*), with initials and
+      codes kept (*MBC*, *HD*, *2M*). **Settings → Preferences → Tidy capitals** turns it off and on.
+- [ ] Phone: a long name goes on to a second line in the list rather than being cut; the channel
+      playing's name, above the list, is the largest text. Nothing in the list slides.
+- [ ] Phone: the category chip shown is whole and near the middle of the row, when the list opens
+      and when you tap another one.
+- [ ] TV: rest on a channel whose name is too long for its row: after a second it slides to its end,
+      with soft edges and no letter cut in half, three times, then stops at its beginning.
+- [ ] A channel with an Arabic name: its number stays at its place before the name.
+
 **Movies** (phone: the **Movies** chip at the start of the categories; TV: in the channel list,
 press ◀ until the left edge, then ▼ to **Movies**)
 
