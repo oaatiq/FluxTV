@@ -430,8 +430,9 @@ class MainActivity : ComponentActivity() {
                                 // rest of the hold, its repeats pressing whatever has the focus there.
                                 held >= AppViewModel.HOLD_FOR_SETTINGS_MS -> viewModel.requestAdmin()
                                 state.playback.showRecoveryPrompt -> viewModel.retryCurrent()
-                                // Paused for another app's sound: the screen shows OK as "Play".
-                                viewModel.controller.pausedBySystem.value && state.currentChannel != null ->
+                                // Paused, by the Viewer or for another app's sound: the screen shows OK as "Play".
+                                (viewModel.controller.pausedBySystem.value || viewModel.controller.pausedByViewer.value) &&
+                                    state.currentChannel != null ->
                                     viewModel.resumePlayback()
                                 // No channels yet, or none could load: no list to open, and Settings
                                 // is where that is fixed. The screen shows OK as "Open Settings".
@@ -450,6 +451,20 @@ class MainActivity : ComponentActivity() {
                     }
                     EasyOverlay.CHANNEL_LIST, EasyOverlay.PLAYLISTS -> return false // Compose list handles selection
                 }
+            }
+
+            // Remotes and keyboards that have them: pause the channel, and play it on.
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                if (firstDown && state.currentChannel != null) viewModel.togglePause()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (firstDown && state.currentChannel != null && !viewModel.controller.pausedByViewer.value) viewModel.togglePause()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                if (firstDown && state.currentChannel != null) viewModel.resumePlayback()
+                return true
             }
 
             // Remotes that have one: the channel banner, with what is on now and next.
@@ -487,7 +502,10 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_CHANNEL_DOWN,
             KeyEvent.KEYCODE_LAST_CHANNEL,
             KeyEvent.KEYCODE_INFO,
-            KeyEvent.KEYCODE_GUIDE
+            KeyEvent.KEYCODE_GUIDE,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY
         )
     }
 }
