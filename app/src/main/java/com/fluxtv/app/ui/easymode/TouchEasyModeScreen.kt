@@ -475,7 +475,9 @@ fun TouchEasyModeScreen(
                                 onFavorite = { touched(); channel?.let(toggleFavorite) },
                                 onSettings = vm::requestAdmin,
                                 onLeaveFullscreen = { controlsShown = false; onFullscreen(false) },
-                                onMinimize = if (canMinimize) vm::minimizePlayer else null
+                                onMinimize = if (canMinimize) vm::minimizePlayer else null,
+                                // Paused, the Play button in the middle takes its place.
+                                onPause = if (pausedBySystem || channel == null) null else ({ controlsShown = false; vm.togglePause() })
                             )
                         } else if (state.showInfoBanner && channel != null) {
                             LandscapeBanner(channel, guide, isFavorite)
@@ -1555,6 +1557,7 @@ private fun LandscapeBanner(channel: Channel, guide: Guide, isFavorite: Boolean)
  * Sideways, after a tap on the picture: Previous, Channels and Next in the middle, the channel
  * playing at the bottom with its favorite star, and Settings and leaving full screen at the top,
  * after MotionTV's ⌄, which makes the picture small ([onMinimize]; null where there is none).
+ * [onPause]: Pause, between Previous and Channels, while the channel plays.
  * A tap on the picture, or a few seconds untouched, hides them.
  */
 @Composable
@@ -1568,7 +1571,8 @@ private fun LandscapeControls(
     onFavorite: () -> Unit,
     onSettings: () -> Unit,
     onLeaveFullscreen: () -> Unit,
-    onMinimize: (() -> Unit)?
+    onMinimize: (() -> Unit)?,
+    onPause: (() -> Unit)? = null
 ) {
     // No touch handling of its own: a tap between the buttons reaches the picture, which hides them.
     Box(Modifier.fillMaxSize().background(Color(0x8C000000)).overscan()) {
@@ -1594,6 +1598,11 @@ private fun LandscapeControls(
         ) {
             RoundButton("Previous channel", onClick = onPrevious, size = 64.dp) {
                 Glyph(Icons.AutoMirrored.Filled.KeyboardArrowLeft, FluxOnSurface, 40.dp)
+            }
+            if (onPause != null) {
+                RoundButton("Pause", onClick = onPause, size = 64.dp) {
+                    Canvas(Modifier.size(36.dp)) { drawPause(FluxOnSurface, centerY = 0.5f, height = 0.7f) }
+                }
             }
             PillButton("Channels", Icons.AutoMirrored.Filled.List, primary = true, onClick = onChannels)
             RoundButton("Next channel", onClick = onNext, size = 64.dp) {
