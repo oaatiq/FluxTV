@@ -212,6 +212,56 @@ class CatalogueIndexTest {
     }
 
     @Test
+    fun aNameTypedWithALetterWrongFindsTheCloseOnes() {
+        answers["get_series"] = {
+            json(series("|EN| The Crown", "The Crowded Room", "Crown Vic", "Harry Potter", "Dark", "Amélie", "The Office"))
+        }
+        val index = ok(build())
+        assertEquals(emptyList<LibraryItem>(), index.search("the crownd"))
+        // A letter too many, missing, changed, two swapped; the closest first.
+        assertEquals(listOf("|EN| The Crown", "The Crowded Room"), index.searchClose("the crownd")!!.map { it.name })
+        assertEquals(listOf("|EN| The Crown"), index.searchClose("the crwn")!!.map { it.name })
+        assertEquals(listOf("Harry Potter"), index.searchClose("hary poter")!!.map { it.name })
+        assertEquals(listOf("Harry Potter"), index.searchClose("harry pottre")!!.map { it.name })
+        assertEquals(listOf("Amélie"), index.searchClose("AMELIA")!!.map { it.name })
+        assertEquals(listOf("Dark"), index.searchClose("dork")!!.map { it.name })
+        // The last word may still be being typed.
+        assertEquals(listOf("Harry Potter"), index.searchClose("hary pot")!!.map { it.name })
+        // Every word must be close to one of the name's.
+        assertEquals(emptyList<LibraryItem>(), index.searchClose("the crownd jewels"))
+        // Too far, or too short to tell a letter wrong from another word.
+        assertEquals(emptyList<LibraryItem>(), index.searchClose("crumbs"))
+        assertEquals(emptyList<LibraryItem>(), index.searchClose("dxyk"))
+        // A number is never another one: "Dark 2" is not "Dark 3".
+        assertEquals(emptyList<LibraryItem>(), index.searchClose("the crownd 2"))
+        assertEquals(emptyList<LibraryItem>(), index.searchClose("drk"))
+        assertEquals(emptyList<LibraryItem>(), index.searchClose("  "))
+        assertEquals(emptyList<LibraryItem>(), index.searchClose("the crownd", limit = 0))
+        assertEquals(emptyList<LibraryItem>(), index.searchClose("the crownd") { true })
+    }
+
+    @Test
+    fun howManyLettersAWordHasWrong() {
+        val distance = BoundedDistance(16)
+        fun d(a: String, b: String, bound: Int = 2, asStart: Boolean = false): Int {
+            val bytes = b.toByteArray()
+            return distance.between(a.toByteArray(), bytes, 0, bytes.size, bound, asStart)
+        }
+        assertEquals(0, d("crown", "crown"))
+        assertEquals(1, d("crownd", "crown"))
+        assertEquals(1, d("crwn", "crown"))
+        assertEquals(1, d("crawn", "crown"))
+        assertEquals(1, d("corwn", "crown"))
+        assertEquals(2, d("crownnd", "crown"))
+        assertEquals(3, d("abcdef", "uvwxyz"))
+        assertEquals(2, d("abcdef", "uvwxyz", bound = 1))
+        assertEquals(0, d("pot", "potter", bound = 0, asStart = true))
+        assertEquals(1, d("pot", "potter", bound = 0))
+        assertEquals(1, d("poter", "potter", bound = 1, asStart = true))
+        assertEquals(0, d("pott", "potter", bound = 1, asStart = true))
+    }
+
+    @Test
     fun aLargeCatalogueIsSearchedQuickly() {
         val count = 60_000
         val body = (1..count).joinToString(",", "[", "]") {
@@ -225,6 +275,13 @@ class CatalogueIndexTest {
         val ms = (System.nanoTime() - started) / 1_000_000 / 20
         assertTrue("a search took $ms ms", ms < 500)
         assertEquals(listOf("|FR| Série numéro 59999"), index.search("numero 59999")!!.map { it.name })
+        // Names close to a mistyped one: every name is compared word by word, still in a moment.
+        val closeStarted = System.nanoTime()
+        repeat(5) { assertEquals(300, index.searchClose("serei numerro")!!.size) }
+        val closeMs = (System.nanoTime() - closeStarted) / 1_000_000 / 5
+        println("A search for close names in $count: $closeMs ms")
+        assertTrue("a search for close names took $closeMs ms", closeMs < 1_000)
+        assertEquals(listOf("|FR| Série numéro 59999"), index.searchClose("serie numerro 59999")!!.map { it.name })
         // Little of it is held: the folded names and two numbers each.
         assertTrue(index.file.length() < 12L * 1024 * 1024)
     }

@@ -31,6 +31,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -115,6 +116,11 @@ data class LibraryUiState(
     val query: String = "",
     /** What a search found: null while nothing is searched for. */
     val results: Load<List<LibraryItem>>? = null,
+    /**
+     * [results] holds no name with [query] in it, only names close to it, as for a word typed with a
+     * letter wrong ([CatalogueIndex.searchClose]): said above them.
+     */
+    val resultsAreClose: Boolean = false,
     val detail: LibraryDetail? = null,
     val playing: PlayRequest? = null,
     /**
@@ -517,7 +523,9 @@ class LibraryModel(
         if (indexes[kind] == null) _state.update { it.copy(results = Load.Loading) }
         val indexed = searchIndex(account, kind, query)
         if (indexed != null) {
-            if (_state.value.query == query && _state.value.kind == kind) _state.update { it.copy(results = Load.Done(visible(indexed))) }
+            if (_state.value.query == query && _state.value.kind == kind) {
+                _state.update { it.copy(results = Load.Done(visible(indexed.items)), resultsAreClose = indexed.close) }
+            }
             return
         }
         _state.update { it.copy(results = Load.Loading) }
@@ -535,6 +543,7 @@ class LibraryModel(
         if (_state.value.query != query || _state.value.kind != kind) return
         _state.update {
             it.copy(
+                resultsAreClose = false,
                 results = when (result) {
                     is LibraryResult.Ok -> Load.Done(visible(result.value))
                     is LibraryResult.Failed -> {
@@ -548,10 +557,11 @@ class LibraryModel(
 
     /**
      * What [query] finds in the index of [kind]: the one in memory, else the one on the box, else the
-     * one being read, waited for (a search would read the same list). Null when there is none, and the
-     * provider is to be searched.
+     * one being read, waited for (a search would read the same list). When no name holds [query], the
+     * names close to it ([CatalogueIndex.searchClose]): "the crownd" finds "The Crown". Null when there
+     * is no index, and the provider is to be searched.
      */
-    private suspend fun searchIndex(account: XtreamLogin, kind: LibraryKind, query: String): List<LibraryItem>? {
+    private suspend fun searchIndex(account: XtreamLogin, kind: LibraryKind, query: String): Found? {
         var index = indexes[kind]
         if (index == null) {
             val build = indexBuilds[kind]?.takeIf { it.isActive }
@@ -572,11 +582,20 @@ class LibraryModel(
         val hidden = hiddenLanguages
         val limit = if (hidden.isEmpty()) XtreamLibrary.SEARCH_LIMIT else XtreamLibrary.SEARCH_LIMIT * 3
         val found = withContext(Dispatchers.Default) {
-            index.search(query, limit)?.filterNot { LanguageTags.isHidden(it.name, hidden) }?.take(XtreamLibrary.SEARCH_LIMIT)
+            fun shown(items: List<LibraryItem>) = items.filterNot { LanguageTags.isHidden(it.name, hidden) }.take(XtreamLibrary.SEARCH_LIMIT)
+            val exact = index.search(query, limit) ?: return@withContext null
+            if (exact.isNotEmpty()) return@withContext Found(shown(exact), close = false)
+            // A letter typed since makes this worthless: it gives way to the next search.
+            val job = coroutineContext.job
+            val close = index.searchClose(query, limit) { !job.isActive } ?: return@withContext null
+            Found(shown(close), close = close.isNotEmpty())
         }
         if (found == null && indexes[kind] === index) indexes.remove(kind)
         return found
     }
+
+    /** What a search of the index found; [close]: names close to what was typed, none with it in. */
+    private class Found(val items: List<LibraryItem>, val close: Boolean)
 
     // ---- the index ----
 

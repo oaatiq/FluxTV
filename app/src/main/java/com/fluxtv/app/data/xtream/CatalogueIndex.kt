@@ -74,6 +74,56 @@ class CatalogueIndex private constructor(
     }
 
     /**
+     * What a search for [query] finds when [search] finds nothing, as for a name typed with a letter
+     * wrong, missing, one too many or two swapped: "the crownd" for "The Crown". The films or series
+     * whose name has, for each word of [query], a word close to it: the same but for one letter in a
+     * word of 4 to 7, two in a longer one; a shorter word, or one with a digit, as it is. The last word may be the start of
+     * one, as it may still be being typed. The closest first, in the provider's order within each; at
+     * most [limit], each id once. Empty when [query] has no word long enough to be mistyped, or once
+     * [stop] says to stop (checked as it goes: a large catalogue takes a moment). Null when the file
+     * can no longer be read.
+     */
+    fun searchClose(query: String, limit: Int = XtreamLibrary.SEARCH_LIMIT, stop: () -> Boolean = { false }): List<LibraryItem>? {
+        if (limit <= 0) return emptyList()
+        val typed = wordsOf(XtreamLibrary.searchKey(query).toByteArray(Charsets.UTF_8))
+        if (typed.none { typosAllowed(it) > 0 }) return emptyList()
+        val lastTyped = typed.last()
+        // The longest first: the fewest names have a word close to it, and a name is passed over as
+        // soon as one word has none.
+        val order = typed.sortedByDescending { it.size }
+        val worst = typed.sumOf { typosAllowed(it) }
+        val ranked = Array(worst + 1) { IntList(minOf(limit, 64)) }
+        val words = IntList(32)
+        val distance = BoundedDistance(order.maxOf { it.size } + MAX_TYPOS + 1)
+        names@ for (i in 0 until size) {
+            if (i and 0xFFF == 0 && stop()) return emptyList()
+            val start = if (i == 0) 0 else nameEnds[i - 1]
+            val end = nameEnds[i]
+            wordBounds(names, start, end, words)
+            var total = 0
+            for (word in order) {
+                val allowed = typosAllowed(word)
+                var best = allowed + 1
+                var w = 0
+                while (w < words.size && best > 0) {
+                    val d = distance.between(word, names, words[w], words[w + 1], allowed, asStart = word === lastTyped)
+                    if (d < best) best = d
+                    w += 2
+                }
+                if (best > allowed) continue@names
+                total += best
+            }
+            val list = ranked[total]
+            if (list.size < limit) list.add(i)
+        }
+        val chosen = IntList(limit)
+        for (list in ranked) for (k in 0 until list.size) if (chosen.size < limit * 2) chosen.add(list[k])
+        val items = read(chosen) ?: return null
+        val seen = HashSet<String>()
+        return items.filter { seen.add(it.id) }.take(limit)
+    }
+
+    /**
      * What the provider's list gave [categoryId], in its order: what a category holds, as far as this
      * index knows, to show before the provider has answered for it. Null when the file can no longer
      * be read, or [stop] said to stop: a large catalogue's file takes a moment to read through, and the
@@ -420,6 +470,41 @@ class CatalogueIndex private constructor(
 
         private const val MAX_TAG = 16
 
+        /** The most letters a word of [searchClose] may have wrong. */
+        private const val MAX_TYPOS = 2
+
+        /**
+         * How many letters a typed [word] may have wrong: see [searchClose]. None in a number, or a
+         * word with one in it ("S02", "2019"): one digit wrong is another season, another year.
+         */
+        internal fun typosAllowed(word: ByteArray): Int = when {
+            word.any { it in '0'.code.toByte()..'9'.code.toByte() } -> 0
+            word.size < 4 -> 0
+            word.size < 8 -> 1
+            else -> MAX_TYPOS
+        }
+
+        /** The words of a folded [text]: its runs of letters and digits. */
+        internal fun wordsOf(text: ByteArray): List<ByteArray> {
+            val bounds = IntList(16)
+            wordBounds(text, 0, text.size, bounds)
+            return (0 until bounds.size step 2).map { text.copyOfRange(bounds[it], bounds[it + 1]) }
+        }
+
+        /** Where each word of [bytes] from [start] to [end] starts and ends, two by two, into [out]. */
+        private fun wordBounds(bytes: ByteArray, start: Int, end: Int, out: IntList) {
+            out.clear()
+            var i = start
+            while (i < end) {
+                while (i < end && !isWordByte(bytes[i])) i++
+                if (i >= end) break
+                val wordStart = i
+                while (i < end && isWordByte(bytes[i])) i++
+                out.add(wordStart)
+                out.add(i)
+            }
+        }
+
         private fun isSeparator(b: Byte): Boolean = b == ' '.code.toByte() || b == '-'.code.toByte() || b == ':'.code.toByte()
 
         private fun trimmedEnd(bytes: ByteArray, start: Int, end: Int): Int {
@@ -442,6 +527,67 @@ internal class IntList(capacity: Int) {
     }
 
     operator fun get(index: Int): Int = values[index]
+
+    fun clear() {
+        size = 0
+    }
+}
+
+/**
+ * How many letters (bytes) one word has wrong for another: one changed, missing, one too many or two
+ * swapped, each counts one. Worked out only as far as [between]'s bound, in rows kept from one word to
+ * the next: [CatalogueIndex.searchClose] compares hundreds of thousands of them.
+ */
+internal class BoundedDistance(capacity: Int) {
+    private var before = IntArray(capacity + 1)
+    private var previous = IntArray(capacity + 1)
+    private var row = IntArray(capacity + 1)
+
+    /**
+     * How far [word] is from the one in [bytes] from [start] to [end]: [bound] + 1 when further than
+     * [bound]. [asStart]: from the closest start of it instead, for a word still being typed. Words of
+     * up to `capacity - bound - 1` bytes.
+     */
+    fun between(word: ByteArray, bytes: ByteArray, start: Int, end: Int, bound: Int, asStart: Boolean): Int {
+        val n = word.size
+        var m = end - start
+        if (asStart) {
+            if (m > n + bound) m = n + bound
+        } else if (m - n > bound || n - m > bound) {
+            return bound + 1
+        }
+        if (bound == 0) {
+            if (m < n || (!asStart && m != n)) return 1
+            for (k in 0 until n) if (word[k] != bytes[start + k]) return 1
+            return 0
+        }
+        var before = before
+        var previous = previous
+        var row = row
+        for (j in 0..m) previous[j] = j
+        for (i in 1..n) {
+            row[0] = i
+            var least = i
+            val a = word[i - 1]
+            for (j in 1..m) {
+                val b = bytes[start + j - 1]
+                var v = previous[j - 1] + (if (a == b) 0 else 1)
+                if (previous[j] + 1 < v) v = previous[j] + 1
+                if (row[j - 1] + 1 < v) v = row[j - 1] + 1
+                if (i > 1 && j > 1 && a == bytes[start + j - 2] && word[i - 2] == b && before[j - 2] + 1 < v) v = before[j - 2] + 1
+                row[j] = v
+                if (v < least) least = v
+            }
+            if (least > bound) return bound + 1
+            val spare = before
+            before = previous
+            previous = row
+            row = spare
+        }
+        var found = previous[m]
+        if (asStart) for (j in 0 until m) if (previous[j] < found) found = previous[j]
+        return if (found > bound) bound + 1 else found
+    }
 }
 
 /** Counts the bytes written through it, so that each film's place in the file is known. */

@@ -50,8 +50,38 @@ class SharedStartTest {
     fun noNameIsLeftEmpty() {
         val names = listOf("FR| SPORTS", "FR| SPORTS HD")
         assertEquals(listOf("SPORTS", "SPORTS HD"), withoutSharedStart(names, "FR| SPORTS"))
+        // Each name loses as much as leaves it something to read: "EVENTS" stays where only "|" follows.
         val signs = listOf("FR| EVENTS |", "FR| EVENTS 2")
-        assertEquals(listOf("EVENTS |", "EVENTS 2"), withoutSharedStart(signs, "FR| EVENTS"))
+        assertEquals(listOf("EVENTS |", "2"), withoutSharedStart(signs, "FR| EVENTS"))
+    }
+
+    private val events = (1..16).map { "|FR| DISNEYPLUS EVENTS %02d".format(it) }
+    private val numbers = (1..16).map { "%02d".format(it) }
+
+    @Test
+    fun aTitleAtTheTopDoesNotKeepTheOtherNamesWhole() {
+        val names = listOf("##### DISNEYPLUS EVENTS #####") + events
+        assertEquals(listOf("##### DISNEYPLUS EVENTS #####") + numbers, withoutSharedStart(names, "FR| DISNEYPLUS EVENTS"))
+    }
+
+    @Test
+    fun oneNameWrittenOtherwiseLosesTheSameStart() {
+        val heading = "FR| DISNEYPLUS EVENTS"
+        for (odd in listOf("FR| DISNEYPLUS EVENTS 16", "|FR| DisneyPlus Events 16", "|FR|  DISNEYPLUS EVENTS 16", "|FR|DISNEYPLUS EVENTS 16")) {
+            assertEquals(odd, numbers, withoutSharedStart(events.dropLast(1) + odd, heading))
+        }
+    }
+
+    @Test
+    fun aNameThatIsTheCategorysOwnShowsWhatItCan() {
+        val names = events + "|FR| DISNEYPLUS EVENTS"
+        assertEquals(numbers + "EVENTS", withoutSharedStart(names, "FR| DISNEYPLUS EVENTS"))
+    }
+
+    @Test
+    fun aStartOnlyAFewNamesShareStays() {
+        val names = listOf("FR| BEIN SPORTS 1", "FR| BEIN SPORTS 2", "BEIN SPORTS 3", "RMC SPORT 1", "RMC SPORT 2")
+        assertSame(names, withoutSharedStart(names, "FR| BEIN SPORTS"))
     }
 
     @Test

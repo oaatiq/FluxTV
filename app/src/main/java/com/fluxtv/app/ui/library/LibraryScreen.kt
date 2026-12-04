@@ -284,6 +284,8 @@ private fun Browse(lib: LibraryUiState, model: LibraryModel, watched: List<Watch
     val shownKey = lib.categoryKey
     val shownCategory = categories.firstOrNull { it.id == shownKey }
     val heading = when {
+        // No name has what was typed in it: those shown are close to it, which the heading says.
+        searching && lib.resultsAreClose && lib.results is Load.Done -> TaggedName(null, "Close to “${lib.query.trim()}”")
         searching -> TaggedName(null, "Results for “${lib.query.trim()}”")
         shownKey == CONTINUE_KEY -> TaggedName(null, "Continue watching")
         shownCategory != null -> LanguageTags.split(shownCategory.name)

@@ -308,9 +308,12 @@ the categories (▲ from the first one) is **Find a channel**: OK opens the TV's
 channels column lists, as each letter is typed, every channel whose name holds it (case and accents
 ignored) or whose number starts with it; ▶ goes into them, ◀ back to the field, and Back clears the
 search. A letter typed on a keyboard anywhere in the list starts a search too. When the
-channels of a category all start with its name, as many providers name them (*|FR| DISNEYPLUS EVENTS
+channels of a category start with its name, as many providers name them (*|FR| DISNEYPLUS EVENTS
 01*, *02*…), the list leaves that start out and shows what tells them apart (*01*, *02*…), which a long
-name would otherwise lose to the *…* at its end; the category's name is at the top. The time is at
+name would otherwise lose to the *…* at its end; the category's name is at the top. Most of them
+starting so is enough: a title the provider puts first (*##### DISNEYPLUS EVENTS #####*) or a name
+written a little otherwise (without the first *|*, in other capitals) stays as it is, or loses the same
+start, and no longer keeps all the others whole. The time is at
 the top right of the list. At the far left of the list is **⚙ Settings**: from the categories, press
 **◀** once more.
 
@@ -699,8 +702,11 @@ playlist that is an account (signed in, or a `get.php` link) has them.
 
 - **Browse.** The provider's categories at the left (a row of chips on a phone), the films or
   series of the one picked as posters, and **Continue watching** first once something has been
-  started. The search field goes through the whole catalogue, ignoring case and accents. Movies and
-  Series switch with one press at the top; Back returns to live TV.
+  started. The search field goes through the whole catalogue, ignoring case and accents. When no
+  name holds what was typed, the names close to it are shown instead, under *Close to “…”*: a
+  word with a letter wrong, missing, one too many or two swapped (*the crownd* finds *The Crown*);
+  one letter in a word of four to seven, two in a longer one, none in a shorter word or a number.
+  Movies and Series switch with one press at the top; Back returns to live TV.
 - **Posters on a TV.** Two rows show whole, as many posters across as the screen holds (five on a
   1280×720 TV), each with one line of title; the line under the grid gives the whole title, its
   year and rating, and what the keys do. ▲ ▼ move a row at a time, **CH+ CH−** (Page up, Page down)
