@@ -105,11 +105,21 @@ class GuideRepository(
 
     /**
      * Whether the guide there is was cut down for all of [channels] (see [Guide.covers]). Working that
-     * out takes every channel's name apart, so it is done away from the main thread.
+     * out takes every channel's name apart, so it is done away from the main thread, and gives way to
+     * the picture and to the remote as loading the guide does.
      */
     suspend fun covers(channels: List<Channel>): Boolean {
         val guide = _guide.value
-        return withContext(Dispatchers.Default) { guide.covers(channels) }
+        return withContext(Dispatchers.Default) {
+            val thread = Process.myTid()
+            val priority = Process.getThreadPriority(thread)
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                guide.covers(channels)
+            } finally {
+                Process.setThreadPriority(thread, priority)
+            }
+        }
     }
 
     /** The playlist in use names no guide, and none is set in Settings: there is nothing to show. */
@@ -200,6 +210,7 @@ class GuideRepository(
 
             val wantedHashes = wanted.map { it.hashCode() }.distinct().sorted().toIntArray()
             val guide = guideOf(all, now, sources, playlistId, wantedHashes)
+            guide.madeFor(channels)
             _guide.value = guide
             save(CachedGuide(now, sources, playlistId, all.map { CachedGuideChannel(it.keys, it.programmes) }, wantedHashes))
             return GuideOutcome.Loaded(guide.channelCount, brokenOff)

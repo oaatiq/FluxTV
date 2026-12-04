@@ -57,8 +57,16 @@ object M3uParser {
      * into lines makes, could run a TV box out of memory. Lines end at \n, \r or \r\n, as before.
      *
      * [onEntry]: each entry as it is read, for a screen to count the channels while they arrive.
+     * [keep]: which entries the playlist keeps. The others are dropped as soon as they are read, so a
+     * list that holds far more than is wanted of it (a provider's get.php, whose films and episodes
+     * can outnumber its channels ten to one) never has to fit in memory whole. [onEntry] still hears
+     * of every entry.
      */
-    fun parse(reader: BufferedReader, onEntry: (M3uEntry) -> Unit = {}): M3uPlaylist {
+    fun parse(
+        reader: BufferedReader,
+        keep: (M3uEntry) -> Boolean = { true },
+        onEntry: (M3uEntry) -> Unit = {}
+    ): M3uPlaylist {
         val out = ArrayList<M3uEntry>()
         val guideUrls = ArrayList<String>()
 
@@ -144,13 +152,22 @@ object M3uParser {
                         val entryName = name?.takeIf { it.isNotBlank() } ?: url
                         val entryIdName = idName?.takeIf { it.isNotBlank() } ?: url
                         val entry = M3uEntry(
-                            entryName, url, shared(logo), shared(group), shared(tvgId), tvgChno,
-                            shared(userAgent), shared(referer),
+                            entryName, url, logo, group, tvgId, tvgChno, userAgent, referer,
                             idName = entryIdName.takeIf { it != entryName },
-                            tvgName = shared(tvgName?.takeIf { it != entryName }),
+                            tvgName = tvgName?.takeIf { it != entryName },
                             guideShiftMin = shift ?: playlistShift
                         )
-                        out.add(entry)
+                        // Only an entry that is kept gets its text shared: the copies of one that is
+                        // dropped go with it, rather than staying on in the shared set until the end.
+                        if (keep(entry)) {
+                            out.add(
+                                entry.copy(
+                                    logo = shared(entry.logo), group = shared(entry.group), tvgId = shared(entry.tvgId),
+                                    userAgent = shared(entry.userAgent), referer = shared(entry.referer),
+                                    tvgName = shared(entry.tvgName)
+                                )
+                            )
+                        }
                         reset()
                         onEntry(entry)
                     }

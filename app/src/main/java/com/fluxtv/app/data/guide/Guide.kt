@@ -3,6 +3,7 @@ package com.fluxtv.app.data.guide
 import com.fluxtv.app.data.model.Channel
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.lang.ref.WeakReference
 import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 
@@ -39,11 +40,33 @@ class Guide(
     private val wantedHashes: IntArray = IntArray(0)
 ) {
     /**
+     * The channel list the guide is known to have been cut down for, by identity: the one it was made
+     * for ([madeFor]), or the last one [covers] found it covered. A playlist's channels stay the same
+     * list until it changes. Held loosely: a playlist that has changed since, while the guide for its
+     * new channels would not load, does not have its old channels kept in memory by it.
+     */
+    @Volatile
+    private var covered: WeakReference<List<Channel>>? = null
+
+    /**
      * Whether the guide was cut down for every channel of [channels]: one the playlist has gained since
      * was left out of it, and has no programmes in it whatever the guide holds for it.
+     *
+     * Working it out takes every channel's names apart, which for 40 000 channels keeps a TV box busy
+     * for a second or more. The hourly look asks again about the same channels each time, so the
+     * answer is only worked out once for them: a guide's channels do not change, nor do a list's.
      */
-    fun covers(channels: List<Channel>): Boolean =
-        channels.all { c -> keysOf(c).all { wantedHashes.binarySearch(it.hashCode()) >= 0 } }
+    fun covers(channels: List<Channel>): Boolean {
+        if (channels === covered?.get()) return true
+        val all = channels.all { c -> keysOf(c).all { wantedHashes.binarySearch(it.hashCode()) >= 0 } }
+        if (all) covered = WeakReference(channels)
+        return all
+    }
+
+    /** The guide was just cut down for [channels], so it covers them: [covers] need not look. */
+    fun madeFor(channels: List<Channel>) {
+        covered = WeakReference(channels)
+    }
 
     /**
      * [programmesFor]'s answers, by channel ([NONE]: it has none). Finding a channel by its names puts

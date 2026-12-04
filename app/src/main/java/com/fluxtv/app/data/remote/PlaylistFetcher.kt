@@ -72,20 +72,22 @@ class PlaylistFetcher(
                     progress.step(LoadStep.Opening)
                     val stream = context.contentResolver.openInputStream(Uri.parse(source))
                         ?: return FetchResult.Failure("empty content")
-                    success(stream.bufferedReader().use { M3uParser.parse(it, progress.entryCounter()) })
+                    success(stream.bufferedReader().use { M3uParser.parse(it, onEntry = progress.entryCounter()) })
                 }
 
                 type == "file" || source.startsWith("/") || source.startsWith("file:") -> {
                     progress.step(LoadStep.Opening)
-                    success(localFile(source).bufferedReader().use { M3uParser.parse(it, progress.entryCounter()) })
+                    success(localFile(source).bufferedReader().use { M3uParser.parse(it, onEntry = progress.entryCounter()) })
                 }
 
                 else -> {
                     val login = XtreamLogin.fromLink(source)
                     if (login != null) {
                         xtream.playlist(login, source, userAgent, progress) { link ->
-                            // get.php lists the account's films and episodes after its channels; only
-                            // the channels, which are all that is kept of it, are counted.
+                            // get.php lists the account's films and episodes after its channels, and
+                            // there can be ten times as many of them. Only the channels are kept of it,
+                            // and only they are counted: the rest are dropped as they are read, rather
+                            // than all held until the list ends, which a TV box may not have room for.
                             download(link, userAgent, progress) { !XtreamClient.isFilmOrEpisode(it.url, login.username) }
                         }
                     } else {
@@ -98,12 +100,12 @@ class PlaylistFetcher(
         }
     }
 
-    /** Downloads and parses the M3U playlist at [url], counting the entries that are [counted]. */
+    /** Downloads and parses the M3U playlist at [url], keeping and counting the entries that are [wanted]. */
     private fun download(
         url: String,
         userAgent: String,
         progress: LoadProgress,
-        counted: (M3uEntry) -> Boolean = { true }
+        wanted: (M3uEntry) -> Boolean = { true }
     ): FetchResult = try {
         val request = Request.Builder()
             .url(url)
@@ -115,7 +117,7 @@ class PlaylistFetcher(
             val body = resp.body ?: return FetchResult.Failure("empty response")
             progress.step(LoadStep.Channels(0))
             // charStream() decodes with the response's charset and drops a BOM, as string() did.
-            success(body.charStream().buffered().use { M3uParser.parse(it, progress.entryCounter(counted)) })
+            success(body.charStream().buffered().use { M3uParser.parse(it, keep = wanted, onEntry = progress.entryCounter(wanted)) })
         }
     } catch (e: Exception) {
         FetchResult.Failure(e.message ?: e.javaClass.simpleName)

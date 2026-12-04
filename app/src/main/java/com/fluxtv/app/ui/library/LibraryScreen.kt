@@ -141,6 +141,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -152,6 +153,14 @@ private const val PREVIEW_DELAY_MS = 300L
 
 /** How long the remote rests on a poster before its page is read, for OK to open it without waiting. */
 private const val PREFETCH_DELAY_MS = 400L
+
+/**
+ * The size a film's or series' page decodes its background at. It is shown faint, behind a dark
+ * shade, so half the screen's width is plenty; at the picture's own size it could take up to 15 MB of
+ * a TV box's memory on each page.
+ */
+private const val BACKDROP_WIDTH_PX = 960
+private const val BACKDROP_HEIGHT_PX = 540
 
 private val OnAccent = Color(0xFF00131C)
 
@@ -239,6 +248,9 @@ private class BrowseMemory {
 
     /** The TV grid's posters, once it has been laid out: for reading the next categories' posters ahead. */
     var posterLayout: PosterLayout? = null
+
+    /** The cards of a list too large to make at once ([MADE_AT_ONCE]), made away from the main thread. */
+    var cards by mutableStateOf<MadeCards?>(null)
 }
 
 private class BeforeSearch(val listKey: String?, val cardKey: String?, val index: Int, val offset: Int)
@@ -314,21 +326,32 @@ private fun Browse(lib: LibraryUiState, model: LibraryModel, watched: List<Watch
     val movieProgress = remember(watched, lib.playlistId) {
         watched.filter { it.playlistId == lib.playlistId && it.kind == WatchEntry.KIND_MOVIE }.associateBy { it.id }
     }
-    // What the grid shows: search results, Continue watching, or the category. A category can hold
-    // thousands; its cards are made once when it changes, not again at every redraw of the screen.
-    val load: Load<List<Card>> = remember(searching, lib.results, shownKey, continueEntries, lib.categories, lib.items, movieProgress, hidden, order, heading) {
+    val listKey = "${lib.kind}|${lib.results != null}|${lib.query.trim()}|$shownKey|$order"
+    // What the grid shows: search results, Continue watching, or the category. Its cards are made once
+    // when one of these changes, not again at every redraw of the screen. A category can hold
+    // thousands of films, and making their cards (each name taken apart, put in order) held a TV box's
+    // main thread for a moment at each category shown and on the way back from each page, while the
+    // remote did nothing: those are made away from it, and kept with the grid's place while a page or
+    // the player is over it, to be there at once on the way back ([BrowseMemory.cards]).
+    val from = CardsFrom(lib.results, shownKey, continueEntries, lib.categories, lib.items, movieProgress, hidden, order, heading)
+    val atOnce = remember(from, listKey) {
+        if (from.unmade == null && from.count <= MADE_AT_ONCE) MadeCards(listKey, from, Load.Done(cardsFrom(from, model))) else null
+    }
+    val load: Load<List<Card>> = from.unmade ?: atOnce?.load ?: memory.cards
+        // Being made again for the same list (a film watched since, the category updated): its cards
+        // as they were meanwhile, rather than "Loading…" in their place and the focus lost.
+        ?.takeIf { it.listKey == listKey }?.load ?: Load.Loading
+    LaunchedEffect(from, listKey) {
         when {
-            searching -> lib.results!!.mapCards { items -> cardsOf(items, null, movieProgress, model) }
-            shownKey == CONTINUE_KEY -> Load.Done(continueEntries.map { cardOf(it, model) })
-            lib.categories is Load.Failed -> lib.categories
-            else -> lib.items.mapCards { items ->
-                cardsOf(order.sort(items.filterNot { LanguageTags.isHidden(it.name, hidden) }), heading, movieProgress, model)
+            from.unmade != null || atOnce != null -> memory.cards = null
+            memory.cards?.let { it.from == from && it.listKey == listKey } != true -> {
+                val cards = withContext(Dispatchers.Default) { cardsFrom(from, model) { ensureActive() } }
+                memory.cards = MadeCards(listKey, from, Load.Done(cards))
             }
         }
     }
     val emptySeries = model.emptySeries.collectAsStateWithLifecycle()
 
-    val listKey = "${lib.kind}|${lib.results != null}|${lib.query.trim()}|$shownKey|$order"
     // The first search of an account waits for its whole list to be read, once: say so, and how far.
     val loadingText = lib.indexing[kind]?.takeIf { searching }?.let { count ->
         "Reading the whole list of ${LibraryModel.noun(kind)} for search, once" + (if (count > 0) ": $count so far…" else "…")
@@ -367,10 +390,65 @@ private class BrowseView(
 
 private class CategoryEntry(val key: String, val name: String, val badge: String?, val count: Int?)
 
-private inline fun <T> Load<T>.mapCards(f: (T) -> List<Card>): Load<List<Card>> = when (this) {
-    is Load.Done -> Load.Done(f(value))
-    is Load.Failed -> this
-    Load.Loading -> Load.Loading
+/**
+ * How many cards are made there and then, as the screen is drawn: a search's (300 at most), Continue
+ * watching, a small category. Made away from the main thread, they would show "Loading…" for a moment
+ * in between, which only flickers; a larger list is worth the moment.
+ */
+private const val MADE_AT_ONCE = 300
+
+/** What the grid's cards are made from: they are made again when one of these changes, and only then. */
+private data class CardsFrom(
+    val results: Load<List<LibraryItem>>?,
+    val shownKey: String?,
+    val continueEntries: List<WatchEntry>,
+    val categories: Load<List<LibraryCategory>>,
+    val items: Load<List<LibraryItem>>,
+    val movieProgress: Map<String, WatchEntry>,
+    val hidden: Set<String>,
+    val order: GridOrder,
+    val heading: TaggedName
+) {
+    /** What the grid shows when there are no cards to make: the list on its way, or what went wrong. */
+    val unmade: Load<List<Card>>?
+        get() {
+            val source: Load<Any> = when {
+                results != null -> results
+                shownKey == CONTINUE_KEY -> return null
+                categories is Load.Failed -> categories
+                else -> items
+            }
+            return when (source) {
+                is Load.Done -> null
+                is Load.Failed -> source
+                Load.Loading -> Load.Loading
+            }
+        }
+
+    /** How many cards there are to make. */
+    val count: Int
+        get() = when {
+            results != null -> (results as? Load.Done)?.value?.size ?: 0
+            shownKey == CONTINUE_KEY -> continueEntries.size
+            else -> (items as? Load.Done)?.value?.size ?: 0
+        }
+}
+
+/** The cards made [from] what is shown, for the list [listKey] ([Browse]). */
+private class MadeCards(val listKey: String, val from: CardsFrom, val load: Load.Done<List<Card>>)
+
+/**
+ * The grid's cards, once [from] has them to make ([CardsFrom.unmade] is null). [check]: between its
+ * steps, to stop making a category's cards once another is shown.
+ */
+private fun cardsFrom(from: CardsFrom, model: LibraryModel, check: () -> Unit = {}): List<Card> {
+    from.results?.let { return cardsOf((it as Load.Done).value, null, from.movieProgress, model) }
+    if (from.shownKey == CONTINUE_KEY) return from.continueEntries.map { cardOf(it, model) }
+    val shown = (from.items as Load.Done).value.filterNot { LanguageTags.isHidden(it.name, from.hidden) }
+    check()
+    val sorted = from.order.sort(shown)
+    check()
+    return cardsOf(sorted, from.heading, from.movieProgress, model)
 }
 
 /**
@@ -1215,10 +1293,16 @@ private fun TouchPosterCard(card: Card, empty: State<Set<String>>, onOpen: () ->
 
 /** A poster or a picture, decoded at the size it is shown at rather than the provider's full size ([posterRequest]). */
 @Composable
-private fun Poster(url: String?, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop, widthPx: Int = 360) {
+private fun Poster(
+    url: String?,
+    modifier: Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    widthPx: Int = 360,
+    heightPx: Int = widthPx * 3 / 2
+) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
-    val request = remember(url, widthPx) { posterRequest(context, url, widthPx) }
+    val request = remember(url, widthPx, heightPx) { posterRequest(context, url, widthPx, heightPx) }
     NetworkImage(model = request, modifier = modifier, contentScale = contentScale, imageLoader = posterLoader(context))
 }
 
@@ -1530,7 +1614,7 @@ private fun DetailLayout(
 ) {
     val touch = LocalTouchUi.current
     Box(Modifier.fillMaxSize().background(Color(0xFF080C14))) {
-        Poster(backdropUrl ?: posterUrl, Modifier.fillMaxSize().graphicsLayer { alpha = 0.25f }, widthPx = 960)
+        Poster(backdropUrl ?: posterUrl, Modifier.fillMaxSize().graphicsLayer { alpha = 0.25f }, widthPx = BACKDROP_WIDTH_PX, heightPx = BACKDROP_HEIGHT_PX)
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF2080C14), Color(0x99080C14)))))
         if (touch) {
             Column(Modifier.fillMaxSize().overscan().verticalScroll(rememberScrollState())) {
@@ -1696,7 +1780,7 @@ private fun SeriesPage(
         ?: season?.episodes?.firstOrNull()?.id
 
     Box(Modifier.fillMaxSize().background(Color(0xFF080C14))) {
-        Poster(details?.backdropUrl ?: poster, Modifier.fillMaxSize().graphicsLayer { alpha = 0.2f }, widthPx = 960)
+        Poster(details?.backdropUrl ?: poster, Modifier.fillMaxSize().graphicsLayer { alpha = 0.2f }, widthPx = BACKDROP_WIDTH_PX, heightPx = BACKDROP_HEIGHT_PX)
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF2080C14), Color(0xB3080C14)))))
         if (touch) {
             LazyColumn(Modifier.fillMaxSize().overscan(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
