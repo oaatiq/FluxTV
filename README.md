@@ -314,6 +314,13 @@ name would otherwise lose to the *…* at its end; the category's name is at the
 the top right of the list. At the far left of the list is **⚙ Settings**: from the categories, press
 **◀** once more.
 
+**Large playlists** (20 000 channels and more) scroll as smoothly as small ones. A held **▲ ▼** moves
+the list one row per frame the TV draws: where the TV is slower than the remote's repeats, the extra
+repeats are dropped instead of queuing, so the list stops as soon as the arrow is let go. *Find a
+channel* searches in the background: the list keeps answering while the letters are typed, and lists
+*Looking for…* until the first answer comes. What is on now is looked up once per channel, not again
+each time its row scrolls back into sight. The same goes for the phone's list and search.
+
 **Settings with any remote.** Hold OK and MENU open Settings, but a TV's own remote often sends
 neither: when an Android TV box is worked with the TV's remote through HDMI-CEC (an LG or Samsung
 remote, among others), the TV keeps the MENU or ⚙ key for its own menu, and holding a key can reach

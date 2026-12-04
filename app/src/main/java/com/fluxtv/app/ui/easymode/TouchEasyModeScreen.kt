@@ -157,9 +157,11 @@ import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.FluxWarning
 import com.fluxtv.app.ui.theme.LocalTextScale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Date
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -1068,19 +1070,23 @@ private fun ChannelBrowser(
     val requested = browse.key ?: state.browseStartKey
     val key = if (entries.any { it.key == requested }) requested else BROWSE_ALL
     val query = browse.query.trim()
-    // Folded once per playlist, and only once someone searches.
-    val searchNames = remember(all) { lazy(LazyThreadSafetyMode.NONE) { all.map { foldForSearch(it.name) } } }
-    val shown = remember(key, query, all, favorites, state.groups) {
-        if (query.isNotEmpty()) {
-            searchChannels(all, searchNames.value, query)
-        } else {
-            when (key) {
-                BROWSE_ALL -> all
-                BROWSE_FAVORITES -> all.filter { it.stableId in favorites }
-                else -> state.groups[key].orEmpty()
-            }
+    // Looked for in the background: with tens of thousands of channels, searching on the main thread
+    // held the list still at each letter (see ChannelSearchIndex). What was found for the letters
+    // before stays listed until the next answer comes, a moment later.
+    val found = rememberChannelSearch(state.searchIndex, query)
+    val searching = query.isNotEmpty() && found?.query != query
+    // The names are folded as soon as the field is touched, before the first letter is typed.
+    LaunchedEffect(browse.searching, state.searchIndex) {
+        if (browse.searching) withContext(Dispatchers.Default) { state.searchIndex.prepare() }
+    }
+    val browsed = remember(key, all, favorites, state.groups) {
+        when (key) {
+            BROWSE_ALL -> all
+            BROWSE_FAVORITES -> all.filter { it.stableId in favorites }
+            else -> state.groups[key].orEmpty()
         }
     }
+    val shown = if (query.isNotEmpty()) found?.channels.orEmpty() else browsed
 
     Column(modifier) {
         if (onSettings != null) {
@@ -1119,6 +1125,7 @@ private fun ChannelBrowser(
         if (shown.isEmpty()) {
             BasicText(
                 when {
+                    searching -> "Looking for “$query”…"
                     query.isNotEmpty() -> "No channel matches “$query”."
                     key == BROWSE_FAVORITES -> "No favorite channels yet.\nPress and hold a channel to add it."
                     else -> "No channels."
@@ -1130,7 +1137,8 @@ private fun ChannelBrowser(
             ChannelColumn(
                 channels = shown,
                 all = all,
-                listKey = "$key\u0000$query",
+                // A search's list starts afresh once its channels have come, not at the letter typed.
+                listKey = if (query.isEmpty()) key else "\u0000search\u0000${found?.query}",
                 heading = key.takeIf { query.isEmpty() && it != BROWSE_ALL && it != BROWSE_FAVORITES },
                 currentId = state.currentChannel?.stableId,
                 favorites = favorites,

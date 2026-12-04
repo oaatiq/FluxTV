@@ -116,6 +116,7 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
                 ChannelListOverlay(
                     allChannels = state.channels,
                     byGroup = state.groups,
+                    searchIndex = state.searchIndex,
                     favorites = state.favorites,
                     currentId = state.currentChannel?.stableId,
                     startKey = state.browseStartKey,

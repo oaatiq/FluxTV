@@ -4,6 +4,7 @@ import com.fluxtv.app.data.model.Channel
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.text.Normalizer
+import java.util.concurrent.ConcurrentHashMap
 
 /** One programme of the guide: when it starts and ends, and its title. Short names keep the cache small. */
 @Serializable
@@ -44,7 +45,24 @@ class Guide(
     fun covers(channels: List<Channel>): Boolean =
         channels.all { c -> keysOf(c).all { wantedHashes.binarySearch(it.hashCode()) >= 0 } }
 
+    /**
+     * [programmesFor]'s answers, by channel ([NONE]: it has none). Finding a channel by its names puts
+     * each of them through several patterns: done again for every row a list of 20 000 channels
+     * scrolled past, and for every row on screen each minute, it held up the scrolling. A channel is
+     * looked up once per guide instead.
+     */
+    private val found = ConcurrentHashMap<Channel, List<Programme>>()
+
     fun programmesFor(channel: Channel): List<Programme>? {
+        found[channel]?.let { return it.takeUnless { list -> list === NONE } }
+        val list = lookUp(channel)
+        // Bounded, for a playlist larger than anyone scrolls through: it starts again.
+        if (found.size >= MAX_REMEMBERED) found.clear()
+        found[channel] = list ?: NONE
+        return list
+    }
+
+    private fun lookUp(channel: Channel): List<Programme>? {
         for (key in idKeysOf(channel)) byKey[key]?.let { return it }
         for (key in nameKeysOf(channel)) byKey[key]?.let { return it }
         return null
@@ -78,6 +96,12 @@ class Guide(
 
     companion object {
         val EMPTY = Guide(emptyMap(), 0L, emptyList(), null, 0)
+
+        /** In [found] for a channel the guide has no programmes for (told apart by identity). */
+        private val NONE: List<Programme> = ArrayList(0)
+
+        /** The most channels [found] keeps the answer for. */
+        private const val MAX_REMEMBERED = 50_000
 
         /**
          * The keys of a tvg-id: the id itself, then the channel it names without its feed.

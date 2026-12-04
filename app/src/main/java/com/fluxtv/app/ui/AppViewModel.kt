@@ -38,6 +38,7 @@ import com.fluxtv.app.playback.PlaybackPhase
 import com.fluxtv.app.playback.PlaybackStatus
 import com.fluxtv.app.playback.PlayerFactory
 import com.fluxtv.app.playback.streamRequestFor
+import com.fluxtv.app.ui.easymode.ChannelSearchIndex
 import com.fluxtv.app.ui.library.GridOrder
 import com.fluxtv.app.ui.library.LibraryModel
 import com.fluxtv.app.setup.AddStatus
@@ -147,6 +148,8 @@ data class UiState(
     val channels: List<Channel> = emptyList(),
     /** The playlist's categories in first-appearance order, each with its channels (see [groupsOf]). */
     val groups: Map<String, List<Channel>> = emptyMap(),
+    /** [channels] ready to be searched by name or number, in the background (see [ChannelSearchIndex]). */
+    val searchIndex: ChannelSearchIndex = ChannelSearchIndex.EMPTY,
     val favorites: Set<String> = emptySet(),
     val favoritesOnly: Boolean = false,
     val currentChannel: Channel? = null,
@@ -365,7 +368,14 @@ class AppViewModel(
                     // The channel on screen keeps up with the playlist: a refresh can move it to a new
                     // address, which retries and re-tunes should then use.
                     val current = _state.value.currentChannel?.let { cur -> sorted.firstOrNull { it.stableId == cur.stableId } }
-                    _state.update { it.copy(channels = sorted, groups = groups, currentChannel = current ?: it.currentChannel) }
+                    _state.update {
+                        it.copy(
+                            channels = sorted,
+                            groups = groups,
+                            searchIndex = ChannelSearchIndex(sorted),
+                            currentChannel = current ?: it.currentChannel
+                        )
+                    }
                     current?.let { container.playerController.updateChannel(it) }
                 }
         }

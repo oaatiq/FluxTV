@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.OrientationEventListener
 import android.view.WindowManager
@@ -25,6 +26,7 @@ import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.EasyOverlay
 import com.fluxtv.app.ui.easymode.TvTextEntry
 import com.fluxtv.app.ui.FluxApp
+import com.fluxtv.app.ui.components.HeldArrowGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -300,8 +302,19 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!touchUi && event.action == KeyEvent.ACTION_DOWN && event.keyCode in ARROW_KEYS) {
+            // A held arrow moves once per frame drawn at most (HeldArrowGate): through 20 000 channels
+            // on a slow TV, its repeats otherwise queued up and the list ran on after it was let go.
+            if (!heldArrows.down(event.repeatCount)) return true
+            val choreographer = Choreographer.getInstance()
+            choreographer.removeFrameCallback(arrowStepDrawn)
+            choreographer.postFrameCallback(arrowStepDrawn)
+        }
         return handleRemoteKey(event) || super.dispatchKeyEvent(event)
     }
+
+    private val heldArrows = HeldArrowGate()
+    private val arrowStepDrawn = Choreographer.FrameCallback { heldArrows.drawn() }
 
     private var holdStartedAt = 0L
     private var lastHoldStepAt = 0L
@@ -472,6 +485,14 @@ class MainActivity : ComponentActivity() {
     private companion object {
         /** How long a new frame rate has to hold before the display mode follows it. */
         const val FRAME_RATE_SETTLE_MS = 3_000L
+
+        /** The remote's arrows, whose repeats [heldArrows] keeps to the pace of the screen. */
+        val ARROW_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT
+        )
 
         /** The keys that are OK on one remote or another. */
         val OK_KEYS = setOf(

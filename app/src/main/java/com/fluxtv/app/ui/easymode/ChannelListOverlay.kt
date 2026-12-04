@@ -85,7 +85,9 @@ import com.fluxtv.app.ui.theme.FluxOnSurface
 import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.LocalTextScale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /**
@@ -156,6 +158,7 @@ private const val PREVIEW_DELAY_MS = 140L
 fun ChannelListOverlay(
     allChannels: List<Channel>,
     byGroup: Map<String, List<Channel>>,
+    searchIndex: ChannelSearchIndex,
     favorites: Set<String>,
     currentId: String?,
     startKey: String,
@@ -186,12 +189,19 @@ fun ChannelListOverlay(
     var query by remember { mutableStateOf("") }
     var searchFocused by remember { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
-    // Folded once per playlist, and only once someone searches.
-    val foldedNames = remember(allChannels) { lazy(LazyThreadSafetyMode.NONE) { allChannels.map { foldForSearch(it.name) } } }
+    // Looked for in the background: with tens of thousands of channels, searching on the main thread
+    // held the screen still at each letter (see ChannelSearchIndex). What was found for the letters
+    // before stays listed until the next answer comes, a moment later.
     val searchQuery = if (shownKey == SEARCH_KEY) query else ""
-    val channels = remember(shownKey, searchQuery, allChannels, favorites) {
+    val found = rememberChannelSearch(searchIndex, searchQuery)
+    val searching = shownKey == SEARCH_KEY && found?.query != searchQuery
+    // The names are folded as soon as the field has the focus, before the first letter is typed.
+    LaunchedEffect(searchFocused, searchIndex) {
+        if (searchFocused) withContext(Dispatchers.Default) { searchIndex.prepare() }
+    }
+    val channels = remember(shownKey, found, allChannels, favorites) {
         when (shownKey) {
-            SEARCH_KEY -> searchChannels(allChannels, foldedNames.value, searchQuery)
+            SEARCH_KEY -> found?.channels.orEmpty()
             BROWSE_ALL -> allChannels
             BROWSE_FAVORITES -> allChannels.filter { it.stableId in favorites }
             else -> byGroup[shownKey].orEmpty()
@@ -223,10 +233,14 @@ fun ChannelListOverlay(
         }
     }
 
-    // Open on the watched channel; a freshly shown category starts at its top.
-    val focusChannelId = currentId?.takeIf { id -> channels.any { it.stableId == id } } ?: channels.firstOrNull()?.stableId
+    // Open on the watched channel; a freshly shown category starts at its top. Worked out once per
+    // list, not at every recomposition: it goes through all of them.
+    val focusChannelId = remember(channels, currentId) {
+        currentId?.takeIf { id -> channels.any { it.stableId == id } } ?: channels.firstOrNull()?.stableId
+    }
     val categoryState = remember { LazyListState(firstVisibleItemIndex = entries.indexOfFirst { it.key == firstKey }.coerceAtLeast(0)) }
-    val channelState = remember(shownKey, searchQuery) {
+    // A search's list starts afresh once its channels have come, not at the letter typed.
+    val channelState = remember(shownKey, found?.query) {
         LazyListState(firstVisibleItemIndex = channels.indexOfFirst { it.stableId == focusChannelId }.coerceAtLeast(0))
     }
     val categoryFocus = remember { FocusRequester() }
@@ -249,7 +263,9 @@ fun ChannelListOverlay(
     val railCount = rail.size
     var railIndex by remember { mutableStateOf(0) }
 
-    LaunchedEffect(pane) {
+    // In the channels, again once a search's channels come in (a new list, so a new state): ▶ or
+    // Search pressed before the search had its answer goes into them as soon as they are there.
+    LaunchedEffect(pane, channelState.takeIf { pane == BrowsePane.CHANNELS && channels.isNotEmpty() }) {
         when (pane) {
             BrowsePane.SETTINGS -> {
                 delay(60)
@@ -422,7 +438,9 @@ fun ChannelListOverlay(
                     BasicText(
                         when (shownKey) {
                             BROWSE_FAVORITES -> "No favorite channels yet."
-                            SEARCH_KEY -> "No channel matches “${query.trim()}”."
+                            SEARCH_KEY ->
+                                if (searching) "Looking for “${query.trim()}”…"
+                                else "No channel matches “${query.trim()}”."
                             else -> "No channels."
                         },
                         style = TextStyle(color = FluxMuted, fontSize = 20.sp)
