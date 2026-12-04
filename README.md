@@ -303,7 +303,11 @@ A channel this TV cannot play at all (protected, or in a format it cannot decode
 
 The channel list has two columns: **categories** on the left (Favorites and All channels first, then the
 playlist's own groups with their channel counts) and the **channels** of the highlighted category on the
-right. It opens on the category of the channel you are watching, with that channel selected. When the
+right. It opens on the category of the channel you are watching, with that channel selected. Above
+the categories (▲ from the first one) is **Find a channel**: OK opens the TV's keyboard, and the
+channels column lists, as each letter is typed, every channel whose name holds it (case and accents
+ignored) or whose number starts with it; ▶ goes into them, ◀ back to the field, and Back clears the
+search. A letter typed on a keyboard anywhere in the list starts a search too. When the
 channels of a category all start with its name, as many providers name them (*|FR| DISNEYPLUS EVENTS
 01*, *02*…), the list leaves that start out and shows what tells them apart (*01*, *02*…), which a long
 name would otherwise lose to the *…* at its end; the category's name is at the top. The time is at

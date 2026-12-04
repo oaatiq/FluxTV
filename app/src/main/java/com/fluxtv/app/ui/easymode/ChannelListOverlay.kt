@@ -1,5 +1,6 @@
 package com.fluxtv.app.ui.easymode
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -25,12 +26,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,11 +45,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.key.Key
@@ -51,10 +59,12 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fluxtv.app.R
@@ -72,6 +82,7 @@ import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
 import com.fluxtv.app.ui.theme.FluxOnSurface
+import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.LocalTextScale
 import kotlinx.coroutines.delay
@@ -108,6 +119,9 @@ private object InstantBringIntoViewSpec : BringIntoViewSpec {
 /** One category of the channel list, on the TV and on a phone: its key, its name and its channel count. */
 internal class CategoryEntry(val key: String, val name: String, val count: Int)
 
+/** The channels column's key while it lists what the search field found. */
+private const val SEARCH_KEY = "\u0000search"
+
 /** How long the D-pad rests on a category before its channels replace the ones on the right. */
 private const val PREVIEW_DELAY_MS = 140L
 
@@ -129,6 +143,11 @@ private const val PREVIEW_DELAY_MS = 140L
  *
  * [guide]: when given, each channel that has it shows what is on now after its name (EPG-06); null
  * when Preferences turns that off. Only the rows on screen look it up, once a minute.
+ *
+ * **Find a channel**, above the categories (▲ from the first one), searches all the channels by name
+ * (case and accents ignored) or number, as on a phone; the channels column lists what it finds as
+ * letters are typed, and ▶ or the keyboard's Search key goes into them. A letter typed on a keyboard
+ * anywhere in the list starts a search. Back clears the search before it does anything else.
  *
  * [connection]: a lost or slow connection, said under the title while it lasts: it is why channels
  * picked now may not start, and the panel covers the corner of the screen where it is said otherwise.
@@ -164,8 +183,15 @@ fun ChannelListOverlay(
     val firstKey = if (entries.any { it.key == startKey }) startKey else BROWSE_ALL
     var shownKey by remember { mutableStateOf(firstKey) }      // category whose channels are listed
     var focusedKey by remember { mutableStateOf(firstKey) }    // category the D-pad is on
-    val channels = remember(shownKey, allChannels, favorites) {
+    var query by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    // Folded once per playlist, and only once someone searches.
+    val foldedNames = remember(allChannels) { lazy(LazyThreadSafetyMode.NONE) { allChannels.map { foldForSearch(it.name) } } }
+    val searchQuery = if (shownKey == SEARCH_KEY) query else ""
+    val channels = remember(shownKey, searchQuery, allChannels, favorites) {
         when (shownKey) {
+            SEARCH_KEY -> searchChannels(allChannels, foldedNames.value, searchQuery)
             BROWSE_ALL -> allChannels
             BROWSE_FAVORITES -> allChannels.filter { it.stableId in favorites }
             else -> byGroup[shownKey].orEmpty()
@@ -174,9 +200,21 @@ fun ChannelListOverlay(
     // Under a category's own name, its channels' names without the start they all share with it
     // ("|FR| DISNEYPLUS EVENTS 01" is "01"), so that what tells them apart is not what gets cut off.
     val names = remember(channels, shownKey) {
-        val heading = shownKey.takeUnless { it == BROWSE_ALL || it == BROWSE_FAVORITES }
+        val heading = shownKey.takeUnless { it == BROWSE_ALL || it == BROWSE_FAVORITES || it == SEARCH_KEY }
         withoutSharedStart(channels.map { it.name }, heading)
     }
+
+    // What is typed shows at once; an emptied search gives the column back to All channels.
+    LaunchedEffect(query) {
+        if (query.isNotBlank()) {
+            focusedKey = SEARCH_KEY
+            shownKey = SEARCH_KEY
+        } else if (shownKey == SEARCH_KEY) {
+            focusedKey = BROWSE_ALL
+            shownKey = BROWSE_ALL
+        }
+    }
+    DisposableEffect(Unit) { onDispose { TvTextEntry.focused = false } }
 
     LaunchedEffect(focusedKey) {
         if (focusedKey != shownKey) {
@@ -188,7 +226,7 @@ fun ChannelListOverlay(
     // Open on the watched channel; a freshly shown category starts at its top.
     val focusChannelId = currentId?.takeIf { id -> channels.any { it.stableId == id } } ?: channels.firstOrNull()?.stableId
     val categoryState = remember { LazyListState(firstVisibleItemIndex = entries.indexOfFirst { it.key == firstKey }.coerceAtLeast(0)) }
-    val channelState = remember(shownKey) {
+    val channelState = remember(shownKey, searchQuery) {
         LazyListState(firstVisibleItemIndex = channels.indexOfFirst { it.stableId == focusChannelId }.coerceAtLeast(0))
     }
     val categoryFocus = remember { FocusRequester() }
@@ -218,9 +256,14 @@ fun ChannelListOverlay(
                 runCatching { railFocus[railIndex.coerceIn(0, railCount - 1)].requestFocus() }
             }
             BrowsePane.CATEGORIES -> {
-                categoryState.scrollToItem(entries.indexOfFirst { it.key == shownKey }.coerceAtLeast(0))
-                delay(60)
-                runCatching { categoryFocus.requestFocus() }
+                if (shownKey == SEARCH_KEY) {
+                    delay(60)
+                    runCatching { searchFocus.requestFocus() }
+                } else {
+                    categoryState.scrollToItem(entries.indexOfFirst { it.key == shownKey }.coerceAtLeast(0))
+                    delay(60)
+                    runCatching { categoryFocus.requestFocus() }
+                }
             }
             BrowsePane.CHANNELS -> if (channels.isNotEmpty()) {
                 delay(60)
@@ -232,6 +275,13 @@ fun ChannelListOverlay(
     val openCategory = { key: String ->
         shownKey = key
         onPaneChange(BrowsePane.CHANNELS)
+    }
+
+    // Back clears a search first, and leaves the focus on the field to type another.
+    BackHandler(enabled = query.isNotEmpty() && (shownKey == SEARCH_KEY || searchFocused)) {
+        query = ""
+        onPaneChange(BrowsePane.CATEGORIES)
+        runCatching { searchFocus.requestFocus() }
     }
 
     // Only ticks while there is a guide to read: without one the list never recomposes for the time.
@@ -271,7 +321,8 @@ fun ChannelListOverlay(
                             Key.DirectionRight -> {
                                 when (pane) {
                                     BrowsePane.SETTINGS -> onPaneChange(BrowsePane.CATEGORIES)
-                                    BrowsePane.CATEGORIES -> openCategory(focusedKey)
+                                    BrowsePane.CATEGORIES ->
+                                        if (!(searchFocused && query.isBlank())) openCategory(focusedKey)
                                     BrowsePane.CHANNELS -> Unit
                                 }
                                 true
@@ -286,7 +337,15 @@ fun ChannelListOverlay(
                                 }
                                 true
                             }
-                            else -> false
+                            // A letter from a keyboard, anywhere in the list but the field, starts a search.
+                            else -> {
+                                val typed = event.nativeKeyEvent.unicodeChar
+                                if (searchFocused || typed <= 0 || !Character.isLetter(typed)) return@onPreviewKeyEvent false
+                                query = (query + String(Character.toChars(typed))).take(SEARCH_MAX)
+                                if (pane != BrowsePane.CATEGORIES) onPaneChange(BrowsePane.CATEGORIES)
+                                runCatching { searchFocus.requestFocus() }
+                                true
+                            }
                         }
                     } else {
                         false
@@ -298,7 +357,8 @@ fun ChannelListOverlay(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
                     SectionTitle(
-                        entries.firstOrNull { it.key == shownKey }?.name ?: "Channels",
+                        if (shownKey == SEARCH_KEY) "Find “${query.trim()}”"
+                        else entries.firstOrNull { it.key == shownKey }?.name ?: "Channels",
                         Modifier.weight(1f, fill = false)
                     )
                     Spacer(Modifier.width(16.dp))
@@ -329,16 +389,30 @@ fun ChannelListOverlay(
                     }
                 }
                 Spacer(Modifier.width(RAIL_GAP))
-                LazyColumn(state = categoryState, modifier = Modifier.width(categoryWidth).fillMaxHeight()) {
-                    itemsIndexed(entries, key = { _, entry -> entry.key }) { _, entry ->
-                        CategoryRow(
-                            name = entry.name,
-                            count = entry.count,
-                            selected = entry.key == shownKey,
-                            modifier = (if (entry.key == shownKey) Modifier.focusRequester(categoryFocus) else Modifier)
-                                .onFocusChanged { if (it.isFocused) focusedKey = entry.key },
-                            onClick = { openCategory(entry.key) }
-                        )
+                Column(Modifier.width(categoryWidth).fillMaxHeight()) {
+                    ChannelSearchField(
+                        query = query,
+                        onQueryChange = { query = it.take(SEARCH_MAX) },
+                        focusRequester = searchFocus,
+                        onFocusChange = { focused ->
+                            searchFocused = focused
+                            TvTextEntry.focused = focused
+                            if (focused && query.isNotBlank()) focusedKey = SEARCH_KEY
+                        },
+                        onSubmit = { if (query.isNotBlank()) openCategory(SEARCH_KEY) }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LazyColumn(state = categoryState, modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        itemsIndexed(entries, key = { _, entry -> entry.key }) { _, entry ->
+                            CategoryRow(
+                                name = entry.name,
+                                count = entry.count,
+                                selected = entry.key == shownKey,
+                                modifier = (if (entry.key == shownKey) Modifier.focusRequester(categoryFocus) else Modifier)
+                                    .onFocusChanged { if (it.isFocused) focusedKey = entry.key },
+                                onClick = { openCategory(entry.key) }
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.width(14.dp))
@@ -346,7 +420,11 @@ fun ChannelListOverlay(
                 Spacer(Modifier.width(14.dp))
                 if (channels.isEmpty()) {
                     BasicText(
-                        if (shownKey == BROWSE_FAVORITES) "No favorite channels yet." else "No channels.",
+                        when (shownKey) {
+                            BROWSE_FAVORITES -> "No favorite channels yet."
+                            SEARCH_KEY -> "No channel matches “${query.trim()}”."
+                            else -> "No channels."
+                        },
                         style = TextStyle(color = FluxMuted, fontSize = 20.sp)
                     )
                 } else {
@@ -374,8 +452,16 @@ fun ChannelListOverlay(
             Spacer(Modifier.height(10.dp))
             BasicText(
                 when (pane) {
-                    BrowsePane.CHANNELS -> "OK: watch  •  Hold OK: favorite  •  ◀: categories  •  Back: exit"
-                    BrowsePane.CATEGORIES -> "OK / ▶: open  •  ◀: Settings  •  Back: exit"
+                    BrowsePane.CHANNELS ->
+                        if (shownKey == SEARCH_KEY) "OK: watch  •  Hold OK: favorite  •  ◀: search  •  Back: clear search"
+                        else "OK: watch  •  Hold OK: favorite  •  ◀: categories  •  Back: exit"
+                    BrowsePane.CATEGORIES ->
+                        if (searchFocused) {
+                            if (query.isBlank()) "OK: type a name or number  •  ▼: categories  •  Back: exit"
+                            else "▶: found channels  •  ▼: categories  •  Back: clear search"
+                        } else {
+                            "OK / ▶: open  •  ▲: find a channel  •  ◀: Settings  •  Back: exit"
+                        }
                     // The rail's buttons are named under them: the hint need not list them again.
                     BrowsePane.SETTINGS ->
                         if (rail.size > 1) "OK: open  •  ▲ ▼: move  •  ▶: categories  •  Back: exit"
@@ -385,6 +471,66 @@ fun ChannelListOverlay(
             )
         }
     }
+}
+
+/** The longest search kept: longer than any channel name worth typing. */
+private const val SEARCH_MAX = 40
+
+/**
+ * **Find a channel**, above the categories: the remote's OK opens the TV's keyboard on it, and a
+ * keyboard types straight into it. ▲ ▼ leave it, as Settings' fields do (a single-line field would
+ * otherwise keep them); the keyboard's Search key goes to what is found ([onSubmit]).
+ */
+@Composable
+private fun ChannelSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    focusRequester: FocusRequester,
+    onFocusChange: (Boolean) -> Unit,
+    onSubmit: () -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(24.dp)
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        textStyle = TextStyle(color = FluxOnSurface, fontSize = 20.sp),
+        cursorBrush = SolidColor(FluxAccent),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
+            .onPreviewKeyEvent { event ->
+                val direction = when (event.key) {
+                    Key.DirectionDown -> FocusDirection.Down
+                    Key.DirectionUp -> FocusDirection.Up
+                    else -> null
+                }
+                direction != null && event.type == KeyEventType.KeyDown && focusManager.moveFocus(direction)
+            }
+            .onFocusChanged {
+                focused = it.isFocused
+                onFocusChange(it.isFocused)
+            }
+            .clip(shape)
+            .background(FluxSurface)
+            .border(3.dp, if (focused) FluxFocus else FluxSurfaceVariant, shape),
+        decorationBox = { field ->
+            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 18.dp), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) {
+                    BasicText(
+                        "\uD83D\uDD0D  Find a channel",
+                        maxLines = 1,
+                        style = TextStyle(color = if (focused) FluxOnSurface else FluxMuted, fontSize = 20.sp)
+                    )
+                }
+                field()
+            }
+        }
+    )
 }
 
 /** A button of the rail: what it says under it, its sign, and what it opens. */
