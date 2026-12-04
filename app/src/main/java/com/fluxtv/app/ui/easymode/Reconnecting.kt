@@ -318,7 +318,7 @@ private fun DrawScope.drawTv(color: Color, crossed: Boolean) {
  * The pause sign: two upright bars, [height] of the icon tall around [centerY] (both in fractions of
  * its size), small on a TV's screen or alone at full size.
  */
-private fun DrawScope.drawPause(color: Color, centerY: Float, height: Float) {
+internal fun DrawScope.drawPause(color: Color, centerY: Float, height: Float) {
     val w = size.minDimension
     val left = (size.width - w) / 2
     val top = (size.height - w) / 2

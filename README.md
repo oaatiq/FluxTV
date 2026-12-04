@@ -377,6 +377,11 @@ The full-screen button turns the screen at once, whichever way the phone is held
 on, the phone takes over again once it is held the new way; with the rotation locked, the screen
 stays as the button left it, so full screen works with the lock on too.
 
+**Pausing.** Sideways, **Pause** sits between Previous and Channels while the channel plays. Paused,
+the picture shows the large **Play** button, which goes on from that moment while the provider still
+has it, and from the live picture otherwise, or after a pause of more than 30 minutes. Another channel
+or Try again plays live. A TV has no pause: the remote's keys are all taken while watching.
+
 **The small player (MotionTV only).** Back on the picture, or the **⌄** button at its top left (in
 the controls when sideways), shrinks it, in a quarter of a second, into a small player in a bottom
 corner, and the channel list takes the whole screen under a *Channels* heading with ⚙ Settings, with

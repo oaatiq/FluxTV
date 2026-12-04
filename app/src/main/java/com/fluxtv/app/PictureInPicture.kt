@@ -104,7 +104,8 @@ class PictureInPicture private constructor(
         activity.lifecycleScope.launch {
             val watching = combine(
                 viewModel.uiState,
-                viewModel.controller.pausedBySystem,
+                // Paused by Android or by the Viewer: nothing playing to keep in sight.
+                combine(viewModel.controller.pausedBySystem, viewModel.controller.pausedByViewer) { a, b -> a || b },
                 viewModel.updates
             ) { state, paused, updates ->
                 val channel = state.currentChannel
