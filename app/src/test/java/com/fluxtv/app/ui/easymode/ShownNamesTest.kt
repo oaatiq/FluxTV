@@ -55,7 +55,7 @@ class ShownNamesTest {
         assertEquals("MBC Drama HD", tidyCapitals("MBC DRAMA HD"))
         assertEquals("beIN Sports 1 FHD", tidyCapitals("BEIN SPORTS 1 FHD"))
         assertEquals("TF1 Séries Films", tidyCapitals("TF1 SÉRIES FILMS"))
-        assertEquals("HBO Max USA", tidyCapitals("HBO MAX USA"))
+        assertEquals("HBO Max Family USA", tidyCapitals("HBO MAX FAMILY USA"))
         assertEquals("Canal+ Sport 4K", tidyCapitals("CANAL+ SPORT 4K"))
         assertEquals("2M Monde", tidyCapitals("2M MONDE"))
     }
