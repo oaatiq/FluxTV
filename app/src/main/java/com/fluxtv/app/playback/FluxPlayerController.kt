@@ -541,9 +541,12 @@ class FluxPlayerController(
         )
     }
 
-    /** Recorded by the UI when FluxTV is back on screen and re-tunes to rebuild the decoder. */
-    fun logReturnToScreen() {
-        logEvent("standby", "Back on screen with a new video surface: re-tuning ${currentChannel?.name}")
+    /**
+     * Recorded by the UI when FluxTV is back on screen and re-tunes to rebuild the decoder, before it
+     * tunes [channel]: the one it was showing, or the one When MotionTV opens chose.
+     */
+    fun logReturnToScreen(channel: Channel) {
+        logEvent("standby", "Back on screen with a new video surface: re-tuning ${channel.name}")
     }
 
     fun clearDiagnostics() {

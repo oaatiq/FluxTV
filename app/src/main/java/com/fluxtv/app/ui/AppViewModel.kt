@@ -1842,7 +1842,7 @@ class AppViewModel(
         retuneWhenOnScreen = false
         opensAgain = false
         // A channel that only waited for its first surface is not coming back from anywhere.
-        if (!tuneAwaitsSurface) container.playerController.logReturnToScreen()
+        if (!tuneAwaitsSurface) container.playerController.logReturnToScreen(channel)
         tuneAwaitsSurface = false
         tuneTo(channel)
         return true
