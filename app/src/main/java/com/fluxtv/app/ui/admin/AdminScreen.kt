@@ -1557,6 +1557,7 @@ private fun DiagnosticsSection(state: UiState, vm: AppViewModel) {
                 InfoRow("Buffering events", d.bufferingEvents.toString())
                 InfoRow("Recoveries", d.recoveryCount.toString())
                 InfoRow("Channel startup time", if (d.startupTimeMs > 0) "${d.startupTimeMs} ms" else "—")
+                if (BuildConfig.PICTURE_TIMING) InfoRow("Time to picture", pictureTimeLabel(d))
                 InfoRow("Volume levelling", d.volumeLevelling)
                 InfoRow("Playback state", d.playbackState)
             }
@@ -1795,6 +1796,16 @@ private fun decodeLabel(d: DiagnosticsSnapshot): String {
 
 private fun formatMbps(bitsPerSecond: Long): String =
     String.format(Locale.getDefault(), "%.1f Mbps", bitsPerSecond / 1_000_000.0)
+
+/**
+ * MotionTV's "Time to picture": how long the channel took to show its picture ("—" while it has not
+ * yet), and once three channels have, what is typical of the last ones (see PictureTimes).
+ */
+private fun pictureTimeLabel(d: DiagnosticsSnapshot): String {
+    val now = if (d.pictureTimeMs > 0) "${d.pictureTimeMs} ms" else "—"
+    if (d.pictureTimesCounted < 3) return now
+    return "$now · typically ${d.typicalPictureTimeMs} ms (last ${d.pictureTimesCounted} channels)"
+}
 
 /** A moment in Settings, in words: "today 17:43" ([whenText]). */
 private fun saidTime(ms: Long): String = whenText(ms, System.currentTimeMillis())

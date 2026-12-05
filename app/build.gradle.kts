@@ -116,6 +116,16 @@ android {
         // Larger channel buttons, channel rows and category chips on phones and tablets, with the
         // search in a Find chip (TouchEasyModeScreen's TouchSize). MotionTV's; FluxTV's are as they were.
         buildConfigField("boolean", "LARGE_TOUCH_CONTROLS", "false")
+        // Previous and Next on phones and tablets name the channel they go to (ChannelSteps.kt).
+        // MotionTV's; FluxTV's say Previous and Next alone, as they did.
+        buildConfigField("boolean", "NAMED_CHANNEL_BUTTONS", "false")
+        // Back to the channel watched before: a button on the phone's picture, and the TV's channel
+        // banner saying where ◀ goes (AppViewModel.previousChannel). MotionTV's; in FluxTV ◀ and the
+        // remote's last-channel key do it as before, unsaid, and the phone has no button for it.
+        buildConfigField("boolean", "BACK_TO_LAST_CHANNEL", "false")
+        // Diagnostics times how long each channel takes to show its picture, and says what is typical
+        // (FluxPlayerController.onRenderedFirstFrame). MotionTV's; FluxTV's Diagnostics are as they were.
+        buildConfigField("boolean", "PICTURE_TIMING", "false")
     }
 
     signingConfigs {
@@ -182,6 +192,9 @@ android {
             buildConfigField("boolean", "CHOSEN_START_CHANNEL", "true")
             buildConfigField("boolean", "CLOSE_SETTINGS_ON_STANDBY", "true")
             buildConfigField("boolean", "LARGE_TOUCH_CONTROLS", "true")
+            buildConfigField("boolean", "NAMED_CHANNEL_BUTTONS", "true")
+            buildConfigField("boolean", "BACK_TO_LAST_CHANNEL", "true")
+            buildConfigField("boolean", "PICTURE_TIMING", "true")
         }
     }
 

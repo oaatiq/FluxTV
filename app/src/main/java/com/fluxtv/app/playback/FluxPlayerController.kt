@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import com.fluxtv.app.AppName
 import com.fluxtv.app.BootTrace
+import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.data.cache.DiagnosticsStore
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.data.model.DiagnosticsEvent
@@ -91,6 +92,13 @@ class FluxPlayerController(
     private val recovery = RecoveryPolicy()
     private var lastLiveRejoinMs = -LIVE_REJOIN_MIN_GAP_MS
     private var prepareStartMs = 0L
+
+    /**
+     * When the channel being tuned was asked for, until its first picture shows; 0 otherwise. Only in
+     * MotionTV ([BuildConfig.PICTURE_TIMING]), which times it ([notePictureShown]).
+     */
+    private var pictureAskedAtMs = 0L
+    private val pictureTimes = PictureTimes()
     private var bufferingEvents = 0
     private var recoveryCount = 0
     private var droppedFramesTotal = 0
@@ -280,6 +288,8 @@ class FluxPlayerController(
         droppedFramesTotal = 0
         stabilityJob?.cancel()
         prepareStartMs = SystemClock.elapsedRealtime()
+        // A channel left before its picture showed is not counted: only the waits seen to their end.
+        if (BuildConfig.PICTURE_TIMING) pictureAskedAtMs = prepareStartMs
 
         // Reported before the player is handed the channel, so that a channel it cannot open at all
         // ends on the failure that load() reports rather than on "preparing".
@@ -290,6 +300,9 @@ class FluxPlayerController(
             // keep showing it until a new decoder replaces it.
             videoDecoder = lastVideoDecoder,
             hardwareDecoding = lastVideoDecoder?.let { !isSoftwareDecoderName(it) },
+            // What is typical is of the channels before this one, and stays while it is tuned.
+            typicalPictureTimeMs = pictureTimes.typical,
+            pictureTimesCounted = pictureTimes.count,
             playbackState = "PREPARING"
         )
         updateStatus(PlaybackPhase.PREPARING, message = null, prompt = false)
@@ -1111,6 +1124,25 @@ class FluxPlayerController(
         diagnosticsStore.append(DiagnosticsEvent(System.currentTimeMillis(), currentChannel?.name, category, message))
     }
 
+    /**
+     * The channel's first picture is on screen (MotionTV, [BuildConfig.PICTURE_TIMING]): how long that
+     * took since it was asked for, in the history ("Picture in …") and on the Diagnostics page with
+     * what is typical of the last channels. Not the same as "Ready in …": the first picture usually
+     * shows, still, a little before the player has enough to play on (on the phone emulator, 40 to
+     * 90 ms before), and a decoder slow to start can draw it after. The two together say which.
+     */
+    private fun notePictureShown() {
+        val ms = SystemClock.elapsedRealtime() - pictureAskedAtMs
+        pictureAskedAtMs = 0L
+        pictureTimes.add(ms)
+        _diagnostics.value = _diagnostics.value.copy(
+            pictureTimeMs = ms,
+            typicalPictureTimeMs = pictureTimes.typical,
+            pictureTimesCounted = pictureTimes.count
+        )
+        logEvent("startup", "Picture in $ms ms")
+    }
+
     /** Re-reads the live figures (buffer, bandwidth, state); the Diagnostics page calls this once a second. */
     fun refreshDiagnostics() {
         val p = bundle?.player ?: return
@@ -1240,6 +1272,12 @@ class FluxPlayerController(
                 Player.STATE_IDLE -> { }
             }
             refreshDiagnostics()
+        }
+
+        override fun onRenderedFirstFrame() {
+            // A last picture of the channel left, drawn just as this one was asked for, comes while
+            // none of this one's tracks are known yet: it is not this channel's.
+            if (pictureAskedAtMs > 0L && bundle?.player?.currentTracks?.isEmpty == false) notePictureShown()
         }
 
         override fun onPlayerError(error: PlaybackException) {

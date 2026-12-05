@@ -446,7 +446,35 @@ implementation.
   comes back after; for 500 ms after either (`SETTLE_MS`), a tap on a channel or on the ★ is not
   taken, so a double tap on Find or ✕ does nothing to what moved under the finger. A 360 × 640 dp
   phone still shows two channels under the card, at Extra large text too (REQ-SEN-010).
-- **Acceptance test** — README → Acceptance testing → *Phone*.
+- **Where Previous and Next lead (MotionTV only)** — `BuildConfig.NAMED_CHANNEL_BUTTONS` in the
+  `play` build type. The channel named is `stepFrom` (`ui/ChannelSteps.kt`), the step
+  `AppViewModel.channelUp` / `channelDown` take for Next, Previous, swipes and ▲ ▼, so the name is
+  always the channel that plays: through `UiState.lineup` (by number, only the favorites while only
+  they show), round at either end. Upright, `PillButton`'s `details`: a line under the word,
+  *number · name* or else the name alone, at 15 sp, made smaller by steps down to 13 sp, the number
+  going before the size does, and cut short (…) only at 13 sp; named, the buttons give the text the
+  arrow's 6 dp gap and 4 dp of each side's padding. Their height is a minimum, so the second line
+  never clips: at Extra large text on a 360 × 640 dp phone they are about 76 dp instead of 72, and
+  two channels still show under the card. Sideways, a caption under ‹ and › (`Captioned`),
+  which TalkBack skips: the buttons' own descriptions name the channel (*Next channel, Business
+  Today*).
+- **Back to the last channel (MotionTV only)** — `BuildConfig.BACK_TO_LAST_CHANNEL`. The channel is
+  `UiState.previousChannelId`, the one ◀ and the last-channel key go back to
+  (`AppViewModel.previousChannel`), kept in memory as before: none after a start until the channel
+  changes. Phone: a *Back to …* button (`BackToButton`, at least 44 dp tall, at most 70 % of the
+  picture's width) at the bottom left of the upright picture, and sideways beside the clock; not on
+  the small player or in picture-in-picture. TV: the channel banner (`ChannelInfoBanner`'s `back`,
+  `BackHint`) has, after a divider, *◀ Back to* over the channel's number and name (at most 340 dp,
+  then …), and the channel playing's own name gives up width first.
+- **Time to picture (MotionTV only)** — `BuildConfig.PICTURE_TIMING`. `FluxPlayerController` times
+  from `playChannel` to `Player.Listener.onRenderedFirstFrame`, counted only once the new channel has
+  tracks (a frame left from the channel before is not its picture), logs *Picture in N ms* under
+  *startup*, and keeps the last 20 (`PictureTimes`), whose median is the typical time: one channel
+  slow to answer does not make the others look slow. Diagnostics → *Time to picture*: the last one,
+  and after three, *typically … (last N channels)*. *Channel startup time* (to `STATE_READY`, the
+  *Ready in … ms* line) is as before; on the emulator the picture came 40–90 ms before it.
+- **Acceptance test** — README → Acceptance testing → *Phone* and the *Phone, MotionTV's …*
+  paragraphs after it; the TV banner's *◀ Back to*: *Banner, guide and clock*.
 
 ## Visual feedback for streaming problems (added section)
 - **Every problem that impacts the stream is on screen while it lasts, and goes by itself once the

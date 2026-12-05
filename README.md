@@ -423,6 +423,14 @@ still shows two channels under the buttons, at Extra large text too. Sideways, �
 channel or the ★ that has just moved under the finger. FluxTV from GitHub keeps its sizes and its
 *Find a channel* field.
 
+**Where the buttons lead (MotionTV only).** Under their word, Previous and Next name the channel
+they lead to, *1 · World News*: the one a swipe would play, in the order of the channel numbers
+(only the favorites, while only they are shown), going round at either end. Where the number and
+name do not fit, the name shows alone, in slightly smaller text if need be. After a channel change,
+**Back to** and the channel watched before show at the bottom left of the picture: a tap goes back
+to it, as ◀ does on a TV, and the button then names the other one. Sideways, the names are under ‹
+and ›, and Back to is at the top beside the clock. FluxTV from GitHub has neither.
+
 **Sideways** (turn the phone, or press the full-screen button in the corner of the picture), the
 picture fills the screen. A tap shows the controls for eight seconds after the last touch: **‹ Previous**, **Channels** and
 **Next ›** in the middle, the channel playing with its ★ at the bottom, and the clock, ⚙ Settings and
@@ -509,7 +517,8 @@ when it ends, and a thin bar under it for how much of it has gone) and **Next** 
 starts), and stays on a little longer (7 s instead of 4.5 s) to be read.
 A large clock with the day and date shows at the top right together with the banner. **▶** on any
 remote, and the Info or Guide key on remotes that have one, show the banner again without changing
-channel.
+channel. On MotionTV the banner also says, at its right, which channel **◀** goes back to
+(*◀ Back to* over *1 · World News*), from the first channel change on.
 
 The guide is the XMLTV file the playlist names in its first line (`#EXTM3U url-tvg="…"`, or
 `x-tvg-url`), or the link set for the playlist in **Settings → Playlists → (playlist) → Programme
@@ -612,7 +621,11 @@ the TV* still needs is said under its name, and its button is in the panel (**�
 - **Diagnostics** — live stream health and a persisted event history for troubleshooting: channel
   reachability, resolution, frame rate, **hardware vs software decoding**, codecs, bitrate,
   bandwidth, buffered duration, dropped frames, buffering events, recoveries, channel startup
-  time and the volume levelling gain. If FluxTV ever closes by itself, the next start adds a *crash*
+  time (until the channel is ready to play) and the volume levelling gain. On MotionTV, **Time to
+  picture** is how long the last channel took to show its first picture after it was chosen and,
+  once three channel changes have been timed, what is typical of the last twenty (the middle one, so
+  that one slow channel does not make the rest look slow); the history has a *Picture in … ms* line
+  for each. If FluxTV ever closes by itself, the next start adds a *crash*
   line saying what failed and where; a picture that froze while the sound played on is restarted
   and noted under *decoder*. Each *error* line says what caused it: the HTTP status the provider
   answered (`HTTP 403 Forbidden`: refused, often another TV on the same subscription; `HTTP 404`:
@@ -1089,7 +1102,9 @@ channels in the current category (Back); and keep watching after a brief network
 channel about a minute after FluxTV starts: the banner shows Now and Next with their times, and the
 clock and date show at the top right. Press ▶ or Info (or choose the channel already playing in the
 list) to see the banner again; ▶ again hides it. Press ◀: the channel watched before comes back, and
-◀ again returns. Type a channel number: its logo and name show under the digits before it plays; a
+◀ again returns. On MotionTV, the first banner after starting has no *◀ Back to*; after a channel
+change, the banner names the channel before at its right, and after ◀ it names the other one; a name
+too long for it ends in …, and at Extra large text the banner still fits. Type a channel number: its logo and name show under the digits before it plays; a
 number no channel has says *No channel* at once. Hold OK: after a moment a ring fills around ⚙, then
 says to let go, and Settings opens when OK is let go; a plain press of OK still opens the channel
 list, with no ring. In the channel list, hold OK on a channel: a message at the top says it was added
@@ -1236,6 +1251,18 @@ change. On a 360 dp wide phone, and with **Text size** at Extra large, Previous 
 and two channels show under the categories. Sideways, **Channels**: Find works the same, and Back
 closes the search, then the list. FluxTV from GitHub: the *Find a channel* field above the
 categories, and the sizes as before.
+
+**Phone, MotionTV's Previous, Next and Back to.** Upright, on channel 2, Previous and Next name
+channels 1 and 3 under their word (*1 · World News*); on the first channel, Previous names the last.
+Press Next: the channel it named plays, and **Back to** with the name of channel 2 shows at the
+bottom left of the picture. Tap it: channel 2 comes back, and the button names the other one. After
+starting, there is no Back to until the channel changes; the small player has none. On a 360 × 640 dp
+phone with **Text size** at Extra large, a name that does not fit loses its number first, then ends
+in …, and two channels still show under the categories. Sideways, a tap: the names under ‹ and ›,
+and Back to beside the clock, all on screen at Extra large too (640 × 360 dp). **Settings →
+Diagnostics → Time to picture**: a time in ms for the last
+channel, and after three changes, *typically … (last N channels)*. FluxTV from GitHub: Previous and
+Next without names, no Back to, and no Time to picture.
 
 **MotionTV, which channel it opens on.** In **Settings → Preferences**, go to **Opens on** and press
 ▶: the line names the channel on now, and the panel says *Always* that channel under *A chosen

@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -108,6 +109,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -115,6 +117,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -127,6 +130,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
@@ -166,6 +170,7 @@ import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.components.TagBadge
 import com.fluxtv.app.ui.components.isolatedText
 import com.fluxtv.app.ui.components.slidesWhenCut
+import com.fluxtv.app.ui.stepFrom
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
 import com.fluxtv.app.ui.theme.FluxOnSurface
@@ -337,6 +342,8 @@ fun TouchEasyModeScreen(
 
     val channel = state.currentChannel
     val isFavorite = channel != null && channel.stableId in state.favorites
+    // MotionTV: the channel watched before, which a button on the picture goes back to.
+    val backChannel = if (BuildConfig.BACK_TO_LAST_CHANNEL) rememberBackChannel(state) else null
     val recovery = state.playback.showRecoveryPrompt
     // Android's pause gets the Play button below rather than a notice.
     val notice = rememberStreamNotice(state.playback, pausedBySystem = false)
@@ -559,7 +566,10 @@ fun TouchEasyModeScreen(
                                 onLeaveFullscreen = { controlsShown = false; onFullscreen(false) },
                                 onMinimize = if (canMinimize) vm::minimizePlayer else null,
                                 // Paused, the Play button in the middle takes its place.
-                                onPause = if (pausedBySystem || channel == null) null else ({ controlsShown = false; vm.togglePause() })
+                                onPause = if (pausedBySystem || channel == null) null else ({ controlsShown = false; vm.togglePause() }),
+                                steps = rememberChannelSteps(state),
+                                back = backChannel,
+                                onBack = { touched(); vm.previousChannel() }
                             )
                         } else if (state.showInfoBanner && channel != null) {
                             LandscapeBanner(channel, guide, isFavorite)
@@ -599,6 +609,23 @@ fun TouchEasyModeScreen(
                             modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
                             size = 44.dp
                         ) { FullscreenGlyph(leave = false, color = FluxOnSurface, modifier = Modifier.size(20.dp)) }
+                    }
+
+                    // MotionTV, upright: back to the channel watched before, in the corner the others
+                    // leave, short of the full-screen button.
+                    if (portrait && channel != null && backChannel != null) {
+                        BackToButton(
+                            backChannel,
+                            onClick = {
+                                focusManager.clearFocus()
+                                vm.previousChannel()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp)
+                                .fillMaxWidth(0.7f)
+                                .wrapContentWidth(Alignment.Start)
+                        )
                     }
 
                     if (!portrait && state.overlay == EasyOverlay.CHANNEL_LIST) {
@@ -1016,6 +1043,9 @@ private fun ChannelPanel(
     LaunchedEffect(cardShown) { movedAt.longValue = SystemClock.uptimeMillis() }
     val settled = { !TouchSize.large || SystemClock.uptimeMillis() - movedAt.longValue > SETTLE_MS }
     val select: (Channel) -> Unit = { if (settled()) onSelect(it) }
+    val steps = rememberChannelSteps(state)
+    val previousDetails = stepDetails(steps.previous)
+    val nextDetails = stepDetails(steps.next)
     Column(modifier.windowInsetsPadding(insets)) {
         AnimatedVisibility(visible = heading, enter = MiniEnter, exit = MiniExit) {
             PanelHeading(onSettings = vm::requestAdmin)
@@ -1051,6 +1081,7 @@ private fun ChannelPanel(
                                 height = TouchSize.channelButton,
                                 textSize = TouchSize.channelButtonText,
                                 iconSize = TouchSize.channelButtonIcon,
+                                details = previousDetails,
                                 onClick = vm::channelDown
                             )
                             PillButton(
@@ -1061,6 +1092,7 @@ private fun ChannelPanel(
                                 height = TouchSize.channelButton,
                                 textSize = TouchSize.channelButtonText,
                                 iconSize = TouchSize.channelButtonIcon,
+                                details = nextDetails,
                                 onClick = vm::channelUp
                             )
                             // Settings is not among them: it is on the picture's top right corner, as
@@ -1901,6 +1933,8 @@ private fun LandscapeBanner(channel: Channel, guide: Guide, isFavorite: Boolean)
  * playing at the bottom with its favorite star, and Settings and leaving full screen at the top,
  * after MotionTV's ⌄, which makes the picture small ([onMinimize]; null where there is none).
  * [onPause]: Pause, between Previous and Channels, while the channel plays.
+ * MotionTV names under Previous and Next the channel each goes to ([steps]), and offers the channel
+ * watched before ([back]) beside the clock.
  * A tap on the picture, or a few seconds untouched, hides them.
  */
 @Composable
@@ -1915,8 +1949,13 @@ private fun LandscapeControls(
     onSettings: () -> Unit,
     onLeaveFullscreen: () -> Unit,
     onMinimize: (() -> Unit)?,
-    onPause: (() -> Unit)? = null
+    onPause: (() -> Unit)? = null,
+    steps: ChannelSteps = ChannelSteps.NONE,
+    back: Channel? = null,
+    onBack: () -> Unit = {}
 ) {
+    val previousName = shownNameOf(steps.previous)
+    val nextName = shownNameOf(steps.next)
     // No touch handling of its own: a tap between the buttons reaches the picture, which hides them.
     Box(Modifier.fillMaxSize().background(Color(0x8C000000)).overscan()) {
         Row(Modifier.align(Alignment.TopStart).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1930,34 +1969,56 @@ private fun LandscapeControls(
                 FullscreenGlyph(leave = true, color = FluxOnSurface, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.weight(1f))
+            if (back != null) {
+                BackToButton(back, onClick = onBack, modifier = Modifier.widthIn(max = 280.dp))
+                Spacer(Modifier.width(12.dp))
+            }
             ClockPill()
             Spacer(Modifier.width(12.dp))
             RoundButton("Settings", onClick = onSettings) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
         }
+        // MotionTV: the channel Previous and Next go to, under each, with room kept under the others.
+        val captions = BuildConfig.NAMED_CHANNEL_BUTTONS
         Row(
             Modifier.align(Alignment.Center),
             horizontalArrangement = Arrangement.spacedBy(28.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            RoundButton("Previous channel", onClick = onPrevious, size = TouchSize.sideChannelButton) {
-                Glyph(Icons.AutoMirrored.Filled.KeyboardArrowLeft, FluxOnSurface, TouchSize.sideChannelGlyph)
-            }
-            if (onPause != null) {
-                RoundButton("Pause", onClick = onPause, size = TouchSize.sideChannelButton) {
-                    Canvas(Modifier.size(TouchSize.sidePauseGlyph)) { drawPause(FluxOnSurface, centerY = 0.5f, height = 0.7f) }
+            Captioned(captions, previousName) {
+                RoundButton(
+                    previousName?.let { "Previous channel, $it" } ?: "Previous channel",
+                    onClick = onPrevious,
+                    size = TouchSize.sideChannelButton
+                ) {
+                    Glyph(Icons.AutoMirrored.Filled.KeyboardArrowLeft, FluxOnSurface, TouchSize.sideChannelGlyph)
                 }
             }
-            PillButton(
-                "Channels",
-                Icons.AutoMirrored.Filled.List,
-                primary = true,
-                height = TouchSize.sideChannels,
-                textSize = TouchSize.sideChannelsText,
-                iconSize = TouchSize.sideChannelsIcon,
-                onClick = onChannels
-            )
-            RoundButton("Next channel", onClick = onNext, size = TouchSize.sideChannelButton) {
-                Glyph(Icons.AutoMirrored.Filled.KeyboardArrowRight, FluxOnSurface, TouchSize.sideChannelGlyph)
+            if (onPause != null) {
+                Captioned(captions, null) {
+                    RoundButton("Pause", onClick = onPause, size = TouchSize.sideChannelButton) {
+                        Canvas(Modifier.size(TouchSize.sidePauseGlyph)) { drawPause(FluxOnSurface, centerY = 0.5f, height = 0.7f) }
+                    }
+                }
+            }
+            Captioned(captions, null) {
+                PillButton(
+                    "Channels",
+                    Icons.AutoMirrored.Filled.List,
+                    primary = true,
+                    height = TouchSize.sideChannels,
+                    textSize = TouchSize.sideChannelsText,
+                    iconSize = TouchSize.sideChannelsIcon,
+                    onClick = onChannels
+                )
+            }
+            Captioned(captions, nextName) {
+                RoundButton(
+                    nextName?.let { "Next channel, $it" } ?: "Next channel",
+                    onClick = onNext,
+                    size = TouchSize.sideChannelButton
+                ) {
+                    Glyph(Icons.AutoMirrored.Filled.KeyboardArrowRight, FluxOnSurface, TouchSize.sideChannelGlyph)
+                }
             }
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
@@ -2111,7 +2172,10 @@ private fun RoundButton(
 
 /**
  * A button with a word on it, and an icon before or after it ([iconAtEnd]). [height], [textSize]
- * and [iconSize]: larger for the buttons used all the time ([TouchSize]).
+ * and [iconSize]: larger for the buttons used all the time ([TouchSize]). [details]: a smaller line
+ * under the word, on the side of the icon, in a longer and a shorter form (MotionTV's Previous and
+ * Next name there the channel they go to, with and without its number): the line is kept as large as
+ * it can be, in the first form that fits at that size, and only cut short at its smallest.
  */
 @Composable
 private fun PillButton(
@@ -2123,19 +2187,24 @@ private fun PillButton(
     height: Dp = 48.dp,
     textSize: Float = PILL_TEXT_SP,
     iconSize: Dp = 24.dp,
+    details: List<String> = emptyList(),
     onClick: () -> Unit
 ) {
     val color = if (primary) OnAccent else FluxOnSurface
     val style = TextStyle(color = color, fontSize = textSize.sp, fontWeight = FontWeight.SemiBold)
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
+    // With a line under the label, the text has a little more of the width: the arrow's own margin
+    // is gap enough beside it.
+    val named = details.isNotEmpty()
+    val gap = if (named) 0.dp else 6.dp
     BoxWithConstraints(
         modifier
             .heightIn(min = height)
             .clip(RoundedCornerShape(height / 2))
             .background(if (primary) FluxAccent else FluxSurfaceVariant)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = if (named) 12.dp else 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         // On a narrow phone, or with the phone's text set large, a label that would not fit whole
@@ -2143,7 +2212,7 @@ private fun PillButton(
         // size, though: past that it is cut short after all. Measured step by step, as Android 14
         // and later enlarge small text more than large text.
         val bounded = constraints.hasBoundedWidth
-        val room = constraints.maxWidth - if (icon != null) with(density) { (iconSize + 6.dp).roundToPx() } else 0
+        val room = constraints.maxWidth - if (icon != null) with(density) { (iconSize + gap).roundToPx() } else 0
         val fontSize = remember(label, measurer, room, textSize) {
             val smallest = PILL_MIN_TEXT_SP / density.fontScale
             fun width(sp: Float) = measurer.measure(label, style.copy(fontSize = sp.sp), maxLines = 1, softWrap = false).size.width
@@ -2151,21 +2220,49 @@ private fun PillButton(
             while (bounded && sp > smallest && width(sp) > room) sp = maxOf(smallest, sp * 0.95f)
             sp
         }
+        val detailStyle = TextStyle(color = if (primary) OnAccent else FluxMuted, fontSize = PILL_DETAIL_SP.sp)
+        val detail: Pair<String, Float>? = remember(details, measurer, room) {
+            val smallest = PILL_MIN_DETAIL_SP / density.fontScale
+            fun fits(text: String, sp: Float) = !bounded ||
+                measurer.measure(text, detailStyle.copy(fontSize = sp.sp), maxLines = 1, softWrap = false).size.width <= room
+            // Larger text before the longer form: the number goes before the line gets smaller.
+            fun fitted(): Pair<String, Float> {
+                var sp = PILL_DETAIL_SP
+                while (sp > smallest) {
+                    details.firstOrNull { fits(it, sp) }?.let { return it to sp }
+                    sp = maxOf(smallest, sp * 0.95f)
+                }
+                return (details.firstOrNull { fits(it, smallest) } ?: details.last()) to smallest
+            }
+            if (details.isEmpty()) null else fitted()
+        }
         val textWidth = if (bounded) Modifier.widthIn(max = with(density) { room.coerceAtLeast(0).toDp() }) else Modifier
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null && !iconAtEnd) {
                 Glyph(icon, color, iconSize)
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(gap))
             }
-            BasicText(
-                label,
-                textWidth,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = style.copy(fontSize = fontSize.sp)
-            )
+            if (detail == null) {
+                BasicText(
+                    label,
+                    textWidth,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = style.copy(fontSize = fontSize.sp)
+                )
+            } else {
+                Column(textWidth, horizontalAlignment = if (iconAtEnd) Alignment.End else Alignment.Start) {
+                    BasicText(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = style.copy(fontSize = fontSize.sp))
+                    BasicText(
+                        detail.first,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = detailStyle.copy(fontSize = detail.second.sp)
+                    )
+                }
+            }
             if (icon != null && iconAtEnd) {
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(gap))
                 Glyph(icon, color, iconSize)
             }
         }
@@ -2176,9 +2273,135 @@ private fun PillButton(
 private const val PILL_TEXT_SP = 17f
 private const val PILL_MIN_TEXT_SP = 13f
 
+/** The size of the line under a pill button's label ([PillButton]'s details), and the smallest it is made. */
+private const val PILL_DETAIL_SP = 15f
+private const val PILL_MIN_DETAIL_SP = 13f
+
 @Composable
 private fun Glyph(icon: ImageVector, tint: Color, size: Dp) {
     Image(icon, contentDescription = null, modifier = Modifier.size(size), colorFilter = ColorFilter.tint(tint))
+}
+
+/** Where Previous and Next go from the channel playing ([stepFrom]), for their buttons to name. */
+@Stable
+private class ChannelSteps(val previous: Channel?, val next: Channel?) {
+    companion object {
+        val NONE = ChannelSteps(null, null)
+    }
+}
+
+/**
+ * The channels Previous and Next go to (MotionTV, [BuildConfig.NAMED_CHANNEL_BUTTONS]); none in
+ * FluxTV, or with no other channel to go to. Worked out again only when the lineup or the channel
+ * playing changes, not as the playback status does.
+ */
+@Composable
+private fun rememberChannelSteps(state: UiState): ChannelSteps {
+    if (!BuildConfig.NAMED_CHANNEL_BUTTONS) return ChannelSteps.NONE
+    val currentId = state.currentChannel?.stableId
+    return remember(state.channels, state.favorites, state.favoritesOnly, currentId) {
+        val lineup = state.lineup
+        if (lineup.size < 2) ChannelSteps.NONE
+        else ChannelSteps(stepFrom(lineup, currentId, -1), stepFrom(lineup, currentId, 1))
+    }
+}
+
+/** [channel]'s name as the list shows it (its provider's label left out, capitals tidied); null for none. */
+@Composable
+private fun shownNameOf(channel: Channel?): String? =
+    channel?.let { rememberShownName(it.name, it.group).text }
+
+/**
+ * "3 · Business Today", under Previous or Next upright (MotionTV): the channel it goes to, and the
+ * name alone for a narrow button ([PillButton]'s details). The name is set apart so that an Arabic
+ * one leaves the number before it. None for no channel.
+ */
+@Composable
+private fun stepDetails(channel: Channel?): List<String> {
+    if (channel == null) return emptyList()
+    val name = isolatedText(rememberShownName(channel.name, channel.group).text)
+    return listOf("${channel.number} · $name", name)
+}
+
+/**
+ * Sideways, a control of the middle row with [caption] under it (MotionTV names there the channel
+ * Previous and Next go to); the others get the same room under them, empty, so that all the buttons
+ * stay in line. As it was, with no caption, where [captions] is false (FluxTV). The caption is not
+ * read out apart: the button's own description says it.
+ */
+@Composable
+private fun Captioned(captions: Boolean, caption: String?, content: @Composable () -> Unit) {
+    if (!captions) {
+        content()
+        return
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.height(TouchSize.sideChannelButton), contentAlignment = Alignment.Center) { content() }
+        Spacer(Modifier.height(6.dp))
+        BasicText(
+            caption?.let(::isolatedText).orEmpty(),
+            modifier = Modifier.widthIn(max = 132.dp).clearAndSetSemantics { },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(
+                color = FluxOnSurface,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                shadow = Shadow(Color.Black, blurRadius = 6f)
+            )
+        )
+    }
+}
+
+/**
+ * MotionTV, on the picture: back to the channel watched before ([channel]), as ◀ and the remote's
+ * last-channel key do on a TV ([AppViewModel.previousChannel], [BuildConfig.BACK_TO_LAST_CHANNEL]).
+ * Once there it offers the channel just left, so that two taps go between two channels.
+ */
+@Composable
+private fun BackToButton(channel: Channel, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val name = rememberShownName(channel.name, channel.group)
+    Row(
+        modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Scrim)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 10.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Glyph(BackToGlyph, FluxOnSurface, 22.dp)
+        Spacer(Modifier.width(6.dp))
+        BasicText(
+            "Back to ${isolatedText(name.text)}",
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(color = FluxOnSurface, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        )
+    }
+}
+
+/**
+ * A curved arrow turning back ([BackToButton]): Material's Undo, which the small icon set FluxTV uses
+ * lacks. It turns the other way where text runs from right to left, as the arrows of Previous do.
+ */
+private val BackToGlyph: ImageVector by lazy {
+    ImageVector.Builder("BackTo", 24.dp, 24.dp, 24f, 24f, autoMirror = true)
+        .path(fill = SolidColor(Color.Black)) {
+            moveTo(12.5f, 8f)
+            curveToRelative(-2.65f, 0f, -5.05f, 0.99f, -6.9f, 2.6f)
+            lineTo(2f, 7f)
+            verticalLineToRelative(9f)
+            horizontalLineToRelative(9f)
+            lineToRelative(-3.62f, -3.62f)
+            curveToRelative(1.39f, -1.16f, 3.16f, -1.88f, 5.12f, -1.88f)
+            curveToRelative(3.54f, 0f, 6.55f, 2.31f, 7.6f, 5.5f)
+            lineToRelative(2.37f, -0.78f)
+            curveTo(21.08f, 11.03f, 17.15f, 8f, 12.5f, 8f)
+            close()
+        }
+        .build()
 }
 
 /**

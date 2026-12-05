@@ -82,6 +82,11 @@ Tick what works, and note what does not (see section 5).
       the search is the **Find** chip before the categories; its **✕**, or Back, closes it.
 - [ ] Phone (new): **Previous**, **Next**, the channels in the list and the category chips are easy
       to hit, and the ★ is beside the channel's name. A small phone still shows channels under them.
+- [ ] Phone (new): **Previous** and **Next** say which channel they go to. After you change channel,
+      **Back to …** on the picture takes you back to the one before (sideways: at the top, beside
+      the clock).
+- [ ] TV (new): after you change channel, the banner at the bottom says which channel ◀ goes back
+      to.
 - [ ] The programme guide: what is on now and next under the channel.
 - [ ] Settings → Playlists: under your test account, *Xtream login* with its channels, and *Active
       until* a date (or *Active, no end date*).
@@ -159,7 +164,9 @@ Use the **feedback address shown on the test invitation page**. Please include:
 - what you did, what you expected, and what happened, with the time it happened;
 - a screenshot or a short screen recording if you can;
 - for a channel or film that would not play: a photo or screenshot of MotionTV's
-  **Settings → Diagnostics → History**, which says what the server answered.
+  **Settings → Diagnostics → History**, which says what the server answered;
+- if channels seem slow to change: the **Time to picture** line in **Settings → Diagnostics**,
+  which says how long the last one took and what is typical.
 
 Reviews on the Play Store page are public: please send problems through the feedback address
 instead.

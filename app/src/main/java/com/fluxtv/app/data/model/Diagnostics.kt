@@ -21,6 +21,15 @@ data class DiagnosticsSnapshot(
     val bufferingEvents: Int = 0,
     val recoveryCount: Int = 0,
     val startupTimeMs: Long = 0L,
+    /**
+     * How long the channel took to show its first picture after it was asked for (MotionTV): usually
+     * a little less than [startupTimeMs], the picture showing still before it plays on; more with a
+     * decoder slow to start. 0 until the picture shows.
+     */
+    val pictureTimeMs: Long = 0L,
+    /** What is typical of the last channels tuned ([pictureTimesCounted] of them): see PictureTimes. */
+    val typicalPictureTimeMs: Long = 0L,
+    val pictureTimesCounted: Int = 0,
     /** What Preferences → Even out the volume is doing to the channel playing: "Off", or its gain. */
     val volumeLevelling: String = "—",
     val playbackState: String = "IDLE"

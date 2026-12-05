@@ -153,6 +153,12 @@ data class UiState(
     val favorites: Set<String> = emptySet(),
     val favoritesOnly: Boolean = false,
     val currentChannel: Channel? = null,
+    /**
+     * The channel watched before [currentChannel], where ◀ and the remote's last-channel key go
+     * ([AppViewModel.previousChannel]); null until a channel has been changed. Possibly gone from
+     * [channels] since, after a refresh or another playlist put in use: look it up there.
+     */
+    val previousChannelId: String? = null,
     val playback: PlaybackStatus = PlaybackStatus(),
     val showInfoBanner: Boolean = false,
     val numberEntry: String = "",
@@ -705,6 +711,7 @@ class AppViewModel(
         _state.update {
             it.copy(
                 currentChannel = channel,
+                previousChannelId = previousChannelId,
                 overlay = EasyOverlay.NONE,
                 numberEntry = "",
                 transientMessage = null,
@@ -837,12 +844,7 @@ class AppViewModel(
     }
 
     private fun step(direction: Int) {
-        val lineup = _state.value.lineup
-        if (lineup.isEmpty()) return
-        val index = lineup.indexOfFirst { it.stableId == currentChannelId }
-        val next = if (index < 0) lineup.first()
-        else lineup[((index + direction) % lineup.size + lineup.size) % lineup.size]
-        tuneTo(next)
+        stepFrom(_state.value.lineup, currentChannelId, direction)?.let(::tuneTo)
     }
 
     // ---------- overlays ----------

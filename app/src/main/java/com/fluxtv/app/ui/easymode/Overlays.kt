@@ -49,9 +49,11 @@ import androidx.compose.ui.unit.sp
 import com.fluxtv.app.data.guide.Guide
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.ui.AppViewModel
+import com.fluxtv.app.ui.UiState
 import com.fluxtv.app.ui.components.InTextDirection
 import com.fluxtv.app.ui.components.NetworkImage
 import com.fluxtv.app.ui.components.TagBadge
+import com.fluxtv.app.ui.components.isolatedText
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
@@ -139,13 +141,24 @@ fun ClockText(modifier: Modifier = Modifier) {
 }
 
 /**
+ * The channel watched before the one playing ([UiState.previousChannelId]), while the playlist still
+ * has it: where ◀ goes on a TV, and MotionTV's Back to … on a phone. Null before any change.
+ */
+@Composable
+internal fun rememberBackChannel(state: UiState): Channel? {
+    val id = state.previousChannelId
+    return remember(state.channels, id) { id?.let { wanted -> state.channels.firstOrNull { it.stableId == wanted } } }
+}
+
+/**
  * Bottom channel banner shown briefly on tune-in (REQ-SEN-014: number, logo, name), with what is on
  * now and next when the programme guide has it, and a thin bar under Now for how much of it has gone.
  * The name is the largest line, on two lines rather than cut, without the provider's label its
  * category says ("|MA|" under "ARAB| MOROCCO"); the number beside it is a little smaller.
+ * [back]: MotionTV says at its end what ◀ goes back to ([BackHint]); null says nothing there.
  */
 @Composable
-fun ChannelInfoBanner(channel: Channel, guide: Guide) {
+fun ChannelInfoBanner(channel: Channel, guide: Guide, back: Channel? = null) {
     val now = rememberMinuteClock()
     val nowNext = remember(guide, channel, now) { guide.nowAndNext(channel, now) }
     val timeFormat = rememberTimeFormat()
@@ -170,8 +183,9 @@ fun ChannelInfoBanner(channel: Channel, guide: Guide) {
                 NetworkImage(model = logoUrl, modifier = Modifier.size(64.dp))
                 Spacer(Modifier.width(20.dp))
             }
-            // As wide as its widest line, so the progress bar can span the lines above it.
-            Column(Modifier.width(IntrinsicSize.Max)) {
+            // As wide as its widest line, so the progress bar can span the lines above it; with what
+            // ◀ goes back to after it, narrower when there is not room for both, not that.
+            Column(Modifier.then(if (back != null) Modifier.weight(1f, fill = false) else Modifier).width(IntrinsicSize.Max)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (name.badge != null) {
                         TagBadge(name.badge, fontSize = 20.sp)
@@ -208,7 +222,35 @@ fun ChannelInfoBanner(channel: Channel, guide: Guide) {
                     }
                 }
             }
+            if (back != null) {
+                Spacer(Modifier.width(36.dp))
+                Box(Modifier.width(1.dp).height(64.dp).background(Color(0x33FFFFFF)))
+                Spacer(Modifier.width(28.dp))
+                BackHint(back)
+            }
         }
+    }
+}
+
+/**
+ * At the end of MotionTV's banner: "◀ Back to" and the channel watched before, which ◀ (or the
+ * remote's last-channel key) goes back to ([com.fluxtv.app.BuildConfig.BACK_TO_LAST_CHANNEL]). The
+ * key is there, unsaid, in FluxTV.
+ */
+@Composable
+private fun BackHint(back: Channel) {
+    val name = rememberShownName(back.name, back.group)
+    Column {
+        KeyHint("◀", "Back to")
+        Spacer(Modifier.height(10.dp))
+        BasicText(
+            // The name set apart, so that an Arabic one leaves the number before it.
+            "${back.number} · ${isolatedText(name.text)}",
+            modifier = Modifier.widthIn(max = 340.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(color = FluxOnSurface, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+        )
     }
 }
 
