@@ -53,13 +53,17 @@ internal object ProviderTag {
     fun split(name: String): TaggedName {
         val labelled = LanguageTags.split(name)
         if (labelled.tag != null) return labelled
-        val bar = BAR.matchEntire(name)
+        // Both patterns start with a capital, after any spaces, and need their sign: a name that
+        // cannot match is not matched against them (most names, each time a row scrolls into sight;
+        // see LanguageTags.split).
+        if (LanguageTags.firstNonSpace(name) !in 'A'..'Z') return labelled
+        val bar = if ('|' in name) BAR.matchEntire(name) else null
         if (bar != null) {
             val tag = bar.groupValues[1]
             val code = tag.substringBefore('-')
             if (code.length <= 3 || code in REGIONS) return tagged(name, tag, bar.groupValues[2])
         }
-        val colon = COLON.matchEntire(name) ?: return labelled
+        val colon = (if (':' in name) COLON.matchEntire(name) else null) ?: return labelled
         return tagged(name, colon.groupValues[1], colon.groupValues[2])
     }
 
@@ -146,7 +150,10 @@ private const val VOWELS = "AEIOUYÀÁÂÄÃÅÈÉÊËÌÍÎÏÒÓÔÖÕÙÚÛÜ
 
 private fun isWordPart(c: Char) = c.isLetterOrDigit() || c == '\'' || c == '’' || c == '-'
 
-private fun isLatin(c: Char) = Character.UnicodeScript.of(c.code) == Character.UnicodeScript.LATIN
+/** Whether [c] is a Latin letter; the plain ones are told without looking it up. */
+private fun isLatin(c: Char) =
+    if (c.code < 0x80) c in 'A'..'Z' || c in 'a'..'z'
+    else Character.UnicodeScript.of(c.code) == Character.UnicodeScript.LATIN
 
 /** A [NameShower] for the names under [heading], tidied as Preferences says ([LocalTidyNames]). */
 @Composable

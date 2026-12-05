@@ -12,10 +12,29 @@ private fun isSeparator(c: Char) = c.isWhitespace() || c in SEPARATORS
 private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
 private val MARKS = Regex("\\p{M}+")
 
-/** The words of [text], in lower case and without accents, so that "Séries" is "series". */
-internal fun foldedWords(text: String): List<String> =
-    Normalizer.normalize(text, Normalizer.Form.NFD).replace(MARKS, "").lowercase(Locale.ROOT)
-        .split(NON_WORD).filter { it.isNotEmpty() }
+/**
+ * The words of [text], in lower case and without accents, so that "Séries" is "series". A text of
+ * plain letters, digits and signs (most labels, "FR" or "AR-4K", each time a row shows one) has no
+ * accents to take off, and its words are its runs of letters and digits: it is cut up here, as the
+ * patterns would, without them.
+ */
+internal fun foldedWords(text: String): List<String> {
+    if (text.any { it.code >= 0x80 }) {
+        return Normalizer.normalize(text, Normalizer.Form.NFD).replace(MARKS, "").lowercase(Locale.ROOT)
+            .split(NON_WORD).filter { it.isNotEmpty() }
+    }
+    val words = ArrayList<String>(2)
+    var start = -1
+    for (i in 0..text.length) {
+        val inWord = i < text.length && text[i].let { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+        if (inWord && start < 0) start = i
+        if (!inWord && start >= 0) {
+            words += text.substring(start, i).lowercase(Locale.ROOT)
+            start = -1
+        }
+    }
+    return words
+}
 
 /**
  * The names a category's channel list shows: without the start most of them share, when the

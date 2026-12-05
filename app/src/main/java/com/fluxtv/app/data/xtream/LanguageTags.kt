@@ -26,14 +26,33 @@ object LanguageTags {
     /** Labels that say how a film is made, not its language: shown, but never a language to hide. */
     private val NOT_LANGUAGES = setOf("4K", "8K", "UHD", "FHD", "HD", "SD", "HEVC", "H265", "3D", "HDR", "VIP", "NEW")
 
-    /** [name] split at its label; a name that is only a label, or has none, is all [TaggedName.rest]. */
+    /**
+     * [name] split at its label; a name that is only a label, or has none, is all [TaggedName.rest].
+     * A name that does not start with | or [ is not matched against either pattern: each row of a
+     * channel list scrolling into sight asks, and a pattern match is a call into the system's regex
+     * library, which most names cannot match anyway.
+     */
     fun split(name: String): TaggedName {
-        val match = BARS.matchEntire(name) ?: BRACKETS.matchEntire(name) ?: return TaggedName(null, name.trim())
+        val first = firstNonSpace(name)
+        val match = when (first) {
+            '|' -> BARS.matchEntire(name)
+            '[' -> BRACKETS.matchEntire(name)
+            else -> null
+        } ?: return TaggedName(null, name.trim())
         val tag = match.groupValues[1].trim()
         val rest = match.groupValues[2].trim()
         if (tag.none { it.isLetter() } || rest.none { it.isLetterOrDigit() }) return TaggedName(null, name.trim())
         return TaggedName(tag, rest)
     }
+
+    /**
+     * The first character of [text] that is not a space, or null for none. A pattern that starts
+     * `^\s*` and a sign can only match a text whose first such character is that sign, as long as
+     * every character the pattern's `\s` takes for a space is skipped here. Kotlin's isWhitespace
+     * covers all of Android's but U+0085 (next line), so that one is skipped too. Skipping a few
+     * more (U+001C to U+001F) only means the pattern is asked, and answers no.
+     */
+    fun firstNonSpace(text: String): Char? = text.firstOrNull { !it.isWhitespace() && it != '\u0085' }
 
     /** The language [tag] stands for: its first word in capitals ("AR" of "AR-4K"), or null for "4K" and the like. */
     fun languageOf(tag: String): String? {
