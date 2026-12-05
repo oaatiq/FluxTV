@@ -14,17 +14,25 @@ import android.provider.Settings
  *
  * Best effort — a platform that refuses the start must never take the app down with it — so
  * [isFluxTvOnScreen] a few seconds later is what says whether it actually worked.
+ *
+ * [tvTurnedOn]: started because the TV turned on or woke, which is FluxTV opening (Preferences → When
+ * MotionTV opens) even when it comes back from behind another app; not when it comes back after an
+ * update of its own.
  */
-internal fun launchFluxTv(context: Context, fromBoot: Boolean) {
+internal fun launchFluxTv(context: Context, fromBoot: Boolean, tvTurnedOn: Boolean = true) {
     try {
         context.startActivity(
             Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(BootTrace.EXTRA_FROM_BOOT, fromBoot)
+                .putExtra(EXTRA_TV_TURNED_ON, tvTurnedOn)
         )
     } catch (_: Exception) {
     }
 }
+
+/** On the intent [launchFluxTv] starts FluxTV with: it was started by the TV turning on or waking. */
+internal const val EXTRA_TV_TURNED_ON = "com.fluxtv.app.TV_TURNED_ON"
 
 /** True while FluxTV has something on screen, so it does not need starting or bringing forward. */
 internal fun isFluxTvOnScreen(): Boolean {

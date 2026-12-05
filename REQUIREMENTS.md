@@ -23,6 +23,19 @@ implementation.
   `settings.lastChannelStableId`. If FluxTV is covered or left before that first tune, the channel is
   tuned once FluxTV is back on screen, never played behind another app. A channel is remembered as
   the last one once it has been on for 3 s (or FluxTV leaves the screen), not at every zap.
+- **Which channel it opens on (MotionTV only)** — `BuildConfig.CHOSEN_START_CHANNEL`, true in the
+  `play` build type: Preferences → *Opens on* (*When MotionTV opens*) is *Last channel*
+  (REQ-START-001/002, the default) or *A chosen channel*, kept per playlist
+  (`SavedPlaylist.startChannelStableId`, `FluxSettings.openOnChosenChannel`). `ui/StartChannel.kt`
+  picks the channel (`startChannelOf`: the chosen one if the lineup has it, else the last, else the
+  first; `StartChannelTest`). It applies at every opening: a start (`tuneStartChannel`), the app's
+  icon while it is in the background (`MainActivity.onNewIntent`), the TV turning on or waking
+  (`launchFluxTv`'s `EXTRA_TV_TURNED_ON`), and a TV that went into standby with it on screen
+  (`onActivityStop` with the screen off); coming back from Settings, Back or the recent apps keeps the
+  channel on (`AppViewModel.opensAgain`, `channelToResume`). A chosen channel not among those TV shows,
+  or gone from the playlist, leaves the last channel, and Preferences says why (`startChannelState`).
+  Settings: `ui/admin/StartChannelUi.kt` (the TV's line and the phone's buttons, and the list of
+  channels to choose from, `AdminSection.START_CHANNEL`). FluxTV's builds are unchanged.
 - **REQ-START-003** — no profile/playlist/engine/quality prompts; startup is automatic.
 - **REQ-START-004** — instant start from `PlaylistCache`; a channel starts once 1.5 s is buffered
   (`PlayerFactory`), 5 s after a stall.

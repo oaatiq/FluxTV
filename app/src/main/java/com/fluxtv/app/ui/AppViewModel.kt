@@ -329,6 +329,18 @@ class AppViewModel(
     private var videoSurfaceReady = false
     private var retuneWhenOnScreen = false
 
+    /** FluxTV has left the screen (stopped), until it is back (resumed). */
+    private var leftScreen = false
+
+    /**
+     * Coming back on screen is FluxTV opening, for Preferences → When MotionTV opens: it left the screen
+     * because the TV went into standby ([onActivityStop]), or its icon or the TV turning on brought it
+     * back ([onOpenedAgain]). Then it comes back on the chosen channel ([channelToResume]) rather than
+     * the one left. Coming back from anywhere else (Back, the recent apps, Settings) goes on with the
+     * channel left.
+     */
+    private var opensAgain = false
+
     /** Set while a channel chosen without a video surface waits for one (see [tuneTo]). */
     private var tuneAwaitsSurface = false
     private var surfaceWatchJob: Job? = null
@@ -500,14 +512,20 @@ class AppViewModel(
 
     /**
      * Tunes the channel FluxTV starts on: the one last watched in the playlist in use, else the first
-     * of the lineup. Each playlist remembers its own.
+     * of the lineup. Each playlist remembers its own. [opening]: FluxTV is opening, rather than
+     * putting another playlist in use, so the channel chosen in Preferences → When MotionTV opens
+     * comes first, where there is one (see StartChannel.kt).
      */
-    private fun tuneStartChannel(s: FluxSettings, sorted: List<Channel>) {
+    private fun tuneStartChannel(s: FluxSettings, sorted: List<Channel>, opening: Boolean = true) {
         val lineup = lineupOf(sorted, s.favorites, s.favoritesOnly)
-        if (lineup.isEmpty()) return
-        val target = lineup.firstOrNull { it.stableId == s.lastChannelStableId } ?: lineup.first()
+        val chosen = if (opening) chosenStartChannelId(s) else null
+        val target = startChannelOf(lineup, s.lastChannelStableId, chosen) ?: return
         if (resumed && _state.value.mode == AppMode.EASY) tuneTo(target) else tuneWhenBack(target)
     }
+
+    /** The channel chosen to open on, while Preferences → When MotionTV opens says A chosen channel. */
+    private fun chosenStartChannelId(s: FluxSettings): String? =
+        if (BuildConfig.CHOSEN_START_CHANNEL && s.openOnChosenChannel) s.startChannelStableId else null
 
     /**
      * A playlist is set, but none could be loaded and none was saved before: typically the TV started
@@ -1204,11 +1222,14 @@ class AppViewModel(
         return outcome
     }
 
-    /** Chooses the channel to resume once Settings is left: the one last watched in the playlist in use. */
+    /**
+     * Chooses the channel to resume once Settings is left: the one last watched in the playlist in use.
+     * Another playlist is not FluxTV opening, so not its chosen channel either.
+     */
     private suspend fun tuneActivePlaylist() {
         val s = container.settingsRepository.settings.first()
         val sorted = withContext(Dispatchers.Default) { container.channelRepository.channels.value.sortedBy { it.number } }
-        tuneStartChannel(s, sorted)
+        tuneStartChannel(s, sorted, opening = false)
     }
 
     fun renamePlaylist(id: String, name: String) {
@@ -1479,6 +1500,35 @@ class AppViewModel(
         viewModelScope.launch { container.settingsRepository.setStartOnBoot(value) }
     }
 
+    /**
+     * Preferences → When MotionTV opens: on a chosen channel ([on]), or on the last one watched. A
+     * chosen channel is never without one: with none chosen that the lineup still has, it starts with
+     * the channel on now ([firstChoiceOf]), which OK in Settings can change. One chosen before is kept
+     * when the last channel is picked instead, so that going back finds it.
+     */
+    fun setOpenOnChosenChannel(on: Boolean) {
+        val st = _state.value
+        val repo = container.settingsRepository
+        val playlistId = container.channelRepository.playlistId
+        val lineup = st.lineup
+        val kept = st.settings.startChannelStableId?.takeIf { id -> lineup.any { it.stableId == id } }
+        val first = if (on && kept == null && playlistId != null) {
+            firstChoiceOf(lineup, st.currentChannel?.stableId, st.settings.lastChannelStableId)
+        } else {
+            null
+        }
+        viewModelScope.launch {
+            if (first != null && playlistId != null) repo.chooseStartChannel(playlistId, first.stableId)
+            else repo.setOpenOnChosenChannel(on)
+        }
+    }
+
+    /** Preferences → When MotionTV opens, a channel chosen in its list: MotionTV opens on [channel]. */
+    fun chooseStartChannel(channel: Channel) {
+        val playlistId = container.channelRepository.playlistId ?: return
+        viewModelScope.launch { container.settingsRepository.chooseStartChannel(playlistId, channel.stableId) }
+    }
+
     /** The player name sent to the provider; blank goes back to FluxTV's own. */
     fun setUserAgent(value: String) {
         viewModelScope.launch { container.settingsRepository.setUserAgent(value) }
@@ -1608,7 +1658,11 @@ class AppViewModel(
     fun onActivityResume() {
         resumed = true
         onScreen.value = true
+        leftScreen = false
         if (retuneIfReturning()) return
+        // Nothing to put back on screen: an opening is over before it began. (With Settings open, the
+        // channel waits until Settings is left, and so does the opening.)
+        if (!retuneWhenOnScreen) opensAgain = false
         if (retuneWhenOnScreen && !videoSurfaceReady && _state.value.mode == AppMode.EASY) watchForSurface()
         if (_state.value.mode == AppMode.EASY) container.playerController.onResume()
     }
@@ -1654,7 +1708,23 @@ class AppViewModel(
         // Standby can be followed by the power going off: a channel still waiting to be saved is
         // saved now.
         if (lastChannelJob?.isActive == true) saveLastChannel(0)
+        leftScreen = true
+        // The TV going into standby (its screen off as FluxTV leaves it): waking it is FluxTV opening,
+        // for Preferences → When MotionTV opens. Not a phone, whose screen goes off all day long.
+        if (BuildConfig.CHOSEN_START_CHANNEL && container.isTelevision && !screenIsOn()) opensAgain = true
     }
+
+    /**
+     * FluxTV, off screen, was opened again: from its icon on the home screen, or by the TV turning on
+     * or waking ([com.fluxtv.app.launchFluxTv]), from behind another app as well. That is opening, for
+     * Preferences → When MotionTV opens; coming back by Back or the recent apps is not.
+     */
+    fun onOpenedAgain() {
+        if (BuildConfig.CHOSEN_START_CHANNEL && leftScreen) opensAgain = true
+    }
+
+    private fun screenIsOn(): Boolean =
+        getApplication<Application>().getSystemService(PowerManager::class.java)?.isInteractive ?: true
 
     /**
      * The picture-in-picture window went up ([on]) or away (PictureInPicture, a phone with MotionTV).
@@ -1770,6 +1840,7 @@ class AppViewModel(
         if (_state.value.mode != AppMode.EASY) return false
         val channel = channelToResume() ?: return false
         retuneWhenOnScreen = false
+        opensAgain = false
         // A channel that only waited for its first surface is not coming back from anywhere.
         if (!tuneAwaitsSurface) container.playerController.logReturnToScreen()
         tuneAwaitsSurface = false
@@ -1780,9 +1851,16 @@ class AppViewModel(
     /**
      * The channel to put back on screen: the current one as the playlist now has it, or the first of
      * the lineup when the playlist no longer has it at all (another provider was loaded in Settings).
+     * Back from standby ([opensAgain]), the channel chosen in Preferences → When MotionTV opens
+     * comes first, as at a start.
      */
     private fun channelToResume(): Channel? {
         val st = _state.value
+        if (opensAgain) {
+            chosenStartChannelId(st.settings)
+                ?.let { id -> st.lineup.firstOrNull { it.stableId == id } }
+                ?.let { return it }
+        }
         val current = st.currentChannel ?: return null
         if (st.channels.isEmpty() || st.channels.any { it.stableId == current.stableId }) return current
         return st.lineup.firstOrNull() ?: current

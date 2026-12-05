@@ -303,7 +303,7 @@ class UpdateManager(
         if (!attempt.relaunch) return@withContext
         delay(RELAUNCH_CHECK_MS)
         if (isFluxTvOnScreen()) return@withContext
-        launchFluxTv(appContext, fromBoot = false)
+        launchFluxTv(appContext, fromBoot = false, tvTurnedOn = false)
         record(
             if (canStartItself(appContext)) "Starting ${AppName} again on the new version"
             else "Starting ${AppName} again on the new version (without \"Display over other apps\", " +

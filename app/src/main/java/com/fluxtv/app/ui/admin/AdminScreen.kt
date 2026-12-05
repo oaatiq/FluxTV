@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -118,7 +119,10 @@ import java.util.Locale
  * a provider) open from [PLAYLISTS].
  */
 internal enum class AdminSection {
-    MENU, PLAYLISTS, PLAYLIST, ADD_BY_PHONE, ADD_BY_TYPING, SIGN_IN, CHANNELS, PREFERENCES, DIAGNOSTICS, UPDATES
+    MENU, PLAYLISTS, PLAYLIST, ADD_BY_PHONE, ADD_BY_TYPING, SIGN_IN, CHANNELS, PREFERENCES,
+    /** Preferences → When MotionTV opens: the channels to choose the one it opens on from. */
+    START_CHANNEL,
+    DIAGNOSTICS, UPDATES
 }
 
 /**
@@ -155,12 +159,26 @@ fun AdminScreen(state: UiState, vm: AppViewModel, onExitApp: () -> Unit) {
     var playlistId by remember { mutableStateOf<String?>(null) }
     // The part of Settings last opened from the menu, where the focus is when Back returns to it.
     var menuKey by remember { mutableStateOf<String?>(null) }
-    val open: (AdminSection) -> Unit = { menuKey = it.name; section = it }
+    // Where Preferences is when it opens: at its top from the menu; back from the channels of When
+    // MotionTV opens, on that setting (the TV's focus) or where it was scrolled to (a phone).
+    var preferencesKey by remember { mutableStateOf<String?>(null) }
+    var preferencesScroll by remember { mutableStateOf(ScrollState(0)) }
+    val open: (AdminSection) -> Unit = {
+        menuKey = it.name
+        preferencesKey = null
+        preferencesScroll = ScrollState(0)
+        section = it
+    }
+    val backToPreferences: () -> Unit = {
+        preferencesKey = OPENS_ON_KEY
+        section = AdminSection.PREFERENCES
+    }
     val goBack: () -> Unit = {
         when (section) {
             AdminSection.MENU -> vm.exitAdmin()
             AdminSection.PLAYLIST, AdminSection.ADD_BY_PHONE, AdminSection.ADD_BY_TYPING, AdminSection.SIGN_IN ->
                 section = AdminSection.PLAYLISTS
+            AdminSection.START_CHANNEL -> backToPreferences()
             else -> section = AdminSection.MENU
         }
     }
@@ -168,13 +186,27 @@ fun AdminScreen(state: UiState, vm: AppViewModel, onExitApp: () -> Unit) {
 
     val touch = LocalTouchUi.current
     val inPlaylists = section in PLAYLIST_SCREENS
+    val inPreferences = section == AdminSection.START_CHANNEL
     Column(Modifier.fillMaxSize().overscan()) {
         if (section != AdminSection.MENU) {
             if (touch) {
-                TouchBackButton(if (inPlaylists) "Playlists" else "Settings", onClick = goBack)
+                TouchBackButton(
+                    when {
+                        inPlaylists -> "Playlists"
+                        inPreferences -> "Preferences"
+                        else -> "Settings"
+                    },
+                    onClick = goBack
+                )
                 Spacer(Modifier.height(8.dp))
             } else {
-                TvBreadcrumb(if (inPlaylists) listOf("Settings", "Playlists") else listOf("Settings"))
+                TvBreadcrumb(
+                    when {
+                        inPlaylists -> listOf("Settings", "Playlists")
+                        inPreferences -> listOf("Settings", "Preferences")
+                        else -> listOf("Settings")
+                    }
+                )
                 Spacer(Modifier.height(4.dp))
             }
         }
@@ -215,13 +247,21 @@ fun AdminScreen(state: UiState, vm: AppViewModel, onExitApp: () -> Unit) {
                 AdminSection.ADD_BY_TYPING -> AddByTypingSection(state, vm, onDone = { section = AdminSection.PLAYLISTS })
                 AdminSection.SIGN_IN -> SignInSection(state, vm, onDone = { section = AdminSection.PLAYLISTS })
                 AdminSection.CHANNELS -> ChannelsSection(state, vm)
-                AdminSection.PREFERENCES -> PreferencesSection(state, vm)
+                AdminSection.PREFERENCES -> PreferencesSection(
+                    state,
+                    vm,
+                    initialKey = preferencesKey,
+                    scroll = preferencesScroll,
+                    onChooseStartChannel = { section = AdminSection.START_CHANNEL }
+                )
+                AdminSection.START_CHANNEL -> StartChannelSection(state, vm, onDone = backToPreferences)
                 AdminSection.DIAGNOSTICS -> DiagnosticsSection(state, vm)
                 AdminSection.UPDATES -> UpdatesSection(state, vm)
             }
         }
-        // The two-pane Preferences says what the keys do in its panel, as the menu does.
-        if (!touch && section != AdminSection.MENU && section != AdminSection.PREFERENCES) {
+        // The two-pane Preferences says what the keys do in its panel, as the menu does, and the list
+        // of channels of When MotionTV opens says it under the list.
+        if (!touch && section != AdminSection.MENU && section != AdminSection.PREFERENCES && !inPreferences) {
             Spacer(Modifier.height(10.dp))
             TvKeyHint(if (inPlaylists) "Back: Playlists" else "Back: Settings")
         }
@@ -357,12 +397,14 @@ internal fun tvMenuSections(
             icon = Icons.Filled.Settings,
             title = "Preferences",
             description = "How TV looks and plays: text size, volume, picture quality, starting with the " +
-                "TV, playlist refresh, the player name and the Settings PIN.",
-            facts = listOf(
+                (if (BuildConfig.CHOSEN_START_CHANNEL) "TV and the channel it opens on" else "TV") +
+                ", playlist refresh, the player name and the Settings PIN.",
+            facts = listOfNotNull(
                 "Text size on TV" to textSizeLabel(settings.textSizePercent),
                 "Even volume" to onOff(settings.evenVolume),
                 "Maximum quality" to qualityLabel(settings.maxVideoHeight),
                 "Start with the TV" to onOff(settings.startOnBoot),
+                if (BuildConfig.CHOSEN_START_CHANNEL) "Opens on" to opensOnSummary(state) else null,
                 "Settings PIN" to if (settings.adminPin.isBlank()) "None" else "Set"
             ),
             onClick = { onSelect(AdminSection.PREFERENCES) }
@@ -428,8 +470,9 @@ internal fun tvMenuActions(state: UiState, onExit: () -> Unit, onExitApp: () -> 
             key = "EXIT_APP",
             icon = Icons.AutoMirrored.Filled.ExitToApp,
             title = "Exit ${AppName}",
-            description = "Close ${AppName}. Open it again from the TV's home screen: it comes back on the last " +
-                "channel." + if (state.settings.startOnBoot) " It also opens by itself when the TV turns on." else "",
+            description = "Close ${AppName}. Open it again from the TV's home screen: it comes back on " +
+                (openingChannel(state)?.let { channelLabel(it, state.settings.tidyNames) } ?: "the last channel") +
+                "." + if (state.settings.startOnBoot) " It also opens by itself when the TV turns on." else "",
             opens = false,
             onClick = onExitApp
         )
@@ -1124,9 +1167,21 @@ private fun ChannelsSection(state: UiState, vm: AppViewModel) {
     }
 }
 
+/**
+ * Preferences. [initialKey]: the setting the TV's focus starts on (null: the first); [scroll]: where
+ * a phone's column is scrolled, kept while the channels of When MotionTV opens are open
+ * ([onChooseStartChannel]).
+ */
 @Composable
-private fun PreferencesSection(state: UiState, vm: AppViewModel) {
-    if (LocalTouchUi.current) TouchPreferences(state, vm) else TvPreferences(state, vm)
+private fun PreferencesSection(
+    state: UiState,
+    vm: AppViewModel,
+    initialKey: String?,
+    scroll: ScrollState,
+    onChooseStartChannel: () -> Unit
+) {
+    if (LocalTouchUi.current) TouchPreferences(state, vm, scroll, onChooseStartChannel)
+    else TvPreferences(state, vm, initialKey, onChooseStartChannel)
 }
 
 /**
@@ -1134,11 +1189,11 @@ private fun PreferencesSection(state: UiState, vm: AppViewModel) {
  * of what only a TV does (starting when it turns on, its refresh rate) is here.
  */
 @Composable
-private fun TouchPreferences(state: UiState, vm: AppViewModel) {
+private fun TouchPreferences(state: UiState, vm: AppViewModel, scroll: ScrollState, onChooseStartChannel: () -> Unit) {
     var pin by remember { mutableStateOf("") }
     var userAgent by remember { mutableStateOf(state.settings.userAgent) }
     Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
+        modifier = Modifier.verticalScroll(scroll),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         SectionTitle("Preferences")
@@ -1191,6 +1246,10 @@ private fun TouchPreferences(state: UiState, vm: AppViewModel) {
             FluxChip("Auto", state.settings.maxVideoHeight == 0) { vm.setMaxVideoHeight(0) }
             FluxChip("Up to 720p", state.settings.maxVideoHeight == 720) { vm.setMaxVideoHeight(720) }
             FluxChip("Up to 1080p", state.settings.maxVideoHeight == 1080) { vm.setMaxVideoHeight(1080) }
+        }
+
+        if (BuildConfig.CHOSEN_START_CHANNEL) {
+            TouchOpensOn(rememberStartChannelInfo(state), vm, onChoose = onChooseStartChannel)
         }
 
         // Phones and tablets only: a TV box stops when its screen goes off, as it always has.
@@ -1252,14 +1311,16 @@ private fun TouchPreferences(state: UiState, vm: AppViewModel) {
 /**
  * Preferences on a TV, in two panes ([TvSettingsList]): the settings down the left with their state,
  * and the panel about the one in focus on the right, with its explanation, its options, the field of
- * a setting that is typed, and what Start with the TV still needs from Android or Shizuku.
+ * a setting that is typed, and what Start with the TV still needs from Android or Shizuku. The focus
+ * starts on [initialKey], or else on the first setting.
  */
 @Composable
-private fun TvPreferences(state: UiState, vm: AppViewModel) {
+private fun TvPreferences(state: UiState, vm: AppViewModel, initialKey: String?, onChooseStartChannel: () -> Unit) {
     val context = LocalContext.current
     val settings = state.settings
     var userAgent by remember { mutableStateOf(settings.userAgent) }
     var pin by remember { mutableStateOf("") }
+    val startChannel = if (BuildConfig.CHOSEN_START_CHANNEL) rememberStartChannelInfo(state) else null
     // Android 10+ blocks an app from opening itself unless it is exempt, so on those versions Start
     // with the TV needs one permission from the administrator to have any effect.
     val needsSelfStart = settings.startOnBoot && !canStartItself(context)
@@ -1271,7 +1332,7 @@ private fun TvPreferences(state: UiState, vm: AppViewModel) {
     val textSizes = listOf(TEXT_SIZE_NORMAL, TEXT_SIZE_LARGE, TEXT_SIZE_EXTRA_LARGE)
     val qualities = listOf(0, 720, 1080)
     val refreshHours = listOf(6, 12, 24)
-    val items = listOf(
+    val items = listOfNotNull(
         TvSettingItem(
             key = "textSize",
             label = "Text size on TV",
@@ -1336,8 +1397,13 @@ private fun TvPreferences(state: UiState, vm: AppViewModel) {
             key = "startOnBoot",
             label = "Start with the TV",
             title = "Start ${AppName} when the TV turns on",
-            description = "${AppName} opens by itself on the last channel when the TV turns on or wakes, with " +
-                "nothing to press.",
+            description = if (BuildConfig.CHOSEN_START_CHANNEL) {
+                "${AppName} opens by itself when the TV turns on or wakes, with nothing to press, on the " +
+                    "channel Opens on says."
+            } else {
+                "${AppName} opens by itself on the last channel when the TV turns on or wakes, with " +
+                    "nothing to press."
+            },
             kind = TvSettingKind.Toggle(settings.startOnBoot) { vm.setStartOnBoot(it) },
             note = if (needsSelfStart) "Needs one more permission" else null,
             interactive = needsSelfStart || shizukuState == ShizukuWake.State.NEEDS_PERMISSION,
@@ -1379,6 +1445,7 @@ private fun TvPreferences(state: UiState, vm: AppViewModel) {
                 }
             }
         ),
+        startChannel?.let { tvOpensOnItem(it, vm, onChoose = onChooseStartChannel) },
         TvSettingItem(
             key = "refresh",
             label = "Playlist refresh",
@@ -1435,7 +1502,7 @@ private fun TvPreferences(state: UiState, vm: AppViewModel) {
             }
         )
     )
-    TvSettingsList("Preferences", items)
+    TvSettingsList("Preferences", items, initialKey = initialKey)
 }
 
 @Composable

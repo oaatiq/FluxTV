@@ -89,6 +89,16 @@ Tick what works, and note what does not (see section 5).
 - [ ] In the category **Test cases**: *Missing channel (404)* and *Refused channel (403)* should say
       the channel is unavailable, calmly, without freezing the app.
 
+**Which channel MotionTV opens on** (new)
+
+- [ ] **Settings → Preferences → Opens on** (TV: ◀ ▶) or **When MotionTV opens** (phone): choose
+      **A chosen channel**. It takes the channel on now. **OK** on the TV (**Change** on a phone)
+      opens the list to choose another; on a TV, typing a channel number goes to it.
+- [ ] Watch another channel, then open MotionTV again: from its icon after going Home, after turning
+      the TV off and on with the remote, or after closing MotionTV. It opens on the chosen channel.
+      Coming back from Settings or from the recent apps keeps the channel you were watching.
+- [ ] Back on **Last channel**, it opens on the last channel watched, as before.
+
 **Channel names** (new in 1.2.5)
 
 - [ ] A label the provider puts before names (*|FR|*, *AR:*, *ARAB|*) shows as a small badge before

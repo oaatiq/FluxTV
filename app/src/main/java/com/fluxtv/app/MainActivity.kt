@@ -224,6 +224,10 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(BootTrace.EXTRA_FROM_BOOT, false)) BootTrace.markLaunchedByBoot()
+        // Brought back by its icon, or by the TV turning on or waking: that is opening, for When
+        // MotionTV opens. (A new activity needs no telling: its start is an opening, and a recreated
+        // one is not.)
+        if (intent.getBooleanExtra(EXTRA_TV_TURNED_ON, false) || intent.isFromHomeScreen()) viewModel.onOpenedAgain()
         noteStartedByWakeHelper(intent)
     }
 
@@ -512,3 +516,8 @@ class MainActivity : ComponentActivity() {
         )
     }
 }
+
+/** The intent of FluxTV's icon on the home screen, a TV's or a phone's, rather than of the recent apps. */
+private fun Intent.isFromHomeScreen(): Boolean =
+    action == Intent.ACTION_MAIN &&
+        (hasCategory(Intent.CATEGORY_LAUNCHER) || hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER))

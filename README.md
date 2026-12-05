@@ -185,6 +185,31 @@ is compiled when it is installed, so it doesn't need this:
 adb shell cmd package compile -m speed -f com.fluxtv.app
 ```
 
+### Which channel it opens on (MotionTV)
+
+FluxTV opens on the last channel watched. MotionTV leaves the choice to the administrator:
+**Settings → Preferences → Opens on** (*When MotionTV opens*) is **Last channel**, the default and
+what FluxTV does, or **A chosen channel**, the same one every time, for a household that always
+starts on the same channel.
+
+- **◀ ▶** switch between the two. *A chosen channel* takes the channel on now, and the line names it
+  (*Opens on 2 Big Buck Bunny*), so most of the time that is all there is to do.
+- **OK** opens the list of channels to choose another: it starts on the one chosen (✓; ▶ marks the one
+  on now), **▲ ▼** move, a **number typed on the remote** goes to that channel (or the next one
+  there is), **OK** chooses it, and **Back** leaves the choice as it was. On a phone, Preferences has
+  **Last channel** and **A chosen channel**, and **Change** opens the list, with *Find a channel*.
+- **Opening** is a start (from the home screen, or by itself when the TV turns on), opening it again
+  from its icon while it is in the background, and on a TV, waking from standby, which is how most
+  TVs turn on. Coming back from Settings, from another app by Back or the recent apps, or a phone's
+  screen coming back on, goes on with the channel that was on; after standby or Home, **◀** goes back
+  to it. Putting another playlist in use opens on its last channel.
+- Each playlist keeps its own chosen channel, as it keeps its favorites. If the chosen channel is not
+  among those TV shows (only favorites shown, and it is not one) or the provider removed it,
+  MotionTV opens on the last channel, and Preferences says why under *Opens on*.
+
+FluxTV, from GitHub, has no such setting and opens on the last channel, as it always has
+(`BuildConfig.CHOSEN_START_CHANNEL`, true in the `play` build type only).
+
 ### After a force-stop
 
 Force-stopping FluxTV (Settings → Apps → Force stop) leaves it in Android's *stopped* state, and that
@@ -547,10 +572,10 @@ at the top right, as in the channel list.
 **Preferences** on a TV is laid out the same way: the settings down the left, each with its state
 (On / Off and a switch, the option chosen, or the value), and on the right a panel about the one the
 remote is on — what it does, its options, and the field of a setting that is typed. **OK** switches a
-setting on or off; **◀ ▶** (or OK) step through the options of a choice; **OK** or **▶** on *Player
-name* or *Settings PIN* goes into the panel to type it, and **◀** or **Back** comes back to the list. A
-permission that *Start with the TV* still needs is said under its name, and its button is in the
-panel (**▶**). Sections:
+setting on or off; **◀ ▶** (or OK) step through the options of a choice (on MotionTV's *Opens on*,
+OK opens the list of channels instead); **OK** or **▶** on *Player name* or *Settings PIN* goes into
+the panel to type it, and **◀** or **Back** comes back to the list. A permission that *Start with
+the TV* still needs is said under its name, and its button is in the panel (**▶**). Sections:
 
 - **Playlists** — add a playlist by what the provider gave (**A link** or **A login**, typed or sent
   from a phone), see the saved ones with the one in use marked **IN USE** and how each login's
@@ -563,7 +588,8 @@ panel (**▶**). Sections:
   mode, rather than nothing.
 - **Preferences** — text size on TV (Normal / Large / Extra large), tidy capitals in channel names,
   even volume between channels, max quality (Auto / 720p / 1080p), refresh-rate matching (switching it off puts
-  the TV back in its own mode at once), auto-refresh interval, the **player
+  the TV back in its own mode at once), on MotionTV the channel it opens on
+  ([Which channel it opens on](#which-channel-it-opens-on-motiontv)), auto-refresh interval, the **player
   name** sent to the provider (User-Agent: some providers only serve players they know; empty means
   `FluxTV/1.0`; it is used for every saved playlist), and the Settings PIN.
 - **Diagnostics** — live stream health and a persisted event history for troubleshooting: channel
@@ -1029,7 +1055,8 @@ never over it, so the TVs above keep their FluxTV and its GitHub updates.
 It is the `play` build type (`./gradlew :app:bundlePlay`, or the *Play bundle* workflow on GitHub),
 with its own manifest and resources in `app/src/play`: no self-updates (Google Play updates it),
 no Shizuku helper, no wake listener service, a sample playlist of openly licensed streams, and
-`targetSdk` 36. On phones and tablets it
+`targetSdk` 36. It can open on a chosen channel rather than the last one
+([Which channel it opens on](#which-channel-it-opens-on-motiontv)). On phones and tablets it
 adds a small player and a picture-in-picture window ([On a phone or tablet](#on-a-phone-or-tablet)). The name it shows
 comes from `AppName`. [play/README.md](play/README.md) has the listing, graphics, privacy policy and the
 publishing steps, with how to give testers an Xtream test account; [play/TESTING.md](play/TESTING.md) is
@@ -1182,6 +1209,19 @@ list on the whole screen under one line of search, categories and ⚙, the **⌄
 tap on the picture shows, and the small player staying in the corner it was dragged to. Home from
 the small player: the small window. Back from it: MotionTV leaves. On a TV (or an emulator without a
 touchscreen), Back opens the channel list as before, and there is no ⌄.
+
+**MotionTV, which channel it opens on.** In **Settings → Preferences**, go to **Opens on** and press
+▶: the line names the channel on now, and the panel says *Always* that channel under *A chosen
+channel*. Press OK: the list of channels starts on it (✓); type another channel's number: the focus
+goes to that channel; OK: Preferences comes back with **Opens on** in focus, naming it. Leave
+Settings, watch another channel, then press Home and open MotionTV from its icon, turn the TV off and
+on with the remote, and restart the TV: each time MotionTV opens on the chosen channel, and after the
+first two ◀ goes back to the one watched before. Open Settings and leave it, or go Home and come back
+from the recent apps: the channel watched stays. Turn on **Show only favorite channels** with the
+chosen channel not a favorite: **Opens on** says *Not a favorite*, and MotionTV opens on the last
+channel. Back on **Last channel**, it opens on the last channel watched, as FluxTV does. On a phone,
+**When MotionTV opens** in Preferences: **A chosen channel**, then **Change** opens the list with
+*Find a channel*; leave MotionTV with Back and open it from its icon: the chosen channel plays.
 
 **An Xtream account.** A provider whose server runs an Xtream Codes panel gives a server address, user
 name and password, or an M3U link of the form

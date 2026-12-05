@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -592,7 +593,8 @@ private val SLIDE_SPEED = 40.dp
  * playing, marked with ▶ before its number, where it takes none of the name's or programme's width.
  * [onLongClick]: a long press on a touch screen, and OK held on a remote ([RemoteOk]). [badge]: the
  * label the provider put before the name ("MA" of "|MA| 2M"), on a small badge before it, where it
- * takes less room than in the name and reads as what it is.
+ * takes less room than in the name and reads as what it is. [checked]: the one chosen, in a list to
+ * choose a channel from (Preferences → When MotionTV opens), marked ✓ at the end.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -607,7 +609,8 @@ fun ChannelRow(
     onLongClick: (() -> Unit)? = null,
     numberWidth: Dp = 64.dp,
     programme: String? = null,
-    badge: String? = null
+    badge: String? = null,
+    checked: Boolean = false
 ) {
     var focused by remember { mutableStateOf(false) }
     val remoteOk = remember { RemoteOk() }
@@ -695,6 +698,15 @@ fun ChannelRow(
         if (isFavorite) {
             Spacer(Modifier.width(12.dp))
             BasicText("★", style = TextStyle(color = if (focused) OnAccent else FluxWarning, fontSize = 22.sp))
+        }
+        if (checked) {
+            Spacer(Modifier.width(12.dp))
+            Image(
+                Icons.Filled.Check,
+                contentDescription = "Chosen",
+                modifier = Modifier.size(26.dp),
+                colorFilter = ColorFilter.tint(if (focused) OnAccent else FluxAccent)
+            )
         }
     }
 }

@@ -349,8 +349,19 @@ internal sealed interface TvSettingKind {
     /** On or off: OK switches it. */
     class Toggle(val on: Boolean, val onToggle: (Boolean) -> Unit) : TvSettingKind
 
-    /** One of a few [options]: ◀ ▶ step through them, OK goes to the next. */
-    class Choice(val options: List<String>, val selected: Int, val onSelect: (Int) -> Unit) : TvSettingKind
+    /**
+     * One of a few [options]: ◀ ▶ step through them, OK goes to the next (unless the setting has its
+     * own [TvSettingItem.onOk]). [notes]: a line under each option in the panel, where one says more
+     * (null for none). [shown]: what the setting's line shows for each option, where that is not the
+     * option's name (the channel chosen, rather than "A chosen channel").
+     */
+    class Choice(
+        val options: List<String>,
+        val selected: Int,
+        val notes: List<String?> = emptyList(),
+        val shown: List<String> = options,
+        val onSelect: (Int) -> Unit
+    ) : TvSettingKind
 
     /** Typed in its panel ([TvSettingItem.panel]): OK or ▶ goes there. [value]: what it is now. */
     class Edit(val value: String) : TvSettingKind
@@ -367,7 +378,9 @@ internal class TvPanelControls(val focusRequester: FocusRequester, val done: () 
  * its full name, at the top of its panel; [description]: what it does, in the panel. [note]: a word of
  * warning under the label, while something it needs is missing. [panel]: what else its panel holds, a
  * field and buttons for an [TvSettingKind.Edit]; [interactive] when that holds something to focus,
- * which ▶ then reaches, [enterHint] saying what for.
+ * which ▶ then reaches, [enterHint] saying what for. [onOk]: what OK does on a
+ * [TvSettingKind.Choice]'s line instead of going to the next option (◀ ▶ still change it), [okHint]
+ * saying what.
  */
 @Immutable
 internal class TvSettingItem(
@@ -379,6 +392,8 @@ internal class TvSettingItem(
     val note: String? = null,
     val interactive: Boolean = kind is TvSettingKind.Edit,
     val enterHint: String = "change",
+    val onOk: (() -> Unit)? = null,
+    val okHint: String = "",
     val panel: (@Composable ColumnScope.(TvPanelControls) -> Unit)? = null
 )
 
@@ -469,7 +484,9 @@ internal fun TvSettingsList(
                 val kind = selected.kind
                 if (kind is TvSettingKind.Choice) {
                     Spacer(Modifier.height(14.dp))
-                    kind.options.forEachIndexed { index, option -> TvOptionLine(option, index == kind.selected) }
+                    kind.options.forEachIndexed { index, option ->
+                        TvOptionLine(option, index == kind.selected, kind.notes.getOrNull(index))
+                    }
                 }
                 selected.panel?.let { panel ->
                     Spacer(Modifier.height(16.dp))
@@ -489,7 +506,9 @@ private fun listHint(item: TvSettingItem): String {
         is TvSettingKind.Toggle ->
             "OK: turn ${if (kind.on) "off" else "on"}" +
                 if (item.interactive) "   •   \u25B6\uFE0E: ${item.enterHint}" else ""
-        is TvSettingKind.Choice -> "\u25C0\uFE0E \u25B6\uFE0E or OK: change"
+        is TvSettingKind.Choice ->
+            if (item.onOk != null) "\u25C0\uFE0E \u25B6\uFE0E: change   \u2022   OK: ${item.okHint}"
+            else "\u25C0\uFE0E \u25B6\uFE0E or OK: change"
         is TvSettingKind.Edit -> "OK or \u25B6\uFE0E: ${item.enterHint}"
     }
     return "$keys   •   Back: Settings"
@@ -514,7 +533,7 @@ private fun TvSettingRow(
     val action: Modifier = when (kind) {
         is TvSettingKind.Toggle -> Modifier.toggleable(value = kind.on, role = Role.Switch, onValueChange = kind.onToggle)
         is TvSettingKind.Choice -> Modifier.clickable(role = Role.Button) {
-            kind.onSelect((kind.selected + 1) % kind.options.size)
+            item.onOk?.invoke() ?: kind.onSelect((kind.selected + 1) % kind.options.size)
         }
         is TvSettingKind.Edit -> Modifier.clickable(role = Role.Button, onClick = onEnterPanel)
     }
@@ -583,7 +602,7 @@ private fun TvSettingRow(
                 // The arrows show while the remote is on the line, dimmed where there is no further option.
                 StepArrow(Icons.AutoMirrored.Filled.KeyboardArrowLeft, shown = focused, enabled = kind.selected > 0)
                 BasicText(
-                    kind.options.getOrElse(kind.selected) { "" },
+                    kind.shown.getOrElse(kind.selected) { "" },
                     modifier = Modifier.widthIn(max = 160.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -625,9 +644,12 @@ private fun StepArrow(icon: ImageVector, shown: Boolean, enabled: Boolean) {
     )
 }
 
-/** One option of a choice in its panel; the one chosen marked ✓ and in white. */
+/**
+ * One option of a choice in its panel; the one chosen marked ✓ and in white. [note]: a line under it,
+ * smaller, saying more about it.
+ */
 @Composable
-private fun TvOptionLine(text: String, chosen: Boolean) {
+private fun TvOptionLine(text: String, chosen: Boolean, note: String? = null) {
     Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
             if (chosen) {
@@ -640,14 +662,24 @@ private fun TvOptionLine(text: String, chosen: Boolean) {
             }
         }
         Spacer(Modifier.width(12.dp))
-        BasicText(
-            text,
-            style = TextStyle(
-                color = if (chosen) FluxOnSurface else FluxMuted,
-                fontSize = 19.sp,
-                fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal
+        Column {
+            BasicText(
+                text,
+                style = TextStyle(
+                    color = if (chosen) FluxOnSurface else FluxMuted,
+                    fontSize = 19.sp,
+                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal
+                )
             )
-        )
+            if (note != null) {
+                BasicText(
+                    note,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = FluxMuted, fontSize = 16.sp, lineHeight = 21.sp)
+                )
+            }
+        }
     }
 }
 

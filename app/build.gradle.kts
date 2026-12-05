@@ -107,6 +107,9 @@ android {
         // The small player on phones and tablets (TouchEasyModeScreen): MotionTV's. In FluxTV, Back on
         // the picture leaves the app, as it always has.
         buildConfigField("boolean", "MINI_PLAYER", "false")
+        // Preferences → When MotionTV opens (StartChannel.kt): a chosen channel rather than the last
+        // one. MotionTV's; FluxTV opens on the last channel, as it always has.
+        buildConfigField("boolean", "CHOSEN_START_CHANNEL", "false")
     }
 
     signingConfigs {
@@ -170,6 +173,7 @@ android {
             buildConfigField("String", "SAMPLE_PLAYLIST_NAME", "\"$playAppName demo\"")
             buildConfigField("boolean", "PICTURE_IN_PICTURE", "true")
             buildConfigField("boolean", "MINI_PLAYER", "true")
+            buildConfigField("boolean", "CHOSEN_START_CHANNEL", "true")
         }
     }
 

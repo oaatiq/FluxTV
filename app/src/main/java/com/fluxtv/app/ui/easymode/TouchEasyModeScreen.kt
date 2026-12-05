@@ -1459,7 +1459,7 @@ private fun LibraryChip(label: String, icon: Painter, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SearchField(
+internal fun SearchField(
     value: String,
     onValueChange: (String) -> Unit,
     onFocusChange: (Boolean) -> Unit,

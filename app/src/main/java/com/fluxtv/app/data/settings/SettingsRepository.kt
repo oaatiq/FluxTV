@@ -40,7 +40,9 @@ val TEXT_SIZES = listOf(TEXT_SIZE_NORMAL, TEXT_SIZE_LARGE, TEXT_SIZE_EXTRA_LARGE
  * another playlist and back finds them as they were. [guideUrl]: a programme guide (XMLTV) set in
  * Settings, used instead of the ones the playlist names; blank for those. [account]: for an account
  * with a provider, what the provider last said about its subscription; null until it has been asked,
- * and for any other playlist.
+ * and for any other playlist. [startChannelStableId]: the channel chosen in Preferences → When
+ * MotionTV opens, used while [FluxSettings.openOnChosenChannel] says so, and kept when it does not,
+ * so that going back to A chosen channel finds it again.
  */
 @Serializable
 data class SavedPlaylist(
@@ -51,7 +53,8 @@ data class SavedPlaylist(
     val favorites: Set<String> = emptySet(),
     val lastChannelStableId: String? = null,
     val guideUrl: String = "",
-    val account: AccountNote? = null
+    val account: AccountNote? = null,
+    val startChannelStableId: String? = null
 )
 
 fun newPlaylistId(): String = UUID.randomUUID().toString()
@@ -67,6 +70,8 @@ private object Keys {
     val REFRESH_HOURS = intPreferencesKey("refresh_hours")
     val FRAME_RATE = booleanPreferencesKey("frame_rate_matching")
     val START_ON_BOOT = booleanPreferencesKey("start_on_boot")
+    /** Preferences → When MotionTV opens: on each playlist's chosen channel, rather than the last one. */
+    val OPEN_ON_CHOSEN = booleanPreferencesKey("open_on_chosen_channel")
     val USER_AGENT = stringPreferencesKey("user_agent")
     val TEXT_SIZE = intPreferencesKey("text_size_percent")
     val EVEN_VOLUME = booleanPreferencesKey("even_volume")
@@ -167,6 +172,12 @@ data class FluxSettings(
     val refreshIntervalHours: Int = 12,
     val frameRateMatching: Boolean = true,
     val startOnBoot: Boolean = true,
+    /**
+     * Preferences → When MotionTV opens: on the channel chosen for the playlist in use
+     * ([startChannelStableId]) rather than on the last one watched. MotionTV only
+     * (BuildConfig.CHOSEN_START_CHANNEL).
+     */
+    val openOnChosenChannel: Boolean = false,
     /** The player name (User-Agent) sent to the provider; blank for FluxTV's own. */
     val userAgent: String = "",
     /** How large TV's text is, in percent of the normal size: one of [TEXT_SIZES]. */
@@ -208,9 +219,10 @@ data class FluxSettings(
     /** The one playlist Easy Mode shows. Channels of different playlists are never combined. */
     val activePlaylist: SavedPlaylist? = playlists.firstOrNull { it.id == activePlaylistId }
 
-    /** The active playlist's own favorites and last channel. */
+    /** The active playlist's own favorites, last channel, and channel chosen to open on. */
     val favorites: Set<String> = activePlaylist?.favorites.orEmpty()
     val lastChannelStableId: String? = activePlaylist?.lastChannelStableId
+    val startChannelStableId: String? = activePlaylist?.startChannelStableId
 
     val isConfigured: Boolean get() = !activePlaylist?.url.isNullOrBlank()
 }
@@ -243,6 +255,7 @@ class SettingsRepository(private val context: Context) {
             refreshIntervalHours = p[Keys.REFRESH_HOURS] ?: 12,
             frameRateMatching = p[Keys.FRAME_RATE] ?: true,
             startOnBoot = p[Keys.START_ON_BOOT] ?: true,
+            openOnChosenChannel = p[Keys.OPEN_ON_CHOSEN] ?: false,
             userAgent = p[Keys.USER_AGENT] ?: "",
             textSizePercent = p[Keys.TEXT_SIZE]?.takeIf { it in TEXT_SIZES } ?: TEXT_SIZE_NORMAL,
             evenVolume = p[Keys.EVEN_VOLUME] ?: true,
@@ -336,6 +349,24 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setStartOnBoot(value: Boolean) {
         context.dataStore.edit { it[Keys.START_ON_BOOT] = value }
+    }
+
+    /** When MotionTV opens: on the playlist's chosen channel ([value]), or on the last one watched. */
+    suspend fun setOpenOnChosenChannel(value: Boolean) {
+        context.dataStore.edit { it[Keys.OPEN_ON_CHOSEN] = value }
+    }
+
+    /**
+     * [stableId] becomes the channel [playlistId] opens on, and A chosen channel what When MotionTV
+     * opens says, both in one write.
+     */
+    suspend fun chooseStartChannel(playlistId: String, stableId: String) {
+        context.dataStore.edit {
+            val all = it.playlists()
+            if (all.none { p -> p.id == playlistId }) return@edit
+            it.setPlaylists(all.map { p -> if (p.id == playlistId) p.copy(startChannelStableId = stableId) else p })
+            it[Keys.OPEN_ON_CHOSEN] = true
+        }
     }
 
     suspend fun setUserAgent(value: String) {
