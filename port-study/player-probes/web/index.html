@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- The web probe (run.sh): what a FluxTV page in a browser could do with the stand-in provider, which is
+     on another origin, as a provider is from a hosted page. Results are read by web-probe.js. -->
+<html><body><script>
+const S = "http://127.0.0.1:18990";
+async function attempt(label, f) { try { return label + ": " + await f(); } catch (e) { return label + ": FAILED (" + e.message + ")"; } }
+
+/** Plays src in a fresh muted <video> for 3 s: does it start, and do picture and sound decode? */
+function playFor(src) {
+  return new Promise((ok, no) => {
+    const v = document.createElement("video"); v.muted = true; document.body.append(v);
+    v.onerror = () => no(new Error("media error " + (v.error && v.error.code) + " " + ((v.error && v.error.message) || "")));
+    v.src = src; v.play().catch(() => {});
+    setTimeout(() => {
+      const frames = v.getVideoPlaybackQuality().totalVideoFrames, sound = v.webkitAudioDecodedByteCount;
+      if (v.error) return;
+      ok(`time ${v.currentTime.toFixed(1)} s, ${frames} video frames decoded, ${sound} bytes of sound decoded`);
+    }, 3000);
+  });
+}
+
+window.results = (async () => {
+  const out = [];
+  out.push(await attempt("fetch raw .ts channel (no CORS header)", async () => (await fetch(S + "/live/ch1.ts")).status));
+  out.push(await attempt("fetch HLS playlist (no CORS header)", async () => (await fetch(S + "/hls/index.m3u8")).status));
+  out.push(await attempt("fetch with User-Agent + Referer set (CORS-enabled echo)", async () =>
+    await (await fetch(S + "/cors/echo", { headers: { "User-Agent": "FluxTV-Test/1.0", "Referer": "http://panel.example/" } })).text()));
+  const types = {
+    "MPEG-TS in MSE (video/mp2t)": 'video/mp2t; codecs="avc1.42E01E,mp4a.40.2"',
+    "H.264 in MSE": 'video/mp4; codecs="avc1.42E01E"',
+    "AAC in MSE": 'audio/mp4; codecs="mp4a.40.2"',
+    "AC-3 in MSE": 'audio/mp4; codecs="ac-3"',
+    "E-AC-3 in MSE": 'audio/mp4; codecs="ec-3"',
+    "MP2 (MPEG-1 Layer II) in MSE": 'audio/mpeg; codecs="mp4a.6B"',
+    "HEVC in MSE": 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+  };
+  for (const [k, t] of Object.entries(types)) out.push(k + ": " + (MediaSource.isTypeSupported(t) ? "supported" : "NOT supported"));
+  out.push("<video> native HLS (canPlayType m3u8): " + (document.createElement("video").canPlayType("application/vnd.apple.mpegurl") || "no"));
+  out.push(await attempt("<video> HLS channel, H.264 + AC-3, browser's own headers", () => playFor(S + "/hls/index.m3u8")));
+  out.push(await attempt("<video> HLS channel, H.264 + AC-3, open to any client", () => playFor(S + "/open/hls/index.m3u8")));
+  out.push(await attempt("<video> raw .ts channel, open to any client", () => playFor(S + "/open/live/ch1.ts")));
+  return out;
+})();
+</script></body></html>

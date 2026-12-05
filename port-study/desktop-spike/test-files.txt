@@ -1,0 +1,31 @@
+# app/src/test/java/com/fluxtv/app tests of the core, run as they are. The UI ones run in ui-desktop/.
+# Not here, because they test code this spike does not compile: Media3 code (ChannelLoadErrorPolicyTest,
+# VodLoadErrorPolicyTest, VodRecoveryTest, VodBufferPlanTest; LoudnessLevelerTest drives the pure
+# LoudnessLeveler through Media3's audio pipeline), Android's display modes (RefreshRateMatchTest),
+# UpdateManager (UpdatePolicyTest's last case) and PhoneSetupServer (Android's network address and
+# device name, a small change in a port).
+./data/guide/GuideLookupTest.kt
+./data/library/WatchRulesTest.kt
+./data/m3u/M3uParserTest.kt
+./data/remote/LoadProgressTest.kt
+./data/xtream/CatalogueIndexTest.kt
+./data/xtream/LanguageTagsTest.kt
+./data/xtream/MockPanelTest.kt
+./data/xtream/ProviderMessageTest.kt
+./data/xtream/XtreamClientTest.kt
+./data/xtream/XtreamLibraryTest.kt
+./data/xtream/XtreamLoginTest.kt
+./playback/RecoveryPolicyTest.kt
+./ui/AccountsTest.kt
+./ui/admin/PlaylistTextTest.kt
+./ui/components/HeldArrowGateTest.kt
+./ui/components/OkPressTest.kt
+./ui/easymode/MiniPlayerGeometryTest.kt
+./ui/easymode/SharedStartTest.kt
+./ui/library/CatalogueCacheTest.kt
+./ui/library/CatalogueHealingTest.kt
+./ui/library/EpisodeTitlesTest.kt
+./ui/library/GridOrderTest.kt
+./ui/library/NarrowSearchTest.kt
+./update/UpdateDownloaderTest.kt
+./update/UpdateManifestTest.kt

@@ -1,0 +1,13 @@
+# Compose UI files that compile as they are (the ones edited for the desktop are in portTransforms)
+ui/theme/Theme.kt
+ui/components/Components.kt
+ui/components/LoadProgressView.kt
+ui/components/QrCode.kt
+ui/easymode/ChannelSearch.kt
+ui/easymode/PlaylistChooser.kt
+ui/easymode/ShownNames.kt
+ui/easymode/StreamNotices.kt
+ui/easymode/ChannelListOverlay.kt
+ui/admin/TvSettingsLayout.kt
+ui/startup/StartingScreen.kt
+ui/startup/UpdatingScreen.kt

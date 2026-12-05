@@ -1,0 +1,6 @@
+# Tests of logic that lives in the Compose UI files (and UiState, from AppViewModel.ported.kt)
+ui/easymode/ShownNamesTest.kt
+ui/easymode/ChannelSearchIndexTest.kt
+ui/components/LoadProgressTextTest.kt
+ui/components/TextDirectionTest.kt
+ui/ChannelNumberedTest.kt
