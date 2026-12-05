@@ -110,6 +110,9 @@ android {
         // Preferences → When MotionTV opens (StartChannel.kt): a chosen channel rather than the last
         // one. MotionTV's; FluxTV opens on the last channel, as it always has.
         buildConfigField("boolean", "CHOSEN_START_CHANNEL", "false")
+        // Settings closes when the TV goes into standby, so that it wakes on a channel
+        // (AppViewModel.closeSettingsForStandby). MotionTV's; FluxTV wakes where it was left.
+        buildConfigField("boolean", "CLOSE_SETTINGS_ON_STANDBY", "false")
     }
 
     signingConfigs {
@@ -174,6 +177,7 @@ android {
             buildConfigField("boolean", "PICTURE_IN_PICTURE", "true")
             buildConfigField("boolean", "MINI_PLAYER", "true")
             buildConfigField("boolean", "CHOSEN_START_CHANNEL", "true")
+            buildConfigField("boolean", "CLOSE_SETTINGS_ON_STANDBY", "true")
         }
     }
 

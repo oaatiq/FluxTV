@@ -49,7 +49,12 @@ implementation.
   (`AppViewModel.recoverFirstLoad`), and tunes once channels arrive by any path.
 - **REQ-SEN-003 (0 actions to watch)** — `BootReceiver` starts FluxTV after a boot and
   `StandbyWatcher` brings it to the front when the TV wakes from standby (the remote's power button
-  suspends the TV and sends no boot signal), both behind the same preference.
+  suspends the TV and sends no boot signal), both behind the same preference. MotionTV
+  (`BuildConfig.CLOSE_SETTINGS_ON_STANDBY`, true in the `play` build type) also closes Settings when
+  the TV goes into standby with it open (`AppViewModel.onActivityStop` with the screen off), or turns
+  on with it left open behind another app (`onOpenedAgain` with `EXTRA_TV_TURNED_ON`), so the TV
+  comes back on a channel rather than in Settings (`closeSettingsForStandby`); not while there is
+  nothing to watch. FluxTV wakes where it was left.
 - **Standby playback** — `MainActivity.onStop` → `FluxPlayerController.onStop` stops playback when
   FluxTV leaves the screen, and `AppViewModel.retuneIfReturning` re-tunes once it is back with a new
   video surface: many TV decoders cannot be moved onto a surface built after a standby (sound

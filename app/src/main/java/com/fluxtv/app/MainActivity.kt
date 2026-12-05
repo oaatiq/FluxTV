@@ -225,9 +225,10 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.getBooleanExtra(BootTrace.EXTRA_FROM_BOOT, false)) BootTrace.markLaunchedByBoot()
         // Brought back by its icon, or by the TV turning on or waking: that is opening, for When
-        // MotionTV opens. (A new activity needs no telling: its start is an opening, and a recreated
-        // one is not.)
-        if (intent.getBooleanExtra(EXTRA_TV_TURNED_ON, false) || intent.isFromHomeScreen()) viewModel.onOpenedAgain()
+        // MotionTV opens, and the TV turning on closes Settings left open. (A new activity needs no
+        // telling: its start is an opening, and a recreated one is not.)
+        val tvTurnedOn = intent.getBooleanExtra(EXTRA_TV_TURNED_ON, false)
+        if (tvTurnedOn || intent.isFromHomeScreen()) viewModel.onOpenedAgain(tvTurnedOn)
         noteStartedByWakeHelper(intent)
     }
 

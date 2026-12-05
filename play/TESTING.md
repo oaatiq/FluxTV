@@ -98,6 +98,8 @@ Tick what works, and note what does not (see section 5).
       the TV off and on with the remote, or after closing MotionTV. It opens on the chosen channel.
       Coming back from Settings or from the recent apps keeps the channel you were watching.
 - [ ] Back on **Last channel**, it opens on the last channel watched, as before.
+- [ ] TV: open **Settings**, then turn the TV off with the remote and on again. A channel plays
+      (the one **Opens on** says), not Settings.
 
 **Channel names** (new in 1.2.5)
 

@@ -1709,18 +1709,50 @@ class AppViewModel(
         // saved now.
         if (lastChannelJob?.isActive == true) saveLastChannel(0)
         leftScreen = true
-        // The TV going into standby (its screen off as FluxTV leaves it): waking it is FluxTV opening,
-        // for Preferences → When MotionTV opens. Not a phone, whose screen goes off all day long.
-        if (BuildConfig.CHOSEN_START_CHANNEL && container.isTelevision && !screenIsOn()) opensAgain = true
+        // The TV going into standby (its screen off as FluxTV leaves it). Not a phone, whose screen
+        // goes off all day long.
+        if (container.isTelevision && !screenIsOn()) {
+            // Waking it is FluxTV opening, for Preferences → When MotionTV opens.
+            if (BuildConfig.CHOSEN_START_CHANNEL) opensAgain = true
+            closeSettingsForStandby()
+        }
     }
 
     /**
      * FluxTV, off screen, was opened again: from its icon on the home screen, or by the TV turning on
-     * or waking ([com.fluxtv.app.launchFluxTv]), from behind another app as well. That is opening, for
-     * Preferences → When MotionTV opens; coming back by Back or the recent apps is not.
+     * or waking ([tvTurnedOn], [com.fluxtv.app.launchFluxTv]), from behind another app as well. That is
+     * opening, for Preferences → When MotionTV opens; coming back by Back or the recent apps is not.
      */
-    fun onOpenedAgain() {
-        if (BuildConfig.CHOSEN_START_CHANNEL && leftScreen) opensAgain = true
+    fun onOpenedAgain(tvTurnedOn: Boolean) {
+        if (!leftScreen) return
+        if (BuildConfig.CHOSEN_START_CHANNEL) opensAgain = true
+        // Settings left open behind another app, the TV put into standby from there.
+        if (tvTurnedOn) closeSettingsForStandby()
+    }
+
+    /**
+     * The TV went into standby with Settings open, or turns on or wakes with Settings left open
+     * behind another app: Settings closes, so that the TV comes back on a channel (REQ-SEN-003), not
+     * on a screen whoever turns it on may not know how to leave. Its PIN, if it has one, is asked again
+     * next time. Settings stays while there is nothing to watch, as it is where channels are added.
+     * MotionTV's ([BuildConfig.CLOSE_SETTINGS_ON_STANDBY]): FluxTV wakes where it was left.
+     */
+    private fun closeSettingsForStandby() {
+        if (!BuildConfig.CLOSE_SETTINGS_ON_STANDBY || !container.isTelevision) return
+        val st = _state.value
+        if (st.mode != AppMode.ADMIN || st.lineup.isEmpty()) return
+        stopPhoneSetup()
+        _state.update { it.copy(mode = AppMode.EASY, switched = null) }
+        // Settings was open before any channel played: the one to open on is tuned on the way back.
+        if (st.currentChannel == null) {
+            startChannelOf(st.lineup, st.settings.lastChannelStableId, chosenStartChannelId(st.settings))
+                ?.let { tuneWhenBack(it) }
+        }
+        container.diagnosticsStore.append(
+            DiagnosticsEvent(
+                System.currentTimeMillis(), null, "standby", "Settings closed: the TV comes back on a channel"
+            )
+        )
     }
 
     private fun screenIsOn(): Boolean =

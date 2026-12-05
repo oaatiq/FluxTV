@@ -206,9 +206,15 @@ starts on the same channel.
 - Each playlist keeps its own chosen channel, as it keeps its favorites. If the chosen channel is not
   among those TV shows (only favorites shown, and it is not one) or the provider removed it,
   MotionTV opens on the last channel, and Preferences says why under *Opens on*.
+- **The TV never wakes in Settings.** Settings left open when the TV goes into standby closes, and
+  so does Settings left open behind another app when the TV turns on: whoever turns the TV on finds
+  a channel playing (the one *Opens on* says), not a screen they may not know how to leave, and a
+  Settings PIN is asked again next time. While there is nothing to watch yet, Settings stays, as it
+  is where channels are added.
 
 FluxTV, from GitHub, has no such setting and opens on the last channel, as it always has
-(`BuildConfig.CHOSEN_START_CHANNEL`, true in the `play` build type only).
+(`BuildConfig.CHOSEN_START_CHANNEL`, true in the `play` build type only); it also wakes in Settings
+when Settings was left open (`BuildConfig.CLOSE_SETTINGS_ON_STANDBY`, likewise MotionTV's only).
 
 ### After a force-stop
 
@@ -1217,9 +1223,10 @@ goes to that channel; OK: Preferences comes back with **Opens on** in focus, nam
 Settings, watch another channel, then press Home and open MotionTV from its icon, turn the TV off and
 on with the remote, and restart the TV: each time MotionTV opens on the chosen channel, and after the
 first two ◀ goes back to the one watched before. Open Settings and leave it, or go Home and come back
-from the recent apps: the channel watched stays. Turn on **Show only favorite channels** with the
-chosen channel not a favorite: **Opens on** says *Not a favorite*, and MotionTV opens on the last
-channel. Back on **Last channel**, it opens on the last channel watched, as FluxTV does. On a phone,
+from the recent apps: the channel watched stays. Open Settings, turn the TV off with the remote and
+on again: the chosen channel plays, and Settings is closed. Turn on **Show only favorite channels**
+with the chosen channel not a favorite: **Opens on** says *Not a favorite*, and MotionTV opens on the
+last channel. Back on **Last channel**, it opens on the last channel watched, as FluxTV does. On a phone,
 **When MotionTV opens** in Preferences: **A chosen channel**, then **Change** opens the list with
 *Find a channel*; leave MotionTV with Back and open it from its icon: the chosen channel plays.
 
