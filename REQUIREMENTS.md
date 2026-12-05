@@ -433,6 +433,19 @@ implementation.
   which comes back big. The state is `UiState.miniPlayer`, so it outlives turning the phone and a visit
   to Settings. Never on a TV: `AppViewModel.minimizePlayer` checks `isTelevision`, and the TV's Easy
   Mode is not touched.
+- **Larger touch controls (MotionTV only)** — `BuildConfig.LARGE_TOUCH_CONTROLS` in the `play` build
+  type, sizes in `TouchSize` (`TouchEasyModeScreen.kt`); FluxTV's are unchanged. Previous / Next
+  72 dp (21 sp, 32 dp arrows), with the ★ (56 dp) beside the channel playing's name instead of in
+  their row; channel rows 72 dp (name 22 sp, number 21 sp, logo 44 dp); category chips 56 dp
+  (19 sp); sideways ‹ › and Pause 80 dp, Channels and ★ 64 dp. The search field gives its row to the
+  list: a Find chip, pinned before the categories (which fade out at its side when scrolled,
+  `fadesAtStart`), opens the field in their place and gives it the keyboard
+  (`BrowseState.searchOpen`, a `FocusRequester`); its ✕ or Back closes it, Back only while a list
+  shows it (`BrowseState.listsShown`) and after the keyboard's own Back. An empty search left open
+  when the list goes is closed. The card above the list hides while the search has the keyboard and
+  comes back after; for 500 ms after either (`SETTLE_MS`), a tap on a channel or on the ★ is not
+  taken, so a double tap on Find or ✕ does nothing to what moved under the finger. A 360 × 640 dp
+  phone still shows two channels under the card, at Extra large text too (REQ-SEN-010).
 - **Acceptance test** — README → Acceptance testing → *Phone*.
 
 ## Visual feedback for streaming problems (added section)

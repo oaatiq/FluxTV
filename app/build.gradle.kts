@@ -113,6 +113,9 @@ android {
         // Settings closes when the TV goes into standby, so that it wakes on a channel
         // (AppViewModel.closeSettingsForStandby). MotionTV's; FluxTV wakes where it was left.
         buildConfigField("boolean", "CLOSE_SETTINGS_ON_STANDBY", "false")
+        // Larger channel buttons, channel rows and category chips on phones and tablets, with the
+        // search in a Find chip (TouchEasyModeScreen's TouchSize). MotionTV's; FluxTV's are as they were.
+        buildConfigField("boolean", "LARGE_TOUCH_CONTROLS", "false")
     }
 
     signingConfigs {
@@ -178,6 +181,7 @@ android {
             buildConfigField("boolean", "MINI_PLAYER", "true")
             buildConfigField("boolean", "CHOSEN_START_CHANNEL", "true")
             buildConfigField("boolean", "CLOSE_SETTINGS_ON_STANDBY", "true")
+            buildConfigField("boolean", "LARGE_TOUCH_CONTROLS", "true")
         }
     }
 

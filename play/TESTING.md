@@ -78,7 +78,10 @@ Tick what works, and note what does not (see section 5).
 - [ ] Change channel: swipe up or down on the picture (phone), ▲ ▼ or CH+ CH− (TV). On a TV, ◀ goes
       back to the channel before, ▶ shows what is on, and typing a number shows the channel it
       leads to before it plays.
-- [ ] Open the channel list: categories, search (phone), favorites (press and hold a channel).
+- [ ] Open the channel list: categories, search, favorites (press and hold a channel). On a phone
+      the search is the **Find** chip before the categories; its **✕**, or Back, closes it.
+- [ ] Phone (new): **Previous**, **Next**, the channels in the list and the category chips are easy
+      to hit, and the ★ is beside the channel's name. A small phone still shows channels under them.
 - [ ] The programme guide: what is on now and next under the channel.
 - [ ] Settings → Playlists: under your test account, *Xtream login* with its channels, and *Active
       until* a date (or *Active, no end date*).

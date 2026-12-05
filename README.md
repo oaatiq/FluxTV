@@ -412,6 +412,17 @@ across all channels) and the categories as a row of chips (Favorites, All channe
 playlist's own), starting on the category of the channel playing. When the channel changes, the list
 scrolls to keep it in sight.
 
+**Larger controls (MotionTV only).** Previous and Next are half as tall again, with larger words,
+and the ★ sits beside the channel's name, where a finger aiming at Next cannot land on it. The
+channels in the list are taller, with larger names and numbers, and so are the category chips. There
+is no search field above the categories: a **🔍 Find** chip before them, which stays put while they
+scroll, opens it in their place, with the keyboard. Its **✕**, or Back once the keyboard has gone,
+closes it and the categories come back. The row the field took goes to the list, so a small phone
+still shows two channels under the buttons, at Extra large text too. Sideways, ‹ › and Pause, and
+**Channels** and the ★, are larger as well. A quick second tap on Find or ✕ does nothing to the
+channel or the ★ that has just moved under the finger. FluxTV from GitHub keeps its sizes and its
+*Find a channel* field.
+
 **Sideways** (turn the phone, or press the full-screen button in the corner of the picture), the
 picture fills the screen. A tap shows the controls for eight seconds after the last touch: **‹ Previous**, **Channels** and
 **Next ›** in the middle, the channel playing with its ★ at the bottom, and the clock, ⚙ Settings and
@@ -425,7 +436,7 @@ channel banner, as on the TV.
 | **Swipe up / down on the picture** | Next / previous channel (like ▲ / ▼ on the remote) |
 | **Press and hold a channel** | Add it to the favorites, or take it out; a message says which |
 | **Tap the picture** (sideways) | Show or hide the controls |
-| **Back** | Close the list, the controls or the keyboard; then leave FluxTV, as in any phone app (MotionTV first shrinks the picture into its small player, below) |
+| **Back** | Close the list, the controls or the keyboard (and MotionTV's search); then leave FluxTV, as in any phone app (MotionTV first shrinks the picture into its small player, below) |
 
 The full-screen button turns the screen at once, whichever way the phone is held. With auto-rotate
 on, the phone takes over again once it is held the new way; with the rotation locked, the screen
@@ -439,7 +450,7 @@ or Try again plays live. A TV has no pause: the remote's keys are all taken whil
 **The small player (MotionTV only).** Back on the picture, or the **⌄** button at its top left (in
 the controls when sideways), shrinks it, in a quarter of a second, into a small player in a bottom
 corner, and the channel list takes the whole screen under a *Channels* heading with ⚙ Settings, with
-more channels in sight. Sideways it works the same way, with the search, the categories and ⚙ on one
+more channels in sight. Sideways it works the same way, with Find, the categories and ⚙ on one
 line, so that more channels fit in the height. The channel plays on without a break: it is the same
 video view, only drawn smaller, so nothing reconnects, buffers or goes black. Scroll and search the
 list freely: nothing changes channel until one is tapped, and a channel tapped plays in the small
@@ -1211,10 +1222,20 @@ player. Tap the small player (or the channel playing, in the list): the picture 
 place without restarting. Press ×: the small player slides away and the channel stops (Diagnostics:
 *The small player was closed*); go Home and come back, or open Settings and leave it: it stays
 stopped until a channel is tapped. Sideways, and turning the phone while it is small: the same, the
-list on the whole screen under one line of search, categories and ⚙, the **⌄** among the controls a
+list on the whole screen under one line of Find, categories and ⚙, the **⌄** among the controls a
 tap on the picture shows, and the small player staying in the corner it was dragged to. Home from
 the small player: the small window. Back from it: MotionTV leaves. On a TV (or an emulator without a
 touchscreen), Back opens the channel list as before, and there is no ⌄.
+
+**Phone, MotionTV's larger controls.** Upright, Previous and Next fill the row under the channel
+playing, with its ★ beside its name. Tap **Find**: the field takes the place of the categories, with
+the keyboard; type *news*: the channels found, and how many. Back: the keyboard goes; Back again: the
+search closes and the categories come back. Tap Find, then ✕: the same. Tap ✕ twice quickly: the ★
+that comes back under the finger stays as it was; tap Find twice quickly: the channel does not
+change. On a 360 dp wide phone, and with **Text size** at Extra large, Previous and Next stay whole
+and two channels show under the categories. Sideways, **Channels**: Find works the same, and Back
+closes the search, then the list. FluxTV from GitHub: the *Find a channel* field above the
+categories, and the sizes as before.
 
 **MotionTV, which channel it opens on.** In **Settings → Preferences**, go to **Opens on** and press
 ▶: the line names the channel on now, and the panel says *Always* that channel under *A chosen
