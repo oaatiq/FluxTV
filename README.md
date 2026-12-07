@@ -412,10 +412,11 @@ stay on the left and the category/channel browser stays on the right. The channe
 category of the channel playing. **All categories**
 opens a searchable list of full-width category rows; the category being browsed is marked. Each
 category's channels have their own search (by name, accents ignored, or by number) and a category
-switcher with Previous and Next arrows in the playlist's order. Tap its center category name to
-open the category list; selecting a row opens that category's channels. The arrows stop at the ends. Search
-and category navigation do not change playback; only tapping a channel does, and its visible row
-says **Playing**. Back closes search, then returns to the category list. Each category remembers its
+switcher with Previous and Next arrows in the playlist's order. Tap its center category name (marked
+with a down chevron) to open the category list; selecting a row opens that category's channels. The
+arrows stop at the ends. Search and category navigation do not change playback; only tapping a
+channel does, and its visible row says **Playing**. Back closes search, then returns to the category
+list. Each category remembers its
 unfiltered scroll position, and a channel search does not carry into another category.
 
 **Larger controls (MotionTV only).** The ★ sits beside the channel's name. Channel and category
@@ -1211,7 +1212,8 @@ in its folder, and set `http://<computer>:8000/update.json` as the update addres
    and the history has `Updated from … to …`.
 
 **Phone.** Install on a phone and open FluxTV: it opens on the phone layout, never the TV's. Upright,
-tap channels in the list, swipe up and down on the picture, and press and hold a channel to make it a
+tap channels in the list, swipe up and down on the picture (a brief, dismissible hint explains this),
+and press and hold a channel to make it a
 favorite (the message says so, and Favorites lists it). Type part of a name in *Find a channel*. Turn
 the phone sideways: the picture fills the screen and a tap shows the controls, whose **Channels**
 opens the list. With the rotation lock on, the full-screen button still turns it sideways and back.

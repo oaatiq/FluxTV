@@ -353,6 +353,7 @@ fun TouchEasyModeScreen(
     var controlsShown by remember { mutableStateOf(false) }
     var fullSideways by rememberSaveable { mutableStateOf(false) }
     var fullFromPortrait by rememberSaveable { mutableStateOf(false) }
+    var swipeHintDismissed by rememberSaveable { mutableStateOf(false) }
     // Bumped by every touch on the controls, so they stay while they are being used.
     var controlsTouches by remember { mutableIntStateOf(0) }
     LaunchedEffect(controlsShown, controlsTouches) {
@@ -431,6 +432,12 @@ fun TouchEasyModeScreen(
         val screenWidthPx = constraints.maxWidth
         val landscapeSplit = !portrait && !pip && !mini && !fullSideways && state.channels.isNotEmpty()
         val browserWidth = maxOf(maxWidth * 0.4f, 280.dp * LocalTextScale.current).coerceAtMost(maxWidth * 0.5f)
+        LaunchedEffect(portrait, mini, swipeHintDismissed, channel != null, state.playerClosed) {
+            if (portrait && !mini && channel != null && !state.playerClosed && !swipeHintDismissed) {
+                delay(5_000)
+                swipeHintDismissed = true
+            }
+        }
         // Upright, the channels are always on screen, so a list opened sideways has nowhere to be.
         LaunchedEffect(portrait) {
             controlsShown = false
@@ -531,6 +538,34 @@ fun TouchEasyModeScreen(
                             }
                         )
                     )
+
+                    if (portrait && channel != null && !state.playerClosed && !swipeHintDismissed) {
+                        Row(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 12.dp)
+                                .widthIn(max = maxWidth - 24.dp)
+                                .padding(bottom = 56.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Scrim)
+                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BasicText(
+                                "Swipe up or down to change channel",
+                                modifier = Modifier.padding(start = 2.dp),
+                                maxLines = 1,
+                                style = TextStyle(color = FluxOnSurface, fontSize = 13.sp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            RoundButton(
+                                "Dismiss swipe hint",
+                                onClick = { swipeHintDismissed = true },
+                                size = 32.dp,
+                                background = FluxSurfaceVariant
+                            ) { Glyph(Icons.Filled.Close, FluxOnSurface, 18.dp) }
+                        }
+                    }
 
                     if (!portrait && state.channels.isEmpty()) {
                         NoChannels(state, onSettings = vm::requestAdmin, Modifier.fillMaxSize().background(Scrim).overscan())
@@ -1188,7 +1223,13 @@ private fun ChannelPanel(
                             // Portrait keeps Favorite beside the channel identity; channel stepping
                             // remains on the video gestures and in landscape controls only.
                             Row(nowPlaying, verticalAlignment = Alignment.CenterVertically) {
-                                NowPlaying(channel, guide, isFavorite, Modifier.weight(1f))
+                                NowPlaying(
+                                    channel,
+                                    guide,
+                                    isFavorite,
+                                    Modifier.weight(1f),
+                                    showFavoriteIndicator = false
+                                )
                                 Spacer(Modifier.width(12.dp))
                                 FavoriteButton(isFavorite, size = TouchSize.favorite) {
                                     if (settled()) onToggleFavorite(channel)
@@ -1657,10 +1698,13 @@ private fun CategorySwitcher(
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            BasicText(
-                "CATEGORY",
-                style = TextStyle(color = FluxMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText(
+                    "CATEGORY",
+                    style = TextStyle(color = FluxMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                )
+                Glyph(Icons.Filled.KeyboardArrowDown, FluxMuted, 16.dp)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (shown.badge != null) {
                     TagBadge(shown.badge, fontSize = TouchSize.chipBadge)
@@ -2001,10 +2045,17 @@ internal fun SearchField(
  * The name is what is read first, the largest and brightest; it goes on to a second line rather than
  * being cut, without what its category already says ("|MA|" under "ARAB| MOROCCO"). The number, for
  * zapping, is smaller beside it. The programme on now, when too long for its line, slides to show
- * its end ([slidesWhenCut]): the list under the heading keeps still.
+ * its end ([slidesWhenCut]): the list under the heading keeps still. [showFavoriteIndicator] hides
+ * the decorative star when an adjacent Favorite button already provides that state and action.
  */
 @Composable
-private fun NowPlaying(channel: Channel, guide: Guide, isFavorite: Boolean, modifier: Modifier = Modifier) {
+private fun NowPlaying(
+    channel: Channel,
+    guide: Guide,
+    isFavorite: Boolean,
+    modifier: Modifier = Modifier,
+    showFavoriteIndicator: Boolean = true
+) {
     val now = rememberMinuteClock()
     val nowNext = remember(guide, channel, now) { guide.nowAndNext(channel, now) }
     val timeFormat = rememberTimeFormat()
@@ -2035,7 +2086,7 @@ private fun NowPlaying(channel: Channel, guide: Guide, isFavorite: Boolean, modi
                         style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp)
                     )
                 }
-                if (isFavorite) {
+                if (showFavoriteIndicator && isFavorite) {
                     Spacer(Modifier.width(6.dp))
                     BasicText("★", style = TextStyle(color = FluxWarning, fontSize = 18.sp))
                 }
@@ -2300,7 +2351,13 @@ private fun LandscapeControls(
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (channel != null) {
-                    NowPlaying(channel, guide, isFavorite, Modifier.weight(1f, fill = false).widthIn(max = 560.dp))
+                    NowPlaying(
+                        channel,
+                        guide,
+                        isFavorite,
+                        Modifier.weight(1f, fill = false).widthIn(max = 560.dp),
+                        showFavoriteIndicator = false
+                    )
                     Spacer(Modifier.width(16.dp))
                     FavoriteButton(isFavorite, size = TouchSize.sideFavorite, onClick = onFavorite)
                 }
