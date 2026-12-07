@@ -406,8 +406,9 @@ favorites, programme guide, text size and Settings are the same as on the TV.
 **Held upright**, the picture is at the top. Under it are the channel playing (number, logo, name,
 and what is on now and next with a progress bar), big **Previous** and **Next** buttons and a ★ for
 the favorites, and below them the channel list, always on screen: **tap a channel to watch it**. ⚙
-Settings is in the top right corner of the picture, as it is sideways, out of the way of the buttons
-used all the time. The channel list starts in the category of the channel playing. **All categories**
+Settings is in the top right corner of the picture. Sideways, the picture and its player controls
+stay on the left and the category/channel browser stays on the right. The channel list starts in the
+category of the channel playing. **All categories**
 opens a searchable list of full-width category rows; the category being browsed is marked. Each
 category's channels have their own search (by name, accents ignored, or by number) and a category
 switcher with Previous and Next arrows in the playlist's order. The arrows stop at the ends. Search
@@ -428,20 +429,22 @@ name do not fit, the name shows alone, in slightly smaller text if need be. Afte
 to it, as ◀ does on a TV, and the button then names the other one. Sideways, the names are under ‹
 and ›, and Back to is at the top beside the clock. FluxTV from GitHub has neither.
 
-**Sideways** (turn the phone, or press the full-screen button in the corner of the picture), the
-picture fills the screen. A tap shows the controls for eight seconds after the last touch: **‹ Previous**, **Channels** and
-**Next ›** in the middle, the channel playing with its ★ at the bottom, and the clock, ⚙ Settings and
-the button back to upright at the top. **Channels** opens the same list as upright from the left; tap
-a channel to watch it, or tap the picture beside the list to close it. Each channel change shows the
-channel banner, as on the TV.
+**Sideways**, the picture and its player controls are on the left, with the category and channel
+browser on the right. The player strip shows the channel number, name and category/language badge,
+Previous, Play/Pause, Next, Favorite and Fullscreen. The browser remains available while playback
+continues; selecting a channel is what changes playback. **Fullscreen** hides the browser and expands
+the picture. A tap shows the fullscreen controls for eight seconds after the last touch: **‹ Previous**,
+**Channels** and **Next ›** in the middle, with Settings and the button back to the split layout at the
+top. **Channels** returns to the same category and scroll position. A channel change shows its
+banner, as on the TV.
 
 | Gesture | Does |
 |---|---|
 | **Tap a channel** | Watch it (the one already playing: show what is on, and play on if it was paused) |
 | **Swipe up / down on the picture** | Next / previous channel (like ▲ / ▼ on the remote) |
 | **Press and hold a channel** | Add it to the favorites, or take it out; a message says which |
-| **Tap the picture** (sideways) | Show or hide the controls |
-| **Back** | Close the list, the controls or the keyboard (and MotionTV's search); then leave FluxTV, as in any phone app (MotionTV first shrinks the picture into its small player, below) |
+| **Tap the picture** (sideways fullscreen) | Show or hide the controls |
+| **Back** | Close search, return to categories, then return from fullscreen to the split layout; finally leave FluxTV (MotionTV first shrinks the picture into its small player, below) |
 
 The full-screen button turns the screen at once, whichever way the phone is held. With auto-rotate
 on, the phone takes over again once it is held the new way; with the rotation locked, the screen

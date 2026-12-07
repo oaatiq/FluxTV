@@ -363,10 +363,11 @@ implementation.
   `MainActivity` sets landscape on a TV and follows the phone on a phone.
 - **Easy channel switching by touch** — `ui/easymode/TouchEasyModeScreen.kt`. Upright: the picture,
   the channel playing with Previous / Next, ★ and Settings, and the channel list always on screen
-  (one tap watches a channel). Sideways: the picture alone; a tap shows Previous / Channels / Next,
-  the channel playing and its ★, which hide after 5 s. A swipe up or down on the picture is the next or
-  previous channel (`videoGestures`, like ▲ / ▼). The picture is one view in both layouts, only
-  resized, so turning the phone never re-tunes.
+  (one tap watches a channel). Sideways: a 3:2 split, picture and persistent player controls on the
+  left, category/channel browser on the right. Fullscreen hides the browser; Channels returns to the
+  same category and position. A swipe up or down on the picture is the next or previous channel
+  (`videoGestures`, like ▲ / ▼). The picture is one view in both layouts, only resized, so turning
+  the phone never re-tunes.
 - **Easy navigation** — a searchable list of full-width categories (Favorites, All channels, then
   the playlist's groups), opening in the channel playing's category. Each category's channels have
   an **All categories** back link and Previous / Next category arrows in the list's order; the arrows

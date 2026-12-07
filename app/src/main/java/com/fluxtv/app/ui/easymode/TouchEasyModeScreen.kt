@@ -24,6 +24,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -315,9 +316,10 @@ private class ListPosition(val index: Int, val offset: Int)
  * touch instead of a remote, with nothing new to learn about playlists or streams.
  *
  * Held upright, the picture is at the top, the channel playing under it with Previous and Next, and
- * the channel list below that, always there: one tap on a channel watches it. Sideways, or with the
- * full-screen button, the picture fills the screen; a tap shows the controls, and the channel list
- * opens from them. Either way, swiping up or down on the picture goes to the next or previous channel
+ * the channel list below that, always there: one tap on a channel watches it. Sideways, the picture
+ * and its controls stay on the left while the category and channel browser stays on the right. Full
+ * screen hides the browser; Channels returns to the same category and position. Either way, swiping
+ * up or down on the picture goes to the next or previous channel
  * (▲ / ▼ on the remote), and pressing on a channel for a moment adds it to the favorites or takes it
  * out. [onFullscreen] turns the screen sideways (true) or back upright (false).
  *
@@ -353,6 +355,8 @@ fun TouchEasyModeScreen(
 
     val browse = remember { BrowseState() }
     var controlsShown by remember { mutableStateOf(false) }
+    var fullSideways by rememberSaveable { mutableStateOf(false) }
+    var fullFromPortrait by rememberSaveable { mutableStateOf(false) }
     // Bumped by every touch on the controls, so they stay while they are being used.
     var controlsTouches by remember { mutableIntStateOf(0) }
     LaunchedEffect(controlsShown, controlsTouches) {
@@ -429,10 +433,16 @@ fun TouchEasyModeScreen(
         val screenWidth = maxWidth
         val screenHeight = constraints.maxHeight
         val screenWidthPx = constraints.maxWidth
+        val landscapeSplit = !portrait && !pip && !mini && !fullSideways && state.channels.isNotEmpty()
+        val browserWidth = maxOf(maxWidth * 0.4f, 280.dp * LocalTextScale.current).coerceAtMost(maxWidth * 0.5f)
         // Upright, the channels are always on screen, so a list opened sideways has nowhere to be.
         LaunchedEffect(portrait) {
             controlsShown = false
-            if (portrait && vm.uiState.value.overlay == EasyOverlay.CHANNEL_LIST) vm.closeOverlay()
+            if (portrait) {
+                fullSideways = false
+                fullFromPortrait = false
+                if (vm.uiState.value.overlay == EasyOverlay.CHANNEL_LIST) vm.closeOverlay()
+            }
         }
         val reportBounds = onPictureBounds?.takeIf { !pip }
         // Upright, the picture is under the status bar and clear of a cut-out at the side.
@@ -448,62 +458,57 @@ fun TouchEasyModeScreen(
             slide = 0f
         }
 
-        Column(Modifier.fillMaxSize()) {
-            // The picture stays this one view in both layouts, in the small window and in the small
-            // player, only resized or drawn smaller, so turning the phone, leaving it or shrinking
-            // the picture never tears down the video surface (which would re-tune the channel).
-            val collapse = if (miniBounds == null) Modifier else Modifier.collapsing { 1f - shrink.value }
-            val pictureArea = if (portrait) {
-                Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(pictureInsets)
-                    .then(collapse)
-                    .aspectRatio(16f / 9f)
-            } else {
-                collapse.fillMaxSize()
-            }
-            // The small player's own controls report where it is, once it is there.
-            val reportPicture = reportBounds?.takeIf { !mini }
-            Box(
-                // Drawn over the list it shrinks onto.
-                (if (miniBounds == null) Modifier else Modifier.zIndex(1f))
-                    .then(pictureArea)
-                    .then(if (reportPicture == null) Modifier else Modifier.onGloballyPositioned { reportPicture(it.boundsInWindow()) })
-                    .then(
-                        if (miniBounds == null) Modifier
-                        else Modifier.graphicsLayer {
-                            if (size.width.isNaN() || size.width <= 0f) return@graphicsLayer
-                            val progress = if (pip) 0f else shrink.value
-                            val frame = PixelRect(
-                                left = if (portrait) pictureInsets.getLeft(this, layoutDirection) else 0,
-                                top = if (portrait) pictureInsets.getTop(this) else 0,
-                                width = size.width.roundToInt(),
-                                height = size.height.roundToInt()
-                            )
-                            val move = pictureTransform(
-                                frame,
-                                miniBounds,
-                                progress,
-                                away = if (pip) 0f else 1f - presence.value,
-                                screenHeight = screenHeight
-                            )
-                            transformOrigin = TransformOrigin(0f, 0f)
-                            scaleX = move.scale
-                            scaleY = move.scale
-                            // Dragged sideways, or on its way into a corner: only ever the small player.
-                            translationX = move.translationX + slide * progress
-                            translationY = move.translationY
-                            shape = PictureClip(
-                                move.clipLeft,
-                                move.clipTop,
-                                move.clipRight,
-                                move.clipBottom,
-                                radius = MiniCorner.toPx() * progress / move.scale
-                            )
-                            clip = true
-                        }
-                    )
-            ) {
+        // The picture is this one view in either layout, in the small player and in PiP: it is never
+        // removed or rebuilt as the phone turns, or the picture changes size.
+        val collapse = if (miniBounds == null) Modifier else Modifier.collapsing { 1f - shrink.value }
+        val pictureArea = if (portrait) {
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(pictureInsets)
+                .then(collapse)
+                .aspectRatio(16f / 9f)
+        } else {
+            collapse.fillMaxSize()
+        }
+        val reportPicture = reportBounds?.takeIf { !mini }
+        val pictureModifier =
+            (if (miniBounds == null) Modifier else Modifier.zIndex(1f))
+                .then(if (landscapeSplit) Modifier.fillMaxSize() else pictureArea)
+                .then(if (reportPicture == null) Modifier else Modifier.onGloballyPositioned { reportPicture(it.boundsInWindow()) })
+                .then(
+                    if (miniBounds == null) Modifier
+                    else Modifier.graphicsLayer {
+                        if (size.width.isNaN() || size.width <= 0f) return@graphicsLayer
+                        val progress = if (pip) 0f else shrink.value
+                        val frame = PixelRect(
+                            left = if (portrait) pictureInsets.getLeft(this, layoutDirection) else 0,
+                            top = if (portrait) pictureInsets.getTop(this) else 0,
+                            width = size.width.roundToInt(),
+                            height = size.height.roundToInt()
+                        )
+                        val move = pictureTransform(
+                            frame,
+                            miniBounds,
+                            progress,
+                            away = if (pip) 0f else 1f - presence.value,
+                            screenHeight = screenHeight
+                        )
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = move.scale
+                        scaleY = move.scale
+                        translationX = move.translationX + slide * progress
+                        translationY = move.translationY
+                        shape = PictureClip(
+                            move.clipLeft,
+                            move.clipTop,
+                            move.clipRight,
+                            move.clipBottom,
+                            radius = MiniCorner.toPx() * progress / move.scale
+                        )
+                        clip = true
+                    }
+                )
+        val pictureContent: @Composable BoxScope.() -> Unit = {
                 PlayerSurface(
                     player = player,
                     onSurfaceReady = vm::onVideoSurfaceReady,
@@ -520,7 +525,7 @@ fun TouchEasyModeScreen(
                         Modifier.fillMaxSize().videoGestures(
                             onTap = {
                                 focusManager.clearFocus()
-                                if (!portrait) {
+                                if (!portrait && fullSideways) {
                                     if (controlsShown) controlsShown = false else { controlsShown = true; touched() }
                                 }
                             },
@@ -545,7 +550,15 @@ fun TouchEasyModeScreen(
                             onRetry = vm::retryCurrent,
                             onPrevious = vm::channelDown,
                             onNext = vm::channelUp,
-                            onChannels = vm::openChannelList
+                            onChannels = {
+                                if (!portrait && fullSideways) {
+                                    fullSideways = false
+                                    fullFromPortrait = false
+                                    controlsShown = false
+                                } else if (!landscapeSplit) {
+                                    vm.openChannelList()
+                                }
+                            }
                         )
                         pausedBySystem && channel != null -> RoundButton(
                             "Play",
@@ -576,7 +589,7 @@ fun TouchEasyModeScreen(
                         }
                     }
 
-                    if (!portrait && !listOpen && !recovery) {
+                    if (!portrait && fullSideways && !listOpen && !recovery) {
                         if (controlsShown) {
                             LandscapeControls(
                                 channel = channel,
@@ -584,10 +597,21 @@ fun TouchEasyModeScreen(
                                 isFavorite = isFavorite,
                                 onPrevious = { touched(); vm.channelDown() },
                                 onNext = { touched(); vm.channelUp() },
-                                onChannels = { controlsShown = false; vm.openChannelList() },
+                                onChannels = {
+                                    controlsShown = false
+                                    fullSideways = false
+                                    fullFromPortrait = false
+                                },
                                 onFavorite = { touched(); channel?.let(toggleFavorite) },
                                 onSettings = vm::requestAdmin,
-                                onLeaveFullscreen = { controlsShown = false; onFullscreen(false) },
+                                onLeaveFullscreen = {
+                                    controlsShown = false
+                                    fullSideways = false
+                                    if (fullFromPortrait) {
+                                        fullFromPortrait = false
+                                        onFullscreen(false)
+                                    }
+                                },
                                 onMinimize = if (canMinimize) vm::minimizePlayer else null,
                                 // Paused, the Play button in the middle takes its place.
                                 onPause = if (pausedBySystem || channel == null) null else ({ controlsShown = false; vm.togglePause() }),
@@ -629,7 +653,11 @@ fun TouchEasyModeScreen(
                     if (portrait && channel != null) {
                         RoundButton(
                             "Full screen",
-                            onClick = { onFullscreen(true) },
+                            onClick = {
+                                fullFromPortrait = true
+                                fullSideways = true
+                                onFullscreen(true)
+                            },
                             modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
                             size = 44.dp
                         ) { FullscreenGlyph(leave = false, color = FluxOnSurface, modifier = Modifier.size(20.dp)) }
@@ -652,7 +680,7 @@ fun TouchEasyModeScreen(
                         )
                     }
 
-                    if (!portrait && state.overlay == EasyOverlay.CHANNEL_LIST) {
+                    if (!portrait && !landscapeSplit && state.overlay == EasyOverlay.CHANNEL_LIST) {
                         LandscapeChannelPanel(
                             screenWidth = screenWidth,
                             state = state,
@@ -675,42 +703,94 @@ fun TouchEasyModeScreen(
                 }
             }
 
-            // Upright under the picture; with the small player, on the whole screen, either way up (it
-            // comes up from below as the picture goes small sideways, and goes back down after it).
-            if (!pip && (portrait || shrunk)) {
-                ChannelPanel(
-                    state = state,
-                    guide = guide,
-                    browse = browse,
-                    isFavorite = isFavorite,
-                    vm = vm,
-                    onSelect = select,
-                    onToggleFavorite = toggleFavorite,
-                    details = portrait && !mini,
-                    // With the small player, Settings is on the list's top line: the picture's is gone.
-                    settingsAtTop = mini,
-                    compact = !portrait,
-                    onPlaylists = openPlaylists,
-                    insets = if (portrait) {
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
-                    } else {
-                        WindowInsets.safeDrawing
-                    },
-                    // The small player docks beside the list, not over it: under it upright, and at
-                    // its side sideways, where the height is short. The room comes and goes with it.
-                    keepClear = if (miniBounds == null) {
-                        Modifier
-                    } else {
-                        val gap = with(density) { (MINI_PLAYER_MARGIN_DP.dp + 8.dp).roundToPx() }
-                        val room = (if (portrait) miniBounds.height else miniBounds.width) + gap
-                        Modifier.keepingClear(
-                            amount = { (room * shrink.value * presence.value).roundToInt() },
-                            bottom = portrait,
-                            atRight = miniBounds.left + miniBounds.width / 2 > screenWidthPx / 2
+        if (landscapeSplit) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    BoxWithConstraints(
+                        Modifier.weight(1f).fillMaxWidth().background(Color.Black),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val videoWidth = minOf(maxWidth, maxHeight * (16f / 9f))
+                        Box(
+                            Modifier
+                                .width(videoWidth)
+                                .aspectRatio(16f / 9f)
+                                .then(pictureModifier),
+                            content = pictureContent
                         )
-                    },
-                    modifier = Modifier.weight(1f).fillMaxWidth()
-                )
+                    }
+                    LandscapePlayerStrip(
+                        channel = channel,
+                        isFavorite = isFavorite,
+                        paused = pausedBySystem,
+                        onPrevious = vm::channelDown,
+                        onPlayPause = if (pausedBySystem) vm::resumePlayback else vm::togglePause,
+                        onNext = vm::channelUp,
+                        onFavorite = { channel?.let(toggleFavorite) },
+                        onFullscreen = {
+                            fullSideways = true
+                            fullFromPortrait = false
+                            controlsShown = false
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Column(
+                    Modifier
+                        .width(browserWidth)
+                        .fillMaxHeight()
+                        .background(PanelBackground)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
+                ) {
+                    ChannelBrowser(
+                        state = state,
+                        guide = guide,
+                        browse = browse,
+                        onSelect = select,
+                        onToggleFavorite = toggleFavorite,
+                        modifier = Modifier.fillMaxSize(),
+                        onSettings = vm::requestAdmin,
+                        onLibrary = if (state.libraryAvailable) vm::openLibrary else null,
+                        onPlaylists = openPlaylists
+                    )
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                Box(pictureModifier, content = pictureContent)
+                // Upright under the picture; with the small player, on the whole screen, either way up.
+                if (!pip && (portrait || shrunk)) {
+                    ChannelPanel(
+                        state = state,
+                        guide = guide,
+                        browse = browse,
+                        isFavorite = isFavorite,
+                        vm = vm,
+                        onSelect = select,
+                        onToggleFavorite = toggleFavorite,
+                        details = portrait && !mini,
+                        settingsAtTop = mini,
+                        compact = !portrait,
+                        onPlaylists = openPlaylists,
+                        insets = if (portrait) {
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                        } else {
+                            WindowInsets.safeDrawing
+                        },
+                        keepClear = if (miniBounds == null) {
+                            Modifier
+                        } else {
+                            val gap = with(density) { (MINI_PLAYER_MARGIN_DP.dp + 8.dp).roundToPx() }
+                            val room = (if (portrait) miniBounds.height else miniBounds.width) + gap
+                            Modifier.keepingClear(
+                                amount = { (room * shrink.value * presence.value).roundToInt() },
+                                bottom = portrait,
+                                atRight = miniBounds.left + miniBounds.width / 2 > screenWidthPx / 2
+                            )
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
+                }
             }
         }
 
@@ -789,7 +869,7 @@ fun TouchEasyModeScreen(
     val categoryFilter = listShown && browse.picking && browse.categoryQuery.isNotEmpty()
     val canPick = listShown && !browse.picking
     val stepBack = searchShown || categoryFilter || canPick
-    BackHandler(enabled = !pip && (state.overlay != EasyOverlay.NONE || controlsShown || browse.searching || stepBack || canShrink)) {
+    BackHandler(enabled = !pip && (state.overlay != EasyOverlay.NONE || controlsShown || browse.searching || stepBack || fullSideways || canShrink)) {
         when {
             state.overlay == EasyOverlay.PLAYLISTS -> vm.closeOverlay()
             browse.searching -> focusManager.clearFocus()
@@ -798,6 +878,11 @@ fun TouchEasyModeScreen(
                 browse.searchOpen = false
             }
             categoryFilter -> browse.categoryQuery = ""
+            fullSideways -> {
+                fullSideways = false
+                fullFromPortrait = false
+                controlsShown = false
+            }
             controlsShown -> controlsShown = false
             canPick -> browse.pickCategory()
             state.overlay != EasyOverlay.NONE -> vm.closeOverlay()
@@ -1723,8 +1808,7 @@ private fun ChannelColumn(
 }
 
 /**
- * Whether row [index] is on screen, above the room left after the last channel (where the small
- * player covers the list).
+ * Whether row [index] is on screen, before the list's trailing content padding.
  */
 private fun LazyListState.inSight(index: Int): Boolean {
     val info = layoutInfo
@@ -1734,9 +1818,10 @@ private fun LazyListState.inSight(index: Int): Boolean {
 
 /**
  * One channel: number, logo and name, with what is on now under the name when the guide has it. The
- * channel playing is marked with ▶ and a lighter background; a favorite with ★. A tap watches it;
- * pressing on it for a moment adds it to the favorites or takes it out. [name]: the channel's name as
- * the list shows it, without what its category's name already says; [badge]: the provider's label
+ * selected channel has a lighter background; the playing channel says "Playing"; a favorite has ★.
+ * A tap watches it; pressing on it for a moment adds it to the favorites or takes it out.
+ * [name]: the channel's name as the list shows it, without what its category's name already says;
+ * [badge]: the provider's label
  * before it ("MA"), when the category does not say it. A long name goes on to a second line rather
  * than being cut: what tells "Quraan Mahir Al Muaiqly" from "Quraan Saad Al Ghamdi" is at its end.
  * Nothing in the list slides: the channel playing's whole name is in the heading above it, and a
@@ -2062,6 +2147,79 @@ private fun LandscapeBanner(channel: Channel, guide: Guide, isFavorite: Boolean)
                 .background(Scrim)
                 .padding(horizontal = 18.dp, vertical = 12.dp)
         )
+    }
+}
+
+/** Sideways split view: the playing channel and player-only controls, below the picture. */
+@Composable
+private fun LandscapePlayerStrip(
+    channel: Channel?,
+    isFavorite: Boolean,
+    paused: Boolean,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onFavorite: () -> Unit,
+    onFullscreen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shown = channel?.let { rememberShownName(it.name, it.group) }
+    Row(
+        modifier
+            .heightIn(min = 72.dp * LocalTextScale.current)
+            .background(PanelBackground)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Column(Modifier.weight(1f).padding(end = 4.dp)) {
+            BasicText("Now playing", style = TextStyle(color = FluxMuted, fontSize = 12.sp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (channel != null) {
+                    BasicText(
+                        channel.number.toString(),
+                        style = TextStyle(color = FluxAccent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                if (shown?.badge != null) {
+                    TagBadge(shown.badge, fontSize = 11.sp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                BasicText(
+                    shown?.text ?: "No channel",
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = FluxOnSurface, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                )
+            }
+            if (!channel?.group.isNullOrBlank()) {
+                BasicText(
+                    channel?.group.orEmpty(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = FluxMuted, fontSize = 11.sp)
+                )
+            }
+        }
+        RoundButton("Previous channel", onClick = onPrevious, size = 40.dp) {
+            Glyph(Icons.AutoMirrored.Filled.KeyboardArrowLeft, FluxOnSurface, 26.dp)
+        }
+        RoundButton(if (paused) "Play" else "Pause", onClick = onPlayPause, size = 44.dp) {
+            if (paused) {
+                Glyph(Icons.Filled.PlayArrow, FluxOnSurface, 28.dp)
+            } else {
+                Canvas(Modifier.size(24.dp)) { drawPause(FluxOnSurface, centerY = 0.5f, height = 0.7f) }
+            }
+        }
+        RoundButton("Next channel", onClick = onNext, size = 40.dp) {
+            Glyph(Icons.AutoMirrored.Filled.KeyboardArrowRight, FluxOnSurface, 26.dp)
+        }
+        FavoriteButton(isFavorite, size = 40.dp, onClick = onFavorite)
+        RoundButton("Full screen", onClick = onFullscreen, size = 40.dp) {
+            FullscreenGlyph(leave = false, color = FluxOnSurface, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
