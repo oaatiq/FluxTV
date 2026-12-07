@@ -544,7 +544,7 @@ fun TouchEasyModeScreen(
                             Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(horizontal = 12.dp)
-                                .widthIn(max = maxWidth - 24.dp)
+                                .widthIn(max = screenWidth - 24.dp)
                                 .padding(bottom = 56.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Scrim)
