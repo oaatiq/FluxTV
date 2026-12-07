@@ -362,16 +362,17 @@ implementation.
   `LocalTouchUi` (`ui/theme/Theme.kt`). The manifest no longer locks the screen to landscape;
   `MainActivity` sets landscape on a TV and follows the phone on a phone.
 - **Easy channel switching by touch** — `ui/easymode/TouchEasyModeScreen.kt`. Upright: the picture,
-  the channel playing with Previous / Next, ★ and Settings, and the channel list always on screen
-  (one tap watches a channel). Sideways: a 3:2 split, picture and persistent player controls on the
+  the channel playing with ★ and Settings, and the channel list always on screen (one tap watches a
+  channel; picture swipes change channels). Sideways: a 3:2 split, picture and persistent player controls on the
   left, category/channel browser on the right. Fullscreen hides the browser; Channels returns to the
   same category and position. A swipe up or down on the picture is the next or previous channel
   (`videoGestures`, like ▲ / ▼). The picture is one view in both layouts, only resized, so turning
   the phone never re-tunes.
 - **Easy navigation** — a searchable list of full-width categories (Favorites, All channels, then
   the playlist's groups), opening in the channel playing's category. Each category's channels have
-  an **All categories** back link and Previous / Next category arrows in the list's order; the arrows
-  stop at either end. Search is scoped to the browsed category (all channels in All channels);
+  an **All categories** back link and Previous / Next category arrows in the list's order; tapping
+  the switcher's center category name also opens the category list, and selecting a category opens
+  its channels immediately. The arrows stop at either end. Search is scoped to the browsed category (all channels in All channels);
   category changes clear it and restore that category's unfiltered scroll position. Browsing,
   searching and Back do not change playback; selecting a channel does, and its visible row says
   **Playing**. Press and hold a channel for a favorite, said in words
@@ -438,10 +439,9 @@ implementation.
   to Settings. Never on a TV: `AppViewModel.minimizePlayer` checks `isTelevision`, and the TV's Easy
   Mode is not touched.
 - **Larger touch controls (MotionTV only)** — `BuildConfig.LARGE_TOUCH_CONTROLS` in the `play` build
-  type, sizes in `TouchSize` (`TouchEasyModeScreen.kt`); FluxTV's are unchanged. Previous / Next
-  72 dp (21 sp, 32 dp arrows), with the ★ (56 dp) beside the channel playing's name instead of in
-  their row; channel rows 72 dp (name 22 sp, number 21 sp, logo 44 dp); category rows 56 dp (19 sp);
-  sideways ‹ › and Pause
+  type, sizes in `TouchSize` (`TouchEasyModeScreen.kt`); FluxTV's are unchanged. The ★ (56 dp) is
+  beside the channel playing's name; channel rows 72 dp (name 22 sp, number 21 sp, logo 44 dp);
+  category rows 56 dp (19 sp); sideways ‹ › and Pause
   80 dp, Channels and ★ 64 dp. The searchable category list and each category's channel list scroll
   independently; channel search opens from its own button and focuses the field. Back first puts
   away the keyboard, then closes search, then returns to the category list, and only then minimizes
@@ -452,14 +452,12 @@ implementation.
   `play` build type. The channel named is `stepFrom` (`ui/ChannelSteps.kt`), the step
   `AppViewModel.channelUp` / `channelDown` take for Next, Previous, swipes and ▲ ▼, so the name is
   always the channel that plays: through `UiState.lineup` (by number, only the favorites while only
-  they show), round at either end. Upright, `PillButton`'s `details`: a line under the word,
+  they show), round at either end. In landscape fullscreen, `Captioned` shows a caption under ‹ and ›:
   *number · name* or else the name alone, at 15 sp, made smaller by steps down to 13 sp, the number
   going before the size does, and cut short (…) only at 13 sp; named, the buttons give the text the
-  arrow's 6 dp gap and 4 dp of each side's padding. Their height is a minimum, so the second line
-  never clips: at Extra large text on a 360 × 640 dp phone they are about 76 dp instead of 72, and
-  two channels still show under the card. Sideways, a caption under ‹ and › (`Captioned`),
+  arrow's 6 dp gap and 4 dp of each side's padding. Sideways, a caption under ‹ and › (`Captioned`),
   which TalkBack skips: the buttons' own descriptions name the channel (*Next channel, Business
-  Today*).
+  Today*). Portrait keeps channel changes on picture swipes, not Previous / Next buttons.
 - **Back to the last channel (MotionTV only)** — `BuildConfig.BACK_TO_LAST_CHANNEL`. The channel is
   `UiState.previousChannelId`, the one ◀ and the last-channel key go back to
   (`AppViewModel.previousChannel`), kept in memory as before: none after a start until the channel

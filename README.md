@@ -404,27 +404,28 @@ box without a touchscreen is always treated as a TV) and lays Easy Mode out for 
 favorites, programme guide, text size and Settings are the same as on the TV.
 
 **Held upright**, the picture is at the top. Under it are the channel playing (number, logo, name,
-and what is on now and next with a progress bar), big **Previous** and **Next** buttons and a ★ for
-the favorites, and below them the channel list, always on screen: **tap a channel to watch it**. ⚙
+and what is on now and next with a progress bar) and a ★ for the favorites; below them is the
+channel list, always on screen: **tap a channel to watch it**. Swipe the picture up or down to
+change channel. ⚙
 Settings is in the top right corner of the picture. Sideways, the picture and its player controls
 stay on the left and the category/channel browser stays on the right. The channel list starts in the
 category of the channel playing. **All categories**
 opens a searchable list of full-width category rows; the category being browsed is marked. Each
 category's channels have their own search (by name, accents ignored, or by number) and a category
-switcher with Previous and Next arrows in the playlist's order. The arrows stop at the ends. Search
+switcher with Previous and Next arrows in the playlist's order. Tap its center category name to
+open the category list; selecting a row opens that category's channels. The arrows stop at the ends. Search
 and category navigation do not change playback; only tapping a channel does, and its visible row
 says **Playing**. Back closes search, then returns to the category list. Each category remembers its
 unfiltered scroll position, and a channel search does not carry into another category.
 
-**Larger controls (MotionTV only).** Previous and Next are half as tall again, with larger words,
-and the ★ sits beside the channel's name, where a finger aiming at Next cannot land on it. The
-channels and category rows in the list are taller, with larger names and numbers. Sideways, ‹ › and
-Pause, and **Channels** and the ★, are larger as well. FluxTV from GitHub keeps its sizes.
+**Larger controls (MotionTV only).** The ★ sits beside the channel's name. Channel and category
+rows in the list are taller, with larger names and numbers. Sideways, Previous and Next, Pause,
+**Channels** and the ★ are larger. FluxTV from GitHub keeps its sizes.
 
-**Where the buttons lead (MotionTV only).** Under their word, Previous and Next name the channel
-they lead to, *1 · World News*: the one a swipe would play, in the order of the channel numbers
-(only the favorites, while only they are shown), going round at either end. Where the number and
-name do not fit, the name shows alone, in slightly smaller text if need be. After a channel change,
+**Where the buttons lead (MotionTV only).** In landscape fullscreen, Previous and Next name the
+channel they lead to, *1 · World News*: the one a swipe would play, in the order of the channel
+numbers (only the favorites, while only they are shown), going round at either end. Where the number
+and name do not fit, the name shows alone, in slightly smaller text if need be. After a channel change,
 **Back to** and the channel watched before show at the bottom left of the picture: a tap goes back
 to it, as ◀ does on a TV, and the button then names the other one. Sideways, the names are under ‹
 and ›, and Back to is at the top beside the clock. FluxTV from GitHub has neither.

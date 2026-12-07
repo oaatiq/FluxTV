@@ -223,12 +223,8 @@ private val OnAccent = Color(0xFF00131C)
  */
 private object TouchSize {
     val large = BuildConfig.LARGE_TOUCH_CONTROLS
-    // Previous and Next under the picture (upright).
-    val channelButton = if (large) 72.dp else 48.dp
-    val channelButtonText = if (large) 21f else PILL_TEXT_SP
-    val channelButtonIcon = if (large) 32.dp else 24.dp
     // The ★ of the channel playing, beside its name (upright, MotionTV).
-    val favorite = 56.dp
+    val favorite = if (large) 56.dp else 48.dp
     // A row of the channel list.
     val row = if (large) 72.dp else 56.dp
     val rowPadding = if (large) 8.dp else 6.dp
@@ -315,8 +311,8 @@ private class ListPosition(val index: Int, val offset: Int)
  * Easy Mode on a phone or tablet: the same channels, favorites and programmes as on the TV, worked by
  * touch instead of a remote, with nothing new to learn about playlists or streams.
  *
- * Held upright, the picture is at the top, the channel playing under it with Previous and Next, and
- * the channel list below that, always there: one tap on a channel watches it. Sideways, the picture
+ * Held upright, the picture is at the top, the channel playing with its favorite star, and the
+ * channel list below that, always there: one tap on a channel watches it. Sideways, the picture
  * and its controls stay on the left while the category and channel browser stays on the right. Full
  * screen hides the browser; Channels returns to the same category and position. Either way, swiping
  * up or down on the picture goes to the next or previous channel
@@ -1180,9 +1176,6 @@ private fun ChannelPanel(
     LaunchedEffect(cardShown) { movedAt.longValue = SystemClock.uptimeMillis() }
     val settled = { !TouchSize.large || SystemClock.uptimeMillis() - movedAt.longValue > SETTLE_MS }
     val select: (Channel) -> Unit = { if (settled()) onSelect(it) }
-    val steps = rememberChannelSteps(state)
-    val previousDetails = stepDetails(steps.previous)
-    val nextDetails = stepDetails(steps.next)
     Column(modifier.windowInsetsPadding(insets).then(keepClear)) {
         if (state.channels.isEmpty()) {
             NoChannels(state, onSettings = vm::requestAdmin, Modifier.fillMaxSize().padding(24.dp))
@@ -1192,46 +1185,15 @@ private fun ChannelPanel(
                     Column {
                         if (channel != null) {
                             val nowPlaying = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)
-                            if (TouchSize.large) {
-                                // The ★ beside the name, as sideways: Previous and Next have the row.
-                                Row(nowPlaying, verticalAlignment = Alignment.CenterVertically) {
-                                    NowPlaying(channel, guide, isFavorite, Modifier.weight(1f))
-                                    Spacer(Modifier.width(12.dp))
-                                    FavoriteButton(isFavorite, size = TouchSize.favorite) { if (settled()) onToggleFavorite(channel) }
+                            // Portrait keeps Favorite beside the channel identity; channel stepping
+                            // remains on the video gestures and in landscape controls only.
+                            Row(nowPlaying, verticalAlignment = Alignment.CenterVertically) {
+                                NowPlaying(channel, guide, isFavorite, Modifier.weight(1f))
+                                Spacer(Modifier.width(12.dp))
+                                FavoriteButton(isFavorite, size = TouchSize.favorite) {
+                                    if (settled()) onToggleFavorite(channel)
                                 }
-                            } else {
-                                NowPlaying(channel, guide, isFavorite, nowPlaying)
                             }
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PillButton(
-                                "Previous",
-                                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                Modifier.weight(1f),
-                                height = TouchSize.channelButton,
-                                textSize = TouchSize.channelButtonText,
-                                iconSize = TouchSize.channelButtonIcon,
-                                details = previousDetails,
-                                onClick = vm::channelDown
-                            )
-                            PillButton(
-                                "Next",
-                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                Modifier.weight(1f),
-                                iconAtEnd = true,
-                                height = TouchSize.channelButton,
-                                textSize = TouchSize.channelButtonText,
-                                iconSize = TouchSize.channelButtonIcon,
-                                details = nextDetails,
-                                onClick = vm::channelUp
-                            )
-                            // Settings is not among them: it is on the picture's top right corner, as
-                            // sideways, out of the way of the buttons used all the time.
-                            if (channel != null && !TouchSize.large) FavoriteButton(isFavorite) { onToggleFavorite(channel) }
                         }
                     }
                 } else {
@@ -1603,7 +1565,11 @@ private fun CategoryChannels(
                 previous = nameOf(neighbors.first),
                 next = nameOf(neighbors.second),
                 onPrevious = { go(neighbors.first) },
-                onNext = { go(neighbors.second) }
+                onNext = { go(neighbors.second) },
+                onChooseCategory = {
+                    focusManager.clearFocus()
+                    browse.pickCategory()
+                }
             )
         }
         if (searchShown) {
@@ -1660,7 +1626,14 @@ private fun CategoryChannels(
  * An arrow with no category on its side is greyed out: the ends do not wrap around.
  */
 @Composable
-private fun CategorySwitcher(entry: CategoryEntry, previous: String?, next: String?, onPrevious: () -> Unit, onNext: () -> Unit) {
+private fun CategorySwitcher(
+    entry: CategoryEntry,
+    previous: String?,
+    next: String?,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onChooseCategory: () -> Unit
+) {
     val shower = rememberNameShower(null)
     val shown = remember(entry.name, shower) { shower.show(entry.name) }
     val shape = RoundedCornerShape(16.dp)
@@ -1675,7 +1648,15 @@ private fun CategorySwitcher(entry: CategoryEntry, previous: String?, next: Stri
         verticalAlignment = Alignment.CenterVertically
     ) {
         CategoryArrow(Icons.AutoMirrored.Filled.KeyboardArrowLeft, previous?.let { "Previous category: $it" } ?: "Previous category", previous != null, onPrevious)
-        Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button, onClick = onChooseCategory)
+                .semantics { contentDescription = "Choose category: ${shown.text}" }
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             BasicText(
                 "CATEGORY",
                 style = TextStyle(color = FluxMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
@@ -2466,11 +2447,9 @@ private fun RoundButton(
 }
 
 /**
- * A button with a word on it, and an icon before or after it ([iconAtEnd]). [height], [textSize]
- * and [iconSize]: larger for the buttons used all the time ([TouchSize]). [details]: a smaller line
- * under the word, on the side of the icon, in a longer and a shorter form (MotionTV's Previous and
- * Next name there the channel they go to, with and without its number): the line is kept as large as
- * it can be, in the first form that fits at that size, and only cut short at its smallest.
+ * A button with a label and an optional icon before or after it ([iconAtEnd]). [height], [textSize]
+ * and [iconSize] can be adjusted for the larger phone controls ([TouchSize]); [details], when set,
+ * shows a smaller second line under the label.
  */
 @Composable
 private fun PillButton(
@@ -2605,18 +2584,6 @@ private fun rememberChannelSteps(state: UiState): ChannelSteps {
 @Composable
 private fun shownNameOf(channel: Channel?): String? =
     channel?.let { rememberShownName(it.name, it.group).text }
-
-/**
- * "3 · Business Today", under Previous or Next upright (MotionTV): the channel it goes to, and the
- * name alone for a narrow button ([PillButton]'s details). The name is set apart so that an Arabic
- * one leaves the number before it. None for no channel.
- */
-@Composable
-private fun stepDetails(channel: Channel?): List<String> {
-    if (channel == null) return emptyList()
-    val name = isolatedText(rememberShownName(channel.name, channel.group).text)
-    return listOf("${channel.number} · $name", name)
-}
 
 /**
  * Sideways, a control of the middle row with [caption] under it (MotionTV names there the channel
