@@ -367,11 +367,15 @@ implementation.
   the channel playing and its ★, which hide after 5 s. A swipe up or down on the picture is the next or
   previous channel (`videoGestures`, like ▲ / ▼). The picture is one view in both layouts, only
   resized, so turning the phone never re-tunes.
-- **Easy navigation** — categories as chips (Favorites, All channels, then the playlist's groups,
-  opening on the channel playing's), a search by name (accents ignored) or number across all
-  channels, the list scrolled to keep the channel playing in sight; press and hold a channel for a
-  favorite, said in words (`AppViewModel.toggleFavorite(announce = true)`, REQ-SEN-013). Back closes
-  what is open, then leaves the app (MotionTV first shrinks the picture into its small player).
+- **Easy navigation** — a searchable list of full-width categories (Favorites, All channels, then
+  the playlist's groups), opening in the channel playing's category. Each category's channels have
+  an **All categories** back link and Previous / Next category arrows in the list's order; the arrows
+  stop at either end. Search is scoped to the browsed category (all channels in All channels);
+  category changes clear it and restore that category's unfiltered scroll position. Browsing,
+  searching and Back do not change playback; selecting a channel does, and its visible row says
+  **Playing**. Press and hold a channel for a favorite, said in words
+  (`AppViewModel.toggleFavorite(announce = true)`, REQ-SEN-013). Back closes search, returns to the
+  categories, then leaves the app (MotionTV first shrinks the picture into its small player).
 - **Same Easy Mode protections** — no playlist names, links or choices outside Settings (but for
   *Let viewers switch playlists*, a Playlists chip, when the administrator turns it on); Settings
   behind a button in the controls and the optional PIN (REQ-CFG); the same text sizes, guide, clock
@@ -409,10 +413,10 @@ implementation.
   phone or tablet. Back on the picture, or its ⌄ button (top left of the picture upright, first of
   the sideways controls; `canMinimize`), shrinks it into a small player in a bottom corner (16:9,
   about half the width upright and a third sideways, 160–320 dp, clear of the system bars and the
-  cut-out; `MiniPlayerGeometry.kt`, unit-tested), and the channel list takes the whole screen under
-  a *Channels* heading with Settings (`ChannelPanel`), in 250 ms either way. Sideways, the search,
-  the categories and Settings share one line instead (`ChannelBrowser`'s `onSettings`), so the list
-  keeps most of the short height. A drag sideways on the small player moves it along under the
+  cut-out; `MiniPlayerGeometry.kt`, unit-tested), and the category or channel browser takes the
+  remaining screen with Settings (`ChannelPanel`), in 250 ms either way. The docked player reserves
+  space outside the scrolling list, under it upright and beside it sideways, so it cannot cover the
+  last channel rows. A drag sideways on the small player moves it along under the
   finger (`sidewaysDrag`, read only at layout and drawing) and lets it go into the corner it was
   flung toward (faster than 400 dp/s) or else the nearer one (`dockAtEnd`); the corner
   (`miniPlayerBounds`' `atEnd`) is kept when the phone turns, and a screen reader has *Move to the
@@ -428,24 +432,21 @@ implementation.
   (`AppViewModel.closePlayer`, `FluxPlayerController.stopByViewer`: phase IDLE, no retries, and no
   re-tune on coming back to the app or from Settings, `UiState.playerClosed`); Play after Android's
   pause. No swipe to dismiss: swiping down is the previous channel. A channel tapped in the list plays
-  in the small player; the list keeps the channel playing marked (▶) and scrolls it out from under the
-  small player. Back from it leaves the app; Home from it goes into the picture-in-picture window,
+  in the small player; its visible row says **Playing**. Back from it leaves the app; Home from it goes into the picture-in-picture window,
   which comes back big. The state is `UiState.miniPlayer`, so it outlives turning the phone and a visit
   to Settings. Never on a TV: `AppViewModel.minimizePlayer` checks `isTelevision`, and the TV's Easy
   Mode is not touched.
 - **Larger touch controls (MotionTV only)** — `BuildConfig.LARGE_TOUCH_CONTROLS` in the `play` build
   type, sizes in `TouchSize` (`TouchEasyModeScreen.kt`); FluxTV's are unchanged. Previous / Next
   72 dp (21 sp, 32 dp arrows), with the ★ (56 dp) beside the channel playing's name instead of in
-  their row; channel rows 72 dp (name 22 sp, number 21 sp, logo 44 dp); category chips 56 dp
-  (19 sp); sideways ‹ › and Pause 80 dp, Channels and ★ 64 dp. The search field gives its row to the
-  list: a Find chip, pinned before the categories (which fade out at its side when scrolled,
-  `fadesAtStart`), opens the field in their place and gives it the keyboard
-  (`BrowseState.searchOpen`, a `FocusRequester`); its ✕ or Back closes it, Back only while a list
-  shows it (`BrowseState.listsShown`) and after the keyboard's own Back. An empty search left open
-  when the list goes is closed. The card above the list hides while the search has the keyboard and
-  comes back after; for 500 ms after either (`SETTLE_MS`), a tap on a channel or on the ★ is not
-  taken, so a double tap on Find or ✕ does nothing to what moved under the finger. A 360 × 640 dp
-  phone still shows two channels under the card, at Extra large text too (REQ-SEN-010).
+  their row; channel rows 72 dp (name 22 sp, number 21 sp, logo 44 dp); category rows 56 dp (19 sp);
+  sideways ‹ › and Pause
+  80 dp, Channels and ★ 64 dp. The searchable category list and each category's channel list scroll
+  independently; channel search opens from its own button and focuses the field. Back first puts
+  away the keyboard, then closes search, then returns to the category list, and only then minimizes
+  the player. A docked mini-player reserves space outside the channel list so it does not cover the
+  last rows. A 360 × 640 dp phone still shows two channels under the card, at Extra large text too
+  (REQ-SEN-010).
 - **Where Previous and Next lead (MotionTV only)** — `BuildConfig.NAMED_CHANNEL_BUTTONS` in the
   `play` build type. The channel named is `stepFrom` (`ui/ChannelSteps.kt`), the step
   `AppViewModel.channelUp` / `channelDown` take for Next, Previous, swipes and ▲ ▼, so the name is

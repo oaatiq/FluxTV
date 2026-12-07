@@ -18,11 +18,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +41,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -52,10 +52,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -66,6 +65,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
@@ -88,13 +88,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -103,11 +101,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
@@ -148,6 +143,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -181,7 +177,6 @@ import com.fluxtv.app.ui.theme.LocalTextScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Date
@@ -222,9 +217,7 @@ private val OnAccent = Color(0xFF00131C)
  * The sizes of the controls on a phone or tablet. MotionTV's are larger
  * ([BuildConfig.LARGE_TOUCH_CONTROLS]), for fingers and eyes less sure of themselves: Previous and Next
  * half as tall again, with the ★ beside the channel's name rather than beside them, so that a finger
- * aiming at Next cannot land on it; taller channel rows and category chips, with larger text; and
- * the search in a Find chip at the start of the categories, which opens the field in their place:
- * that gives back the row the field took, so a small phone still shows as many channels. FluxTV's
+ * aiming at Next cannot land on it; and taller channel and category rows, with larger text. FluxTV's
  * are as they were. Text size in Preferences enlarges the text of either, as before.
  */
 private object TouchSize {
@@ -248,7 +241,7 @@ private object TouchSize {
     val rowName = if (large) 22.sp else 18.sp
     val rowProgramme = if (large) 17.sp else 15.sp
     val rowStar = if (large) 22.sp else 18.sp
-    // A category chip, and Movies, Series, Playlists and Find before them.
+    // The Playlists, Movies and Series chips, and the text of the category switcher.
     val chip = if (large) 56.dp else 48.dp
     val chipText = if (large) 19.sp else 17.sp
     val chipCount = if (large) 17.sp else 15.sp
@@ -270,22 +263,52 @@ private object TouchSize {
 }
 
 /**
- * What the channel list shows, kept above the two layouts so that turning the phone keeps it.
- * [key]: the category picked, or null for the one of the channel playing (as on the TV). [searching]:
- * the search field has the keyboard, so the upright layout gives the list the room the card had.
- * [searchOpen]: the Find chip opened the search field in place of the categories (MotionTV,
- * [TouchSize]); it stays open while something is typed in it.
+ * What the channel list shows, kept above the layouts so that turning the phone, going full screen
+ * or shrinking the picture keeps it. [key]: the category browsed, or null for the one of the channel
+ * playing (as on the TV). [picking]: the list of all the categories is shown instead of a category's
+ * channels, with [categoryQuery] typed in its search. [query]: the search within the category
+ * browsed, its field opened by the search button ([searchOpen]) and kept open while something is
+ * typed in it. [searching]: a search field has the keyboard, so the upright layout gives the list
+ * the room the card had.
  */
 @Stable
 private class BrowseState {
     var key by mutableStateOf<String?>(null)
+    var picking by mutableStateOf(false)
+    var categoryQuery by mutableStateOf("")
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
     var searchOpen by mutableStateOf(false)
 
-    /** How many channel lists are on screen ([ChannelBrowser]): Back closes the search only in sight. */
+    /** How many channel lists are on screen ([ChannelBrowser]): Back steps through them only in sight. */
     var listsShown by mutableIntStateOf(0)
+
+    /**
+     * Where each list was left, unfiltered, keyed by playlist and category (or the list of all the
+     * categories): coming back to one opens it there again. Not state: read only as a list opens.
+     */
+    val positions = HashMap<String, ListPosition>()
+
+    /** Another category: its own list, with no search carried over into it. */
+    fun browse(category: String) {
+        key = category
+        picking = false
+        categoryQuery = ""
+        query = ""
+        searchOpen = false
+    }
+
+    /** Back to the list of all the categories, the search in the category left behind. */
+    fun pickCategory() {
+        picking = true
+        categoryQuery = ""
+        query = ""
+        searchOpen = false
+    }
 }
+
+/** Where a list was scrolled to: its first row in sight and how far that row is scrolled past. */
+private class ListPosition(val index: Int, val offset: Int)
 
 /**
  * Easy Mode on a phone or tablet: the same channels, favorites and programmes as on the TV, worked by
@@ -405,6 +428,7 @@ fun TouchEasyModeScreen(
         val portrait = !pip && maxHeight > maxWidth
         val screenWidth = maxWidth
         val screenHeight = constraints.maxHeight
+        val screenWidthPx = constraints.maxWidth
         // Upright, the channels are always on screen, so a list opened sideways has nowhere to be.
         LaunchedEffect(portrait) {
             controlsShown = false
@@ -663,21 +687,27 @@ fun TouchEasyModeScreen(
                     onSelect = select,
                     onToggleFavorite = toggleFavorite,
                     details = portrait && !mini,
-                    // Upright with the small player, a heading with Settings over the list. Sideways,
-                    // where the height is short, the search, the categories and Settings share one line.
-                    heading = mini && portrait,
+                    // With the small player, Settings is on the list's top line: the picture's is gone.
+                    settingsAtTop = mini,
                     compact = !portrait,
-                    // Room at the end of the list, so that its last channels can come out from under
-                    // the small player.
-                    playerSpace = if (miniBounds != null && mini && !closed) {
-                        with(density) { miniBounds.height.toDp() } + MINI_PLAYER_MARGIN_DP.dp + 8.dp
-                    } else {
-                        0.dp
-                    },
+                    onPlaylists = openPlaylists,
                     insets = if (portrait) {
                         WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
                     } else {
                         WindowInsets.safeDrawing
+                    },
+                    // The small player docks beside the list, not over it: under it upright, and at
+                    // its side sideways, where the height is short. The room comes and goes with it.
+                    keepClear = if (miniBounds == null) {
+                        Modifier
+                    } else {
+                        val gap = with(density) { (MINI_PLAYER_MARGIN_DP.dp + 8.dp).roundToPx() }
+                        val room = (if (portrait) miniBounds.height else miniBounds.width) + gap
+                        Modifier.keepingClear(
+                            amount = { (room * shrink.value * presence.value).roundToInt() },
+                            bottom = portrait,
+                            atRight = miniBounds.left + miniBounds.width / 2 > screenWidthPx / 2
+                        )
                     },
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
@@ -750,24 +780,46 @@ fun TouchEasyModeScreen(
     }
 
     // Back closes what is open; with nothing open it leaves FluxTV, as Back does in any phone app.
-    // MotionTV first shrinks the picture into the small player, as a phone's video app does; Back from
-    // there leaves.
+    // In the channel list it first goes up a step: the search closed, then from a category's channels
+    // to the list of all the categories. None of it changes the channel. MotionTV then shrinks the
+    // picture into the small player, as a phone's video app does; Back from there leaves.
     val canShrink = canMinimize && !mini
-    // The search the Find chip opened (MotionTV), where a list shows it: the keyboard's own Back puts
-    // the keyboard away, and the next closes the search, with what was typed; the categories come back.
-    val findOpen = TouchSize.large && browse.listsShown > 0 && (browse.searchOpen || browse.query.isNotEmpty())
-    BackHandler(enabled = !pip && (state.overlay != EasyOverlay.NONE || controlsShown || browse.searching || findOpen || canShrink)) {
+    val listShown = browse.listsShown > 0
+    val searchShown = listShown && (browse.searchOpen || browse.query.isNotEmpty())
+    val categoryFilter = listShown && browse.picking && browse.categoryQuery.isNotEmpty()
+    val canPick = listShown && !browse.picking
+    val stepBack = searchShown || categoryFilter || canPick
+    BackHandler(enabled = !pip && (state.overlay != EasyOverlay.NONE || controlsShown || browse.searching || stepBack || canShrink)) {
         when {
-            findOpen && state.overlay != EasyOverlay.PLAYLISTS -> {
-                focusManager.clearFocus()
+            state.overlay == EasyOverlay.PLAYLISTS -> vm.closeOverlay()
+            browse.searching -> focusManager.clearFocus()
+            searchShown -> {
                 browse.query = ""
                 browse.searchOpen = false
             }
-            browse.searching -> focusManager.clearFocus()
-            state.overlay != EasyOverlay.NONE -> vm.closeOverlay()
+            categoryFilter -> browse.categoryQuery = ""
             controlsShown -> controlsShown = false
+            canPick -> browse.pickCategory()
+            state.overlay != EasyOverlay.NONE -> vm.closeOverlay()
             else -> vm.minimizePlayer()
         }
+    }
+}
+
+/**
+ * Keeps [amount] px (read as it is laid out) clear of the content: under it ([bottom]), or beside it,
+ * on its right or its left ([atRight]). None while the keyboard is up: it covers the small player.
+ */
+private fun Modifier.keepingClear(amount: () -> Int, bottom: Boolean, atRight: Boolean): Modifier = composed {
+    val ime = WindowInsets.ime
+    layout { measurable, constraints ->
+        val room = if (ime.getBottom(this) > 0) 0 else amount().coerceAtLeast(0)
+        val below = if (bottom) room.coerceAtMost(constraints.maxHeight) else 0
+        val beside = if (bottom) 0 else room.coerceAtMost(constraints.maxWidth)
+        val placeable = measurable.measure(constraints.offset(-beside, -below))
+        val width = (placeable.width + beside).coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = (placeable.height + below).coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(width, height) { placeable.place(if (atRight) 0 else beside, 0) }
     }
 }
 
@@ -1012,11 +1064,10 @@ private fun SmallPictureOverlay(state: UiState, pausedBySystem: Boolean) {
 
 /**
  * The channel list and what goes above it. Upright under the picture ([details]): the channel playing,
- * Previous / Next, ★ and Settings. With the small player (MotionTV), on the whole screen: upright, a
- * heading with Settings ([heading]); sideways ([compact]), the search, the categories and Settings on
- * one line, to leave the list what little height there is; and room at the end of the list for the
- * small player over it ([playerSpace]). They change over as the picture goes small, and back as it
- * grows again.
+ * Previous / Next, ★ and Settings. With the small player (MotionTV), on the whole screen, a Settings
+ * button on the list's top line ([settingsAtTop]); sideways ([compact]) too. [keepClear]: the room the
+ * small player takes, kept out of the list so that it never covers a channel. They change over as the
+ * picture goes small, and back as it grows again.
  */
 @Composable
 private fun ChannelPanel(
@@ -1028,10 +1079,11 @@ private fun ChannelPanel(
     onSelect: (Channel) -> Unit,
     onToggleFavorite: (Channel) -> Unit,
     details: Boolean,
-    heading: Boolean,
+    settingsAtTop: Boolean,
     compact: Boolean,
-    playerSpace: Dp,
+    onPlaylists: (() -> Unit)?,
     insets: WindowInsets,
+    keepClear: Modifier,
     modifier: Modifier
 ) {
     val channel = state.currentChannel
@@ -1046,10 +1098,7 @@ private fun ChannelPanel(
     val steps = rememberChannelSteps(state)
     val previousDetails = stepDetails(steps.previous)
     val nextDetails = stepDetails(steps.next)
-    Column(modifier.windowInsetsPadding(insets)) {
-        AnimatedVisibility(visible = heading, enter = MiniEnter, exit = MiniExit) {
-            PanelHeading(onSettings = vm::requestAdmin)
-        }
+    Column(modifier.windowInsetsPadding(insets).then(keepClear)) {
         if (state.channels.isEmpty()) {
             NoChannels(state, onSettings = vm::requestAdmin, Modifier.fillMaxSize().padding(24.dp))
         } else {
@@ -1111,28 +1160,11 @@ private fun ChannelPanel(
                 select,
                 onToggleFavorite,
                 Modifier.weight(1f).fillMaxWidth(),
-                endSpace = playerSpace,
-                onSettings = if (compact) vm::requestAdmin else null,
+                onSettings = if (compact || settingsAtTop) vm::requestAdmin else null,
                 onLibrary = if (state.libraryAvailable) vm::openLibrary else null,
-                onPlaylists = if (state.switchablePlaylists.isNotEmpty()) vm::openPlaylists else null
+                onPlaylists = onPlaylists
             )
         }
-    }
-}
-
-/** Above the list on the whole screen, with the small player: "Channels", and Settings. */
-@Composable
-private fun PanelHeading(onSettings: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        BasicText(
-            "Channels",
-            modifier = Modifier.weight(1f),
-            style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        )
-        RoundButton("Settings", onClick = onSettings) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
     }
 }
 
@@ -1195,16 +1227,13 @@ private fun LandscapeChannelPanel(
 }
 
 /**
- * A search field, the categories as a row of chips (Favorites and All channels first, as on the TV),
- * and the channels of the one picked. A search looks through all the channels, by name or number.
- * [endSpace]: room after the last channel, for what covers the end of the list (the small player).
- * [onSettings]: the search, the categories and a Settings button all on one line (sideways with the
- * small player, where the height is short); otherwise the search above the categories.
- *
- * MotionTV ([TouchSize]) has no field above the categories, which leaves a row more for channels on a
- * small phone: a Find chip before them, which stays put while they scroll, opens the field in their
- * place, with the keyboard. Its ✕, or Back, closes it and the categories come back; it stays open
- * while something is typed in it, as a search found is still being looked through.
+ * The channel list: a category's channels, under "All categories" and the category's name between
+ * the arrows to the one before and after it, in the order of the list of all the categories
+ * (Favorites and All channels first, as on the TV); or, from "All categories", that list itself, a
+ * full-width row each, with a search through their names. A search among the channels looks through
+ * the category browsed (through all of them in All channels), by name or number, and is left behind
+ * with it. None of it changes the channel playing: only a tap on a channel does. [onSettings]: a
+ * Settings button at the end of the top line, where the picture's own is not in sight.
  */
 @Composable
 private fun ChannelBrowser(
@@ -1214,7 +1243,6 @@ private fun ChannelBrowser(
     onSelect: (Channel) -> Unit,
     onToggleFavorite: (Channel) -> Unit,
     modifier: Modifier,
-    endSpace: Dp = 0.dp,
     onSettings: (() -> Unit)? = null,
     onLibrary: ((LibraryKind) -> Unit)? = null,
     onPlaylists: (() -> Unit)? = null
@@ -1231,42 +1259,12 @@ private fun ChannelBrowser(
     }
     val requested = browse.key ?: state.browseStartKey
     val key = if (entries.any { it.key == requested }) requested else BROWSE_ALL
-    val query = browse.query.trim()
-    // Looked for in the background: with tens of thousands of channels, searching on the main thread
-    // held the list still at each letter (see ChannelSearchIndex). What was found for the letters
-    // before stays listed until the next answer comes, a moment later.
-    val found = rememberChannelSearch(state.searchIndex, query)
-    val searching = query.isNotEmpty() && found?.query != query
-    // The names are folded as soon as the field is touched, before the first letter is typed.
+    // The names are folded as soon as a field is touched, before the first letter is typed.
     LaunchedEffect(browse.searching, state.searchIndex) {
         if (browse.searching) withContext(Dispatchers.Default) { state.searchIndex.prepare() }
     }
-    val browsed = remember(key, all, favorites, state.groups) {
-        when (key) {
-            BROWSE_ALL -> all
-            BROWSE_FAVORITES -> all.filter { it.stableId in favorites }
-            else -> state.groups[key].orEmpty()
-        }
-    }
-    val shown = if (query.isNotEmpty()) found?.channels.orEmpty() else browsed
-
-    // MotionTV: the search behind the Find chip, open once tapped or while something is typed in it.
-    val findChip = TouchSize.large
-    val searchShown = !findChip || browse.searchOpen || browse.query.isNotEmpty()
-    val focusManager = LocalFocusManager.current
-    val findFocus = remember { FocusRequester() }
-    var focusFind by remember { mutableStateOf(false) }
-    val openFind = {
-        browse.searchOpen = true
-        focusFind = true
-    }
-    val closeFind = {
-        focusManager.clearFocus()
-        browse.query = ""
-        browse.searchOpen = false
-    }
     // Back closes the search only while a list shows it. One left open with nothing typed in it as the
-    // list goes (closed, the phone turned) is closed: the categories are there the next time.
+    // list goes (closed, the phone turned) is closed.
     DisposableEffect(browse) {
         browse.listsShown++
         onDispose {
@@ -1274,77 +1272,278 @@ private fun ChannelBrowser(
             if (browse.listsShown == 0 && browse.query.isEmpty()) browse.searchOpen = false
         }
     }
-    val pick: (String) -> Unit = { browse.key = it }
+    // Where the lists were left belongs to the playlist they list.
+    val playlist = state.settings.activePlaylistId.orEmpty()
+    if (browse.picking) {
+        CategoryPicker(entries, key, browse, "$playlist|\u0000categories", modifier, onSettings, onLibrary, onPlaylists)
+    } else {
+        CategoryChannels(state, guide, entries, key, browse, "$playlist|$key", onSelect, onToggleFavorite, modifier, onSettings)
+    }
+}
 
+/**
+ * All the categories, a row each, the one browsed marked, with a search through their names; the
+ * Playlists, Movies and Series chips lead them. The list opens where it was left ([savedAt]), or on
+ * the category browsed. A tap opens that category's channels.
+ */
+@Composable
+private fun CategoryPicker(
+    entries: List<CategoryEntry>,
+    current: String,
+    browse: BrowseState,
+    savedAt: String,
+    modifier: Modifier,
+    onSettings: (() -> Unit)?,
+    onLibrary: ((LibraryKind) -> Unit)?,
+    onPlaylists: (() -> Unit)?
+) {
+    val focusManager = LocalFocusManager.current
+    val query = browse.categoryQuery.trim()
+    val unfiltered = query.isEmpty()
+    val shown = remember(entries, query) {
+        if (query.isEmpty()) entries else foldForSearch(query).let { q -> entries.filter { foldForSearch(it.name).contains(q) } }
+    }
+    val leading = unfiltered && (onLibrary != null || onPlaylists != null)
+    val listState = remember(unfiltered) {
+        val saved = if (unfiltered) browse.positions[savedAt] else null
+        val start = if (unfiltered) entries.indexOfFirst { it.key == current } + (if (leading) 1 else 0) - 1 else 0
+        if (saved != null) LazyListState(saved.index, saved.offset) else LazyListState(start.coerceAtLeast(0))
+    }
+    DisposableEffect(listState) {
+        onDispose {
+            if (unfiltered) browse.positions[savedAt] = ListPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        }
+    }
+    val shower = rememberNameShower(null)
     Column(modifier) {
-        if (onSettings != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                when {
-                    !findChip -> {
-                        BrowseSearch(browse, Modifier.weight(0.4f))
-                        if (query.isEmpty()) {
-                            CategoryChips(entries, key, onPick = pick, Modifier.weight(0.6f), onLibrary, onPlaylists)
-                        } else {
-                            FoundCount(shown.size, Modifier.weight(0.6f).padding(horizontal = 16.dp))
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BasicText(
+                "Categories",
+                modifier = Modifier.weight(1f),
+                style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            )
+            if (onSettings != null) {
+                RoundButton("Settings", onClick = onSettings, size = 44.dp) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
+            }
+        }
+        SearchField(
+            value = browse.categoryQuery,
+            onValueChange = { browse.categoryQuery = it },
+            onFocusChange = { browse.searching = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            height = TouchSize.search,
+            textSize = TouchSize.searchText,
+            iconSize = TouchSize.searchIcon,
+            placeholder = "Search categories"
+        )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 4.dp)
+        ) {
+            if (leading) {
+                item(key = "\u0000library") {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onPlaylists != null) {
+                            LibraryChip("Playlists", rememberVectorPainter(Icons.AutoMirrored.Filled.List), onClick = onPlaylists)
                         }
-                    }
-                    searchShown -> {
-                        BrowseSearch(browse, Modifier.weight(0.6f), findFocus, onClose = closeFind)
-                        if (query.isEmpty()) {
-                            Spacer(Modifier.weight(0.4f))
-                        } else {
-                            FoundCount(shown.size, Modifier.weight(0.4f).padding(horizontal = 16.dp))
+                        if (onLibrary != null) {
+                            LibraryChip("Movies", painterResource(R.drawable.ic_movies)) { onLibrary(LibraryKind.MOVIES) }
+                            LibraryChip("Series", painterResource(R.drawable.ic_series)) { onLibrary(LibraryKind.SERIES) }
                         }
-                    }
-                    else -> {
-                        FindChip(onClick = openFind)
-                        // As before Settings: the chips scroll away into a gap, not against the chip.
-                        Spacer(Modifier.width(8.dp))
-                        CategoryChips(entries, key, onPick = pick, Modifier.weight(1f), onLibrary, onPlaylists, afterFind = true)
                     }
                 }
-                // A gap where the chips scroll away, rather than a chip cut off against the button.
-                Spacer(Modifier.width(8.dp))
-                RoundButton("Settings", onClick = onSettings, size = TouchSize.chip) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
             }
-        } else if (!findChip) {
-            BrowseSearch(browse, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-            if (query.isEmpty()) {
-                CategoryChips(entries, key, onPick = pick, Modifier.fillMaxWidth().padding(vertical = 10.dp), onLibrary, onPlaylists)
-            } else {
-                FoundCount(shown.size, Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+            items(shown, key = { it.key }) { entry ->
+                val name = remember(entry.name, shower) { shower.show(entry.name) }
+                CategoryRow(name.text, name.badge, entry.count, isCurrent = entry.key == current) {
+                    focusManager.clearFocus()
+                    browse.browse(entry.key)
+                }
             }
-        } else if (searchShown) {
-            BrowseSearch(browse, Modifier.fillMaxWidth().padding(horizontal = 16.dp), findFocus, onClose = closeFind)
-            if (query.isEmpty()) {
-                Spacer(Modifier.height(10.dp))
-            } else {
-                FoundCount(shown.size, Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                FindChip(Modifier.padding(start = 16.dp), onClick = openFind)
-                Spacer(Modifier.width(8.dp))
-                CategoryChips(entries, key, onPick = pick, Modifier.weight(1f), onLibrary, onPlaylists, afterFind = true)
+            if (shown.isEmpty()) {
+                item(key = "\u0000none") {
+                    BasicText(
+                        "No categories found",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = TextStyle(color = FluxMuted, fontSize = 16.sp)
+                    )
+                }
             }
         }
-        // The field the Find chip opened takes the keyboard at once (it is in place by now).
-        LaunchedEffect(focusFind) {
-            if (focusFind) {
-                focusFind = false
-                if (searchShown) findFocus.requestFocus()
+    }
+}
+
+/** A category in the list of them: its name and how many channels; the one browsed is ticked. */
+@Composable
+private fun CategoryRow(name: String, badge: String?, count: Int, isCurrent: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = TouchSize.row)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isCurrent) FluxSurfaceVariant else Color.Transparent)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = TouchSize.rowPadding),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.width(32.dp), contentAlignment = Alignment.CenterStart) {
+            if (isCurrent) Glyph(Icons.Filled.Check, FluxAccent, 22.dp)
+        }
+        if (badge != null) {
+            TagBadge(badge, fontSize = TouchSize.rowBadge)
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            InTextDirection(name) {
+                BasicText(
+                    name,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        color = FluxOnSurface,
+                        fontSize = TouchSize.rowName,
+                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                )
+            }
+            if (isCurrent) {
+                BasicText("Currently browsing", style = TextStyle(color = FluxAccent, fontSize = 14.sp))
             }
         }
+        Spacer(Modifier.width(8.dp))
+        BasicText(count.toString(), style = TextStyle(color = FluxMuted, fontSize = TouchSize.chipCount))
+        Glyph(Icons.AutoMirrored.Filled.KeyboardArrowRight, FluxMuted, 24.dp)
+    }
+}
+
+/**
+ * A category's channels, under "All categories" (back to the list of them), the search button and
+ * the category's name between the arrows to the one before and after it. The list opens where it was
+ * last left unfiltered ([savedAt]), or on the channel playing; a search looks in this category only.
+ */
+@Composable
+private fun CategoryChannels(
+    state: UiState,
+    guide: Guide,
+    entries: List<CategoryEntry>,
+    key: String,
+    browse: BrowseState,
+    savedAt: String,
+    onSelect: (Channel) -> Unit,
+    onToggleFavorite: (Channel) -> Unit,
+    modifier: Modifier,
+    onSettings: (() -> Unit)?
+) {
+    val all = state.channels
+    val favorites = state.favorites
+    val focusManager = LocalFocusManager.current
+    val query = browse.query.trim()
+    // Looked for in the background: with tens of thousands of channels, searching on the main thread
+    // held the list still at each letter (see ChannelSearchIndex). What was found for the letters
+    // before stays listed until the next answer comes, a moment later.
+    val found = rememberChannelSearch(state.searchIndex, query)
+    val searching = query.isNotEmpty() && found?.query != query
+    val browsed = remember(key, all, favorites, state.groups) {
+        when (key) {
+            BROWSE_ALL -> all
+            BROWSE_FAVORITES -> all.filter { it.stableId in favorites }
+            else -> state.groups[key].orEmpty()
+        }
+    }
+    val foundHere = remember(found, browsed, key) {
+        val channels = found?.channels.orEmpty()
+        if (key == BROWSE_ALL) channels else browsed.mapTo(HashSet()) { it.stableId }.let { ids -> channels.filter { it.stableId in ids } }
+    }
+    val shown = if (query.isNotEmpty()) foundHere else browsed
+    val searchShown = browse.searchOpen || browse.query.isNotEmpty()
+    val searchFocus = remember { FocusRequester() }
+    val entry = entries.firstOrNull { it.key == key }
+    val neighbors = remember(entries, key) { neighborKeys(entries.map { it.key }, key) }
+    val nameOf = { other: String? -> entries.firstOrNull { it.key == other }?.name }
+    val go = { other: String? ->
+        if (other != null) {
+            focusManager.clearFocus()
+            browse.browse(other)
+        }
+    }
+
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button) {
+                        focusManager.clearFocus()
+                        browse.pickCategory()
+                    }
+                    .padding(start = 4.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Glyph(Icons.AutoMirrored.Filled.KeyboardArrowLeft, FluxAccent, 24.dp)
+                BasicText("All categories", style = TextStyle(color = FluxAccent, fontSize = 18.sp, fontWeight = FontWeight.SemiBold))
+            }
+            Spacer(Modifier.weight(1f))
+            RoundButton(
+                if (searchShown) "Close the search" else "Search channels",
+                onClick = {
+                    if (searchShown) {
+                        focusManager.clearFocus()
+                        browse.query = ""
+                        browse.searchOpen = false
+                    } else {
+                        browse.searchOpen = true
+                    }
+                },
+                size = 44.dp,
+                background = if (searchShown) FluxAccent else FluxSurfaceVariant
+            ) {
+                Glyph(if (searchShown) Icons.Filled.Close else Icons.Filled.Search, if (searchShown) OnAccent else FluxOnSurface, 24.dp)
+            }
+            if (onSettings != null) {
+                Spacer(Modifier.width(8.dp))
+                RoundButton("Settings", onClick = onSettings, size = 44.dp) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
+            }
+        }
+        if (entry != null) {
+            CategorySwitcher(
+                entry,
+                previous = nameOf(neighbors.first),
+                next = nameOf(neighbors.second),
+                onPrevious = { go(neighbors.first) },
+                onNext = { go(neighbors.second) }
+            )
+        }
+        if (searchShown) {
+            SearchField(
+                value = browse.query,
+                onValueChange = { browse.query = it },
+                onFocusChange = { browse.searching = it },
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                height = TouchSize.search,
+                textSize = TouchSize.searchText,
+                iconSize = TouchSize.searchIcon,
+                focusRequester = searchFocus,
+                placeholder = "Search channels"
+            )
+            // Opened by the search button: the keyboard comes with it.
+            LaunchedEffect(Unit) { if (browse.query.isEmpty()) searchFocus.requestFocus() }
+        }
+        if (query.isNotEmpty()) FoundCount(shown.size, Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
         if (shown.isEmpty()) {
             BasicText(
                 when {
                     searching -> "Looking for “$query”…"
-                    query.isNotEmpty() -> "No channel matches “$query”."
+                    query.isNotEmpty() -> "No matching channels"
                     key == BROWSE_FAVORITES -> "No favorite channels yet.\nPress and hold a channel to add it."
-                    else -> "No channels."
+                    else -> "No channels in this category"
                 },
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 style = TextStyle(color = FluxMuted, fontSize = 16.sp)
@@ -1354,18 +1553,81 @@ private fun ChannelBrowser(
                 channels = shown,
                 all = all,
                 // A search's list starts afresh once its channels have come, not at the letter typed.
-                listKey = if (query.isEmpty()) key else "\u0000search\u0000${found?.query}",
+                listKey = if (query.isEmpty()) key else "\u0000search\u0000$key\u0000${found?.query}",
+                savedAt = savedAt.takeIf { query.isEmpty() },
+                positions = browse.positions,
                 heading = key.takeIf { query.isEmpty() && it != BROWSE_ALL && it != BROWSE_FAVORITES },
                 currentId = state.currentChannel?.stableId,
+                playing = !state.playerClosed,
                 favorites = favorites,
                 guide = guide.takeIf { state.settings.programmeInList },
                 onSelect = onSelect,
                 onToggleFavorite = onToggleFavorite,
-                endSpace = endSpace,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             )
         }
     }
+}
+
+/**
+ * The category browsed, between the arrows to the one before and the one after it in the list of all
+ * of them: a card of its own, apart from the picture's Previous and Next, which change the channel.
+ * An arrow with no category on its side is greyed out: the ends do not wrap around.
+ */
+@Composable
+private fun CategorySwitcher(entry: CategoryEntry, previous: String?, next: String?, onPrevious: () -> Unit, onNext: () -> Unit) {
+    val shower = rememberNameShower(null)
+    val shown = remember(entry.name, shower) { shower.show(entry.name) }
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(shape)
+            .background(FluxSurface)
+            .border(1.dp, FluxSurfaceVariant, shape)
+            .padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CategoryArrow(Icons.AutoMirrored.Filled.KeyboardArrowLeft, previous?.let { "Previous category: $it" } ?: "Previous category", previous != null, onPrevious)
+        Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            BasicText(
+                "CATEGORY",
+                style = TextStyle(color = FluxMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (shown.badge != null) {
+                    TagBadge(shown.badge, fontSize = TouchSize.chipBadge)
+                    Spacer(Modifier.width(6.dp))
+                }
+                BasicText(
+                    shown.text,
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = FluxOnSurface, fontSize = TouchSize.chipText, fontWeight = FontWeight.Bold)
+                )
+                Spacer(Modifier.width(6.dp))
+                BasicText(entry.count.toString(), style = TextStyle(color = FluxMuted, fontSize = TouchSize.chipCount))
+            }
+        }
+        CategoryArrow(Icons.AutoMirrored.Filled.KeyboardArrowRight, next?.let { "Next category: $it" } ?: "Next category", next != null, onNext)
+    }
+}
+
+/** An arrow of [CategorySwitcher]: faint, and not to be pressed, at either end of the categories. */
+@Composable
+private fun CategoryArrow(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(48.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.35f }
+            .clip(RoundedCornerShape(12.dp))
+            .background(FluxSurfaceVariant)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center
+    ) { Glyph(icon, FluxAccent, 28.dp) }
 }
 
 /** How many channels a search found. */
@@ -1381,62 +1643,42 @@ private fun FoundCount(count: Int, modifier: Modifier) {
 }
 
 /**
- * The channel list's search field ([SearchField]), at the size of the chips ([TouchSize]).
- * [focusRequester] and [onClose]: the field the Find chip opened (MotionTV).
- */
-@Composable
-private fun BrowseSearch(
-    browse: BrowseState,
-    modifier: Modifier,
-    focusRequester: FocusRequester? = null,
-    onClose: (() -> Unit)? = null
-) {
-    SearchField(
-        value = browse.query,
-        onValueChange = { browse.query = it },
-        onFocusChange = { browse.searching = it },
-        modifier = modifier,
-        height = TouchSize.search,
-        textSize = TouchSize.searchText,
-        iconSize = TouchSize.searchIcon,
-        focusRequester = focusRequester,
-        onClose = onClose
-    )
-}
-
-/** MotionTV's Find, before the categories: it opens the search field in their place. */
-@Composable
-private fun FindChip(modifier: Modifier = Modifier, onClick: () -> Unit) {
-    LibraryChip("Find", rememberVectorPainter(Icons.Filled.Search), modifier, onClick)
-}
-
-/**
- * The channels, opening on the channel playing. A new category or search starts there too (or at
- * the top, when it is not in it), and a channel changed by a swipe is scrolled into view: out from
- * under the small player too, which the list makes [endSpace] of room for after its last channel.
- * [heading]: the category shown, whose name the channels' names do not repeat ([withoutSharedStart]),
- * nor the provider's label it says ([NameShower]).
+ * The channels, opening where the list was last left unfiltered ([savedAt], kept in [positions] as it
+ * goes), or else on the channel playing (at the top, when it is not in it). A channel changed by a
+ * swipe is scrolled into view. [heading]: the category shown, whose name the channels' names do not
+ * repeat ([withoutSharedStart]), nor the provider's label it says ([NameShower]). [playing]: the
+ * channel playing is said to be, on its row (not with the small player closed).
  */
 @Composable
 private fun ChannelColumn(
     channels: List<Channel>,
     all: List<Channel>,
     listKey: String,
+    savedAt: String?,
+    positions: MutableMap<String, ListPosition>,
     heading: String?,
     currentId: String?,
+    playing: Boolean,
     favorites: Set<String>,
     guide: Guide?,
     onSelect: (Channel) -> Unit,
     onToggleFavorite: (Channel) -> Unit,
-    endSpace: Dp,
     modifier: Modifier
 ) {
-    val listState = rememberLazyListState()
-    val latest by rememberUpdatedState(channels)
-    LaunchedEffect(listKey, all) {
-        val index = latest.indexOfFirst { it.stableId == currentId }
-        listState.scrollToItem((index - 1).coerceAtLeast(0))
+    val listState = remember(listKey, all) {
+        val saved = savedAt?.let { positions[it] }
+        if (saved != null) {
+            LazyListState(saved.index, saved.offset)
+        } else {
+            LazyListState((channels.indexOfFirst { it.stableId == currentId } - 1).coerceAtLeast(0))
+        }
     }
+    DisposableEffect(listState, savedAt) {
+        onDispose {
+            if (savedAt != null) positions[savedAt] = ListPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        }
+    }
+    val latest by rememberUpdatedState(channels)
     var followed by remember { mutableStateOf(currentId) }
     LaunchedEffect(currentId) {
         if (currentId == followed) return@LaunchedEffect
@@ -1456,7 +1698,7 @@ private fun ChannelColumn(
     LazyColumn(
         state = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 4.dp + endSpace)
+        contentPadding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 4.dp)
     ) {
         itemsIndexed(channels, key = { _, channel -> channel.stableId }) { index, channel ->
             val programme = remember(guide, channel, now) {
@@ -1469,6 +1711,7 @@ private fun ChannelColumn(
                 name = shown.text,
                 badge = shown.badge,
                 isCurrent = channel.stableId == currentId,
+                playing = playing,
                 isFavorite = channel.stableId in favorites,
                 programme = programme,
                 digits = digits,
@@ -1506,6 +1749,7 @@ private fun TouchChannelRow(
     name: String,
     badge: String?,
     isCurrent: Boolean,
+    playing: Boolean,
     isFavorite: Boolean,
     programme: String?,
     digits: Int,
@@ -1576,6 +1820,18 @@ private fun TouchChannelRow(
                 }
             }
         }
+        if (isCurrent && playing) {
+            Spacer(Modifier.width(8.dp))
+            BasicText(
+                "Playing",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(FluxAccent)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                maxLines = 1,
+                style = TextStyle(color = OnAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            )
+        }
         if (isFavorite) {
             Spacer(Modifier.width(8.dp))
             BasicText("★", style = TextStyle(color = FluxWarning, fontSize = TouchSize.rowStar))
@@ -1583,127 +1839,7 @@ private fun TouchChannelRow(
     }
 }
 
-/**
- * The categories, side by side, the one shown filled. The provider's label before a category's name
- * is on a badge in its chip ("ARAB", then "Rotana روتانا"). The chip shown is brought whole into the
- * middle of the row, when the list opens and when another is picked, never left cut off at an edge.
- * [afterFind]: beside MotionTV's Find chip, which keeps its own gap before them; the chips scrolled
- * past it fade out there rather than end cut off.
- */
-@Composable
-private fun CategoryChips(
-    entries: List<CategoryEntry>,
-    selected: String,
-    onPick: (String) -> Unit,
-    modifier: Modifier,
-    onLibrary: ((LibraryKind) -> Unit)? = null,
-    onPlaylists: (() -> Unit)? = null,
-    afterFind: Boolean = false
-) {
-    // Past Playlists, Movies and Series, when they lead the row.
-    val leading = (if (onLibrary != null) 2 else 0) + (if (onPlaylists != null) 1 else 0)
-    val index = entries.indexOfFirst { it.key == selected }.let { if (it < 0) -1 else it + leading }
-    val rowState = rememberLazyListState(initialFirstVisibleItemIndex = index.coerceAtLeast(0))
-    var opened by remember { mutableStateOf(false) }
-    LaunchedEffect(index) {
-        if (index >= 0) rowState.centre(index, animate = opened)
-        opened = true
-    }
-    val shower = rememberNameShower(null)
-    LazyRow(
-        modifier = if (afterFind) modifier.fadesAtStart { rowState.canScrollBackward } else modifier,
-        state = rowState,
-        contentPadding = PaddingValues(start = if (afterFind) 0.dp else 16.dp, end = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // The other playlists, when Settings lets the Viewer choose one: first in the row.
-        if (onPlaylists != null) {
-            item(key = "\u0000playlists") {
-                LibraryChip("Playlists", rememberVectorPainter(Icons.AutoMirrored.Filled.List), onClick = onPlaylists)
-            }
-        }
-        // An account with a provider: its films and series, with their icons.
-        if (onLibrary != null) {
-            item(key = "\u0000movies") { LibraryChip("Movies", painterResource(R.drawable.ic_movies)) { onLibrary(LibraryKind.MOVIES) } }
-            item(key = "\u0000series") { LibraryChip("Series", painterResource(R.drawable.ic_series)) { onLibrary(LibraryKind.SERIES) } }
-        }
-        items(entries, key = { it.key }) { entry ->
-            val isSelected = entry.key == selected
-            val shown = remember(entry.name, shower) { shower.show(entry.name) }
-            Row(
-                Modifier
-                    .heightIn(min = TouchSize.chip)
-                    .clip(RoundedCornerShape(TouchSize.chip / 2))
-                    .background(if (isSelected) FluxAccent else FluxSurfaceVariant)
-                    .clickable(role = Role.Tab) { onPick(entry.key) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (shown.badge != null) {
-                    TagBadge(shown.badge, fontSize = TouchSize.chipBadge, onAccent = isSelected)
-                    Spacer(Modifier.width(6.dp))
-                }
-                BasicText(
-                    shown.text,
-                    modifier = Modifier.widthIn(max = 200.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        color = if (isSelected) OnAccent else FluxOnSurface,
-                        fontSize = TouchSize.chipText,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                )
-                Spacer(Modifier.width(6.dp))
-                BasicText(
-                    entry.count.toString(),
-                    style = TextStyle(color = if (isSelected) OnAccent.copy(alpha = 0.7f) else FluxMuted, fontSize = TouchSize.chipCount)
-                )
-            }
-        }
-    }
-}
-
-/**
- * What scrolls away at the start of a row fades out over a short distance there, while [scrolled]
- * (read as it is drawn, so scrolling only redraws it).
- */
-private fun Modifier.fadesAtStart(scrolled: () -> Boolean): Modifier = this
-    // Drawn apart, so the fade takes the chips away rather than paint over what is behind the row.
-    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-    .drawWithContent {
-        drawContent()
-        if (!scrolled()) return@drawWithContent
-        val edge = 24.dp.toPx().coerceAtMost(size.width / 3f)
-        val rtl = layoutDirection == LayoutDirection.Rtl
-        drawRect(
-            Brush.horizontalGradient(
-                0f to Color.Transparent, 1f to Color.Black,
-                startX = if (rtl) size.width else 0f, endX = if (rtl) size.width - edge else edge
-            ),
-            blendMode = BlendMode.DstIn
-        )
-    }
-
-/**
- * Brings item [index] whole into the middle of the row, or as near as the row's ends allow: at once,
- * or sliding there when [animate]. An item out of sight is first brought in at the start.
- */
-private suspend fun LazyListState.centre(index: Int, animate: Boolean) {
-    // Not before the row has been laid out once: until then it knows of no item.
-    snapshotFlow { layoutInfo.totalItemsCount > index }.first { it }
-    if (layoutInfo.visibleItemsInfo.none { it.index == index }) scrollToItem(index)
-    val info = layoutInfo
-    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
-    val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2f
-    val by = item.offset + item.size / 2f - middle
-    if (animate) animateScrollBy(by) else scrollBy(by)
-}
-
-/**
- * Movies or Series at the start of the category row, or Find before it (MotionTV): outlined in the
- * accent colour, with its icon.
- */
+/** Playlists, Movies or Series, leading the list of the categories: outlined in the accent colour, with its icon. */
 @Composable
 private fun LibraryChip(label: String, icon: Painter, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(TouchSize.chip / 2)
@@ -1737,7 +1873,8 @@ internal fun SearchField(
     textSize: TextUnit = 17.sp,
     iconSize: Dp = 22.dp,
     focusRequester: FocusRequester? = null,
-    onClose: (() -> Unit)? = null
+    onClose: (() -> Unit)? = null,
+    placeholder: String = "Find a channel"
 ) {
     val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
@@ -1772,7 +1909,7 @@ internal fun SearchField(
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) {
-                        BasicText("Find a channel", style = TextStyle(color = FluxMuted, fontSize = textSize))
+                        BasicText(placeholder, style = TextStyle(color = FluxMuted, fontSize = textSize))
                     }
                     field()
                 }
