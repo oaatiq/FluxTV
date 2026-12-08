@@ -75,8 +75,12 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** [LIBRARY]: Movies or Series, a provider account's films and series, with live TV stopped meanwhile. */
-enum class AppMode { STARTING, EASY, ADMIN, LIBRARY }
+/**
+ * [LIBRARY]: Movies or Series, a provider account's films and series, with live TV stopped meanwhile.
+ * [WELCOME]: MotionTV's quick setup, on its first run, before there is a playlist (see
+ * [AppViewModel.welcomeFits] and ui/welcome/WelcomeScreen.kt).
+ */
+enum class AppMode { STARTING, WELCOME, EASY, ADMIN, LIBRARY }
 /** [PLAYLISTS]: the Viewer's choice of playlist ([UiState.switchablePlaylists]), when Settings allows it. */
 enum class EasyOverlay { NONE, CHANNEL_LIST, NUMBER_ENTRY, PLAYLISTS }
 
@@ -475,7 +479,8 @@ class AppViewModel(
             val playlist = s.activePlaylist?.takeIf { s.isConfigured }
             if (playlist == null) {
                 // First run: an administrator must add a playlist before there is anything to watch.
-                _state.update { it.copy(mode = AppMode.ADMIN) }
+                // MotionTV opens on its quick setup for that; otherwise Settings opens where one is added.
+                _state.update { it.copy(mode = if (welcomeFits(s)) AppMode.WELCOME else AppMode.ADMIN) }
                 return@launch
             }
 
@@ -1069,7 +1074,43 @@ class AppViewModel(
         container.playerController.onPause()
     }
 
+    /**
+     * Leaves Settings for TV. With still no playlist and no channels, MotionTV goes back to its quick
+     * setup instead, which is where a first playlist is added: TV would have nothing to show.
+     */
     fun exitAdmin() {
+        if (welcomeFits(_state.value.settings) && container.channelRepository.channels.value.isEmpty()) {
+            stopPhoneSetup()
+            _state.update { it.copy(mode = AppMode.WELCOME, switched = null) }
+            return
+        }
+        startWatching()
+    }
+
+    /**
+     * The quick setup has added the first playlist: TV starts on it, as it does when Settings is left.
+     * Not asked of [welcomeFits], whose settings can arrive just after the playlist does.
+     */
+    fun finishWelcome() = startWatching()
+
+    /**
+     * Opens Settings from the quick setup, for what it leaves out (a playlist file, a name, the player
+     * name a provider wants, the PIN). Settings opens where a playlist is added, and Back from its menu
+     * comes back to the quick setup while there is still none ([exitAdmin]).
+     */
+    fun openSettingsFromWelcome() {
+        stopPhoneSetup()
+        requestAdmin()
+    }
+
+    /**
+     * MotionTV's quick setup (AppMode.WELCOME) takes the place of Settings on a first run: there is no
+     * playlist yet to protect, and no PIN. Once a PIN is set, Settings and its PIN come first, as before.
+     */
+    private fun welcomeFits(s: FluxSettings): Boolean =
+        BuildConfig.QUICK_SETUP && s.playlists.isEmpty() && s.adminPin.isBlank()
+
+    private fun startWatching() {
         stopPhoneSetup()
         _state.update { it.copy(mode = AppMode.EASY, switched = null) }
         if (retuneIfReturning()) return
@@ -1395,7 +1436,9 @@ class AppViewModel(
             device = if (container.isTelevision) "TV" else "device",
             status = { _state.value.addStatus },
             submit = { link, name -> startAdd(link, name, "url", fromPhone = true) },
-            signInProblem = { server, username, password -> signInFormProblem(server, username, password) }
+            signInProblem = { server, username, password -> signInFormProblem(server, username, password) },
+            // MotionTV's phone page opens on one box for whatever the provider sent.
+            pasteFirst = BuildConfig.QUICK_SETUP
         )
         phoneServer = server
         _state.update {
@@ -1736,13 +1779,14 @@ class AppViewModel(
      * The TV went into standby with Settings open, or turns on or wakes with Settings left open
      * behind another app: Settings closes, so that the TV comes back on a channel (REQ-SEN-003), not
      * on a screen whoever turns it on may not know how to leave. Its PIN, if it has one, is asked again
-     * next time. Settings stays while there is nothing to watch, as it is where channels are added.
+     * next time. Settings stays while there is nothing to watch, as it is where channels are added; so
+     * does the quick setup, which closes the same way once its first playlist has loaded.
      * MotionTV's ([BuildConfig.CLOSE_SETTINGS_ON_STANDBY]): FluxTV wakes where it was left.
      */
     private fun closeSettingsForStandby() {
         if (!BuildConfig.CLOSE_SETTINGS_ON_STANDBY || !container.isTelevision) return
         val st = _state.value
-        if (st.mode != AppMode.ADMIN || st.lineup.isEmpty()) return
+        if ((st.mode != AppMode.ADMIN && st.mode != AppMode.WELCOME) || st.lineup.isEmpty()) return
         stopPhoneSetup()
         _state.update { it.copy(mode = AppMode.EASY, switched = null) }
         // Settings was open before any channel played: the one to open on is tuned on the way back.

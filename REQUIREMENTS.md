@@ -3,8 +3,8 @@
 How each requirement in the *FluxTV: Basic Product & System Requirements Specification* (plus the
 added **Hardware resource utilization**, **Smartphone playlist setup**, **Multiple-playlist
 management**, **Programme guide, clock, text size and even volume**, **Phones and tablets** and
-**Visual feedback for streaming problems** and **Automatic updates** sections) is met in this
-implementation.
+**Visual feedback for streaming problems**, **Automatic updates** and **MotionTV quick setup**
+sections) is met in this implementation.
 
 ## 3. Operating principle / Easy Mode
 - **REQ-GEN-001/002** — `ui/AppViewModel.kt` (`AppMode.EASY`, `EasyOverlay`) exposes only watch,
@@ -15,7 +15,9 @@ implementation.
   and the remote: a one-column menu with a panel about the line in focus beside it, Preferences as
   a list of settings with the same panel (`TvSettingsList`), and on every other screen where it is
   (*Settings ›*) and what Back does.
-- **REQ-GEN-004** — no home page; `FluxApp` boots straight into `STARTING → EASY`.
+- **REQ-GEN-004** — no home page; `FluxApp` boots straight into `STARTING → EASY`. On MotionTV's first
+  run, with no playlist and no PIN, `STARTING → WELCOME` (its quick setup) comes first, and EASY once
+  the first playlist has loaded (see *MotionTV quick setup*).
 - **REQ-GEN-005** — all operation via remote; `MainActivity.handleRemoteKey`.
 
 ## 4. Startup
@@ -173,7 +175,15 @@ implementation.
   screen is open in Settings (behind ⚙ in the channel list, hold OK or MENU, and the optional
   PIN), for 15 minutes at most, and not once FluxTV leaves the screen (`AppViewModel.startPhoneSetup`,
   `endPhoneSetup`). Every address carries a random code that only the QR code holds; a new session
-  gets a new one.
+  gets a new one. On MotionTV, before the first playlist (no PIN yet), the quick setup's TV screen
+  and a phone's *Send it from another phone* screen open the same session.
+- **Paste the whole message (MotionTV)** — with `pasteFirst` (`BuildConfig.QUICK_SETUP`) the page
+  opens on one box, *What your provider sent you*, posted to `/<code>/paste` and read by
+  `setup/Pasted.kt` (`Pasted.read`): the first account link as written, else a complete sign-in
+  (`ProviderMessage.signIn`, sent as `XtreamLogin.link`), else the first playlist link, else part of
+  a sign-in, which comes back as the sign-in form filled in, with what is left to type
+  (`FoundSignIn.said`). The link form (`/<code>/link`) and the sign-in form are a tap away; no name is
+  asked. Tests: `PastedTest`, `PhoneSetupPasteTest`.
 - **Playlist links never shown in Easy Mode** — they appear only in Settings; the diagnostics history
   records playlist names, never links.
 - **No phone needed afterwards** — the playlist is saved on the TV and refreshed by the TV.
@@ -719,7 +729,35 @@ implementation.
   with FluxTV's version.
 
 ## 25. Easy Mode state model
-- `AppViewModel` implements `STARTING → WATCHING ⇄ CHANNEL LIST` with `recovery → WATCHING`.
+- `AppViewModel` implements `STARTING → WATCHING ⇄ CHANNEL LIST` with `recovery → WATCHING`. MotionTV's
+  first run adds `STARTING → WELCOME → WATCHING` (`AppMode.WELCOME`).
+
+## MotionTV quick setup (added section)
+- **Short onboarding, under two minutes with the provider's details at hand** —
+  `BuildConfig.QUICK_SETUP` (`true` in the `play` build type, `false` for FluxTV): with no playlist and
+  no PIN, `AppViewModel.start()` opens `AppMode.WELCOME`, drawn by `ui/welcome/WelcomeScreen.kt`, in
+  place of Settings → Playlists. Three steps counted at the top (*Step 1 of 3*): add the TV service,
+  its channels load, TV starts.
+- **Fewer decisions before the first channel** — on a TV the phone's QR code and three numbered steps
+  are the first screen (no "phone or remote?" to choose), and the phone page reads whatever was
+  pasted (*Paste the whole message*, above). *Use the remote instead* shows *A user name and
+  password* (first focus), *A link* and *No provider yet* (the demo) as large cards, each leading to
+  one short form with no name field. On a phone or tablet, *Paste what your provider sent* reads the
+  clipboard (`Pasted.read`), shows what it found and adds it with *Add and start watching*; part of a
+  sign-in opens the sign-in form filled in, with *Undo*.
+- **Straight to TV** — while the channels load, *Loading your channels* with `LoadProgressLine`;
+  then *All set!* counts the live channels (*Films* and *Series* for a sign-in) and starts TV after
+  five seconds (`rememberAutoStart`, `AppViewModel.finishWelcome`), with *Watch live TV now*. With a
+  remote, moving off it stops the count. Back from *All set!* starts TV.
+- **Advanced settings stay available later** — the playlist's name, a playlist file, the player name,
+  favorites, categories, playback preferences and the PIN are in Settings. *More options in
+  Settings* opens it (`openSettingsFromWelcome`); leaving Settings with still no playlist returns to
+  the quick setup (`exitAdmin`). Once a PIN is set, Settings and its PIN come first, as before.
+- **Errors keep what was typed** — a refused sign-in or link comes back with the reason, *Nothing was
+  changed*, and the fields as typed (`Draft`); with a remote, the focus is on the button that
+  retries.
+- **Back** steps back a screen; on the first it leaves the app; while loading it waits. On standby,
+  once channels have loaded, it closes to TV like Settings (`closeSettingsForStandby`).
 
 ## Hardware resource utilization (added section)
 - **REQ-HW-001/002** — `DefaultRenderersFactory` selects the hardware `MediaCodec` decoder

@@ -10,8 +10,35 @@ data class FoundSignIn(val server: String?, val username: String?, val password:
     /** All three: enough to sign in with. */
     val complete: Boolean get() = server != null && username != null && password != null
 
+    /**
+     * What was found and what is left to type, in words: "Found the server and user name. Type the
+     * password." Settings says it above the fields a paste filled in, and the phone page above its own.
+     */
+    val said: String
+        get() {
+            val names = listOfNotNull(
+                "server".takeIf { server != null },
+                "user name".takeIf { username != null },
+                "password".takeIf { password != null }
+            )
+            val missing = listOfNotNull(
+                "server address".takeIf { server == null },
+                "user name".takeIf { username == null },
+                "password".takeIf { password == null }
+            )
+            val have = "Found the ${inWords(names)}"
+            return if (missing.isEmpty()) have else "$have. Type the ${inWords(missing)}."
+        }
+
     // Never the password: like an XtreamLogin, this can end up in a message or a log.
     override fun toString(): String = "FoundSignIn($server, $username)"
+}
+
+/** "a", "a and b", "a, b and c". */
+private fun inWords(items: List<String>): String = when (items.size) {
+    0 -> ""
+    1 -> items[0]
+    else -> items.dropLast(1).joinToString(", ") + " and " + items.last()
 }
 
 /**
@@ -43,6 +70,9 @@ object ProviderMessage {
 
     /** The first web address in [text]: a playlist link copied with the words around it. */
     fun firstLink(text: String): String? = links(normalise(text)).firstOrNull()
+
+    /** Every web address in [text], in its order, as [firstLink] reads the first. */
+    fun allLinks(text: String): List<String> = links(normalise(text))
 
     // ---- reading ----
 

@@ -1062,7 +1062,7 @@ private fun LibraryButtons(state: UiState, vm: AppViewModel, login: Boolean) {
 }
 
 /** Whether TV is about to start by itself, how long is left, and how to stay in Settings instead. */
-private class AutoStart(val active: Boolean, val remainingMs: Long, val stay: () -> Unit)
+internal class AutoStart(val active: Boolean, val remainingMs: Long, val stay: () -> Unit)
 
 /**
  * Counts [AUTO_START_MS] while [eligible], then [onStart]s TV, unless [AutoStart.stay] was called
@@ -1070,7 +1070,7 @@ private class AutoStart(val active: Boolean, val remainingMs: Long, val stay: ()
  * the screen, which ends the count with it.
  */
 @Composable
-private fun rememberAutoStart(key: Any, eligible: Boolean, onStart: () -> Unit): AutoStart {
+internal fun rememberAutoStart(key: Any, eligible: Boolean, onStart: () -> Unit): AutoStart {
     var stayed by remember(key) { mutableStateOf(false) }
     var waitedMs by remember(key) { mutableLongStateOf(0L) }
     val active = eligible && !stayed
@@ -1108,7 +1108,7 @@ private fun WhatChip(icon: Painter, text: String) {
  * there is no button for it.
  */
 @Composable
-private fun StartingSoon(remainingMs: Long, remote: Boolean) {
+internal fun StartingSoon(remainingMs: Long, remote: Boolean) {
     val seconds = ((remainingMs.coerceAtLeast(0L) + 999L) / 1000L).toInt()
     val fraction = (1f - remainingMs.toFloat() / AUTO_START_MS).coerceIn(0f, 1f)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

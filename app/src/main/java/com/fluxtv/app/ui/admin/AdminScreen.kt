@@ -771,7 +771,7 @@ private fun AccountStatus(check: AccountCheck?) {
  * switch under it.
  */
 @Composable
-private fun SignInFields(
+internal fun SignInFields(
     server: String,
     onServer: (String) -> Unit,
     username: String,

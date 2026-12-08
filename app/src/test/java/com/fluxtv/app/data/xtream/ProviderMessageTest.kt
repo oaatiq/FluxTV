@@ -142,4 +142,11 @@ class ProviderMessageTest {
     fun neverShowsThePassword() {
         assertFalse(found("http://p.example", "anna", "s3cret").toString().contains("s3cret"))
     }
+
+    @Test
+    fun saysWhatWasFoundAndWhatIsLeftToType() {
+        assertEquals("Found the server, user name and password", found("http://p.example", "a", "b").said)
+        assertEquals("Found the user name and password. Type the server address.", found(null, "a", "b").said)
+        assertEquals("Found the server. Type the user name and password.", found("http://p.example", null, null).said)
+    }
 }

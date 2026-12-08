@@ -198,19 +198,21 @@ drawn by the GPU: an AVD with `hw.screen=no-touch`, `hw.lcd.width=1920`, `hw.lcd
 - **Ads**: no ads.
 - **App access**: *All or some functionality is restricted* → add an instruction named *Demo
   playlist*, no user name or password, with: *MotionTV plays the user's own M3U playlist and ships
-  no channels. On first start it opens Settings → Playlists: choose No provider yet? Try the
-  demo channels, and TV starts on them by itself a few seconds after they load. The demo playlist
+  no channels. On first start it opens a short setup. On a TV, press OK on Use the remote instead,
+  then choose No provider yet; on a phone or tablet, tap No provider yet? Try the demo channels at
+  the foot of the screen. TV starts on them by itself a few seconds after they load. The demo playlist
   (https://raw.githubusercontent.com/oaatiq/FluxTV/main/play/demo-playlist.m3u) holds openly licensed
   films and public test streams.* An IPTV player that shows reviewers nothing to play is often turned
   down for "minimum functionality", which is why this matters.
 
   With the test panel deployed (see *A test account for testers* above), add a second instruction
   so reviewers reach Movies and Series too: name *Xtream test account*, the panel's user name and
-  password, and: *MotionTV can also sign in to a provider's Xtream Codes account. Settings →
-  Playlists → A login: server address
-  https://motiontv-test-panel.oaatiq.workers.dev, the user name and password above → Sign in and
-  add, and TV starts by itself a few seconds later (or Films / Series on the card that says what was
-  added). Movies and Series: the chips at the start of the
+  password, and: *MotionTV can also sign in to a provider's Xtream Codes account. On first start,
+  choose A user name and password (on a TV, after Use the remote instead; later, Settings →
+  Playlists → A login): server address
+  https://motiontv-test-panel.oaatiq.workers.dev, the user name and password above → Sign in, and
+  TV starts by itself a few seconds later (or Films / Series on the All set screen). Movies and
+  Series: the chips at the start of the
   categories on a phone; on a TV, ◀ to the left edge of the channel list, then ▼. The test server
   holds only public test streams and the Blender Foundation's openly licensed films.* Keep the Worker
   deployed while a review is under way. Never give reviewers a real provider's account: Google cannot

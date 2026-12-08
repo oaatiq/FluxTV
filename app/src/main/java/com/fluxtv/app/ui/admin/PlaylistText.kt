@@ -106,29 +106,9 @@ internal fun daysBetween(fromMs: Long, toMs: Long, zone: TimeZone): Long {
 
 /**
  * What pasting a provider's message filled in, for the line above the fields: all three, or which
- * were found and which are left to type.
+ * were found and which are left to type ([FoundSignIn.said], which the phone page says too).
  */
-internal fun foundText(found: FoundSignIn): String {
-    val names = listOfNotNull(
-        "server".takeIf { found.server != null },
-        "user name".takeIf { found.username != null },
-        "password".takeIf { found.password != null }
-    )
-    val missing = listOfNotNull(
-        "server address".takeIf { found.server == null },
-        "user name".takeIf { found.username == null },
-        "password".takeIf { found.password == null }
-    )
-    val have = "Found the ${inWords(names)}"
-    return if (missing.isEmpty()) have else "$have. Type the ${inWords(missing)}."
-}
-
-/** "a", "a and b", "a, b and c". */
-private fun inWords(items: List<String>): String = when (items.size) {
-    0 -> ""
-    1 -> items[0]
-    else -> items.dropLast(1).joinToString(", ") + " and " + items.last()
-}
+internal fun foundText(found: FoundSignIn): String = found.said
 
 private const val DAY_MS = 24 * 60 * 60 * 1000L
 

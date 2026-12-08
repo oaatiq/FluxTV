@@ -33,35 +33,39 @@ Keep it to yourself: do not post it anywhere public, and do not put it in a revi
 
 ### On a phone or tablet
 
-1. Open MotionTV. The first time, it opens **Settings → Playlists** by itself. Later, Settings is
-   the ⚙ button beside the channel list.
-2. Tap **A login**.
-3. Fill in:
+The first time, MotionTV opens a short setup (*Step 1 of 3* at the top). Later, Settings is the ⚙
+button beside the channel list, and **A login** there does the same.
+
+1. Copy the message with your test details (or the test link), open MotionTV and tap **Paste what
+   your provider sent**. It says what it found (*Found your provider's sign-in*); tap **Add and
+   start watching**.
+2. Or tap **A user name and password** and fill in:
    - **Server address**: the server exactly as you were given it (with its port, such as
      `:8080`, if it has one).
    - **User name** and **Password**. The eye in the password box shows it, to check it.
-   - Or copy the message with your test details (or the test link), then tap **Paste what your
-     provider sent** at the top: the boxes fill in by themselves. Check them.
-4. Tap **Sign in and add**. After a few seconds a card says how many channels it found, with
-   **Films** and **Series**.
-5. TV starts on the first channel by itself after five seconds. **Watch now** goes at once, **Films**
-   and **Series** go straight to those, and **Stay in Settings** stays.
+
+   Then tap **Sign in**.
+3. *Loading your channels*, then **All set!** with how many channels it found, and **Films** and
+   **Series**.
+4. TV starts on the first channel by itself after five seconds. **Watch live TV now** goes at once,
+   and **Films** and **Series** go straight to those.
 
 To fill it in on another phone instead (handy for a tablet): tap **Send it from another phone**,
-scan the QR code with the other phone, tap **Sign in with them** on the page that opens, and **Send
-to Device**. Both must be on the same Wi-Fi.
+scan the QR code with the other phone, paste the message on the page that opens (or tap **Server, user
+name and password** to type them), and **Send to Device**. Both must be on the same Wi-Fi.
 
 ### On an Android TV or Google TV
 
-1. Open MotionTV. The first time, it opens **Settings → Playlists**. Later, hold **OK** until the
-   ring around ⚙ is full and let go (or press **MENU**) on the remote, or press ◀ in the channel list
-   until you reach **Settings**.
+1. Open MotionTV. The first time, it shows a QR code with three steps. (Later, hold **OK** until the
+   ring around ⚙ is full and let go, or press **MENU**, or press ◀ in the channel list until you
+   reach **Settings**; then **Use your phone** or **A login**.)
 2. Either:
-   - choose **A login** and type the server, user name and password with the remote; or
-   - choose **Use your phone**, scan the QR code with your phone, tap **Sign in with them** on the
-     page that opens, and type them on the phone (much quicker).
-3. **Sign in and add** (or **Send to TV** on the phone). TV starts by itself a few seconds after the
-   channels load; **Watch now** goes at once.
+   - scan the QR code with your phone, paste the message with your test details in the box on the
+     page that opens (or type them), and tap **Send to TV** (much quicker); or
+   - press OK on **Use the remote instead**, choose **A user name and password**, type the server,
+     user name and password with the remote, and choose **Sign in**.
+3. *Loading your channels*, then **All set!**. TV starts by itself a few seconds later; **Watch live
+   TV now** goes at once.
 
 ### Something went wrong?
 
@@ -70,6 +74,16 @@ TV could not reach the provider's server*. Check the server address (as you were
 name and the password, and that the phone or TV is on the internet. Then try again.
 
 ## 4. What to try
+
+**The first-run setup** (new)
+
+- [ ] From installing to the first channel playing takes under two minutes with your test details
+      at hand. Tell us where you hesitated, if anywhere.
+- [ ] Paste a message that holds only the user name and password: the sign-in opens with those filled
+      in, and says the server address is left to type.
+- [ ] Type a wrong password: it says why, with *Nothing was changed*, and what you typed is still
+      there to correct.
+- [ ] **More options in Settings** opens Settings; Back from Settings comes back to the setup.
 
 Tick what works, and note what does not (see section 5).
 

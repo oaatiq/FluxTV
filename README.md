@@ -119,6 +119,39 @@ apps.
    Back or move off **Watch now** with the remote, or tap **Stay in Settings** on a phone. From now
    on, launching goes straight to live TV on the last channel, with no phone needed.
 
+### Quick setup (MotionTV)
+
+MotionTV opens its first run on a quick setup of its own instead of Settings, so that someone who has
+what their provider sent is watching a channel within a couple of minutes, with as few choices on the
+way as possible. It counts three steps at the top (*Step 1 of 3*): add the TV service, its channels
+load, TV starts.
+
+- **On a TV** the phone's QR code is on screen at once, beside three numbered steps (scan the code,
+  paste what the provider sent, press **Send to TV**): there is no "phone or remote?" to answer
+  first. The phone page opens on one box for the provider's **whole message**, read for a link or a
+  server address, user name and password, whichever it holds (see
+  [Adding channels from a phone](#adding-channels-from-a-phone)). **Use the remote instead** offers
+  the two things a provider sends as large cards, **A user name and password** (focused first) and
+  **A link**, each a single short form, and **No provider yet** for the demo channels.
+- **On a phone or tablet** the first thing is **Paste what your provider sent**: one tap reads the
+  copied message, shows what it found (*Found your provider's sign-in*, with the server and user
+  name, or *Found a playlist link*) and **Add and start watching** adds it. Part of a sign-in opens
+  the sign-in form with what was found filled in. Typing either, **Send it from another phone** and
+  the demo channels are under it.
+- While the channels load, the screen says so (with the count as it goes); once they have, **All
+  set!** counts the live channels (with *Films* and *Series* for a sign-in) and TV starts by itself
+  after five seconds, as after a first playlist in Settings. **Watch live TV now** goes at once.
+- What it leaves out, a name for the playlist, a playlist file, the player name a provider wants,
+  favorites, categories and playback preferences, is in Settings, whenever it is wanted. **More
+  options in Settings** opens Settings → Playlists from the quick setup; Back from Settings comes
+  back to it while there is still no playlist.
+- Back steps back a screen; on the first screen it leaves MotionTV. A sign-in that was refused comes
+  back as it was typed, with the reason and *Nothing was changed*.
+
+The quick setup appears only while there is no playlist and no PIN: once a PIN is set, Settings and
+its PIN come first, as before. It is `BuildConfig.QUICK_SETUP` (`true` for the `play` build type,
+`false` for FluxTV, whose first run is as described above).
+
 If the playlist cannot be loaded and none was saved before (the TV started before its network was
 up, or the provider is down), TV shows *Can't load the channels* and FluxTV keeps trying: as soon as
 the network is back, and otherwise at growing intervals up to every 15 minutes. TV starts on its own
@@ -897,11 +930,20 @@ back in the form to be corrected. **Sign in with them**, under the form, opens a
 provider's server address, user name and password, which the TV gets as the account's playlist link
 (see [Signing in to a provider](#signing-in-to-a-provider)).
 
+On MotionTV ([Quick setup](#quick-setup-motiontv)) the page opens instead on one box, **What your
+provider sent you**, for the whole message as it came (an e-mail, WhatsApp or text): **Send to TV**
+sends the account's link when the message has one, a sign-in when it holds a server address, user
+name and password, or else the playlist link in it. A message that holds only part of a sign-in
+comes back as the sign-in form with what was found filled in (*Found the user name and password.
+Type the server address.*). The link form and the sign-in form are a tap away, and there is no name
+to choose (it can be given in Settings later).
+
 The phone page is a setup session, not a service that is always on:
 
-- It answers only while the QR screen is open in Settings (behind the PIN, if one is set). Leaving
-  that screen, the TV going to standby or another app taking over ends it, as do 15 minutes. A new
-  session has a new address.
+- It answers only while the QR screen is open in Settings (behind the PIN, if one is set), or while
+  MotionTV's quick setup is on a TV's screen (on a phone, its *Send it from another phone* screen).
+  Leaving that screen, the TV going to standby or another app taking over ends it, as do 15 minutes.
+  A new session has a new address.
 - Every address it answers starts with a random 12-character code that only the QR code carries, so
   a device on the network that has not scanned the TV's screen gets nothing.
 - The link travels over the home network as plain HTTP, the way most IPTV playlists are fetched
@@ -1087,7 +1129,8 @@ never over it, so the TVs above keep their FluxTV and its GitHub updates.
 It is the `play` build type (`./gradlew :app:bundlePlay`, or the *Play bundle* workflow on GitHub),
 with its own manifest and resources in `app/src/play`: no self-updates (Google Play updates it),
 no Shizuku helper, no wake listener service, a sample playlist of openly licensed streams, and
-`targetSdk` 36. It can open on a chosen channel rather than the last one
+`targetSdk` 36. Its first run is a quick setup rather than Settings
+([Quick setup](#quick-setup-motiontv)). It can open on a chosen channel rather than the last one
 ([Which channel it opens on](#which-channel-it-opens-on-motiontv)). On phones and tablets it
 adds a small player and a picture-in-picture window ([On a phone or tablet](#on-a-phone-or-tablet)). The name it shows
 comes from `AppName`. [play/README.md](play/README.md) has the listing, graphics, privacy policy and the

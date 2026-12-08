@@ -21,10 +21,12 @@ import com.fluxtv.app.ui.theme.FluxTheme
 import com.fluxtv.app.ui.theme.LocalTouchUi
 import com.fluxtv.app.ui.theme.LocalTidyNames
 import com.fluxtv.app.ui.theme.ScaledText
+import com.fluxtv.app.ui.welcome.WelcomeScreen
 
 /**
- * Routes between the three top-level modes (§25): STARTING, EASY (watching), ADMIN. What the Viewer
- * sees takes the text size of Preferences; Settings, which is for the administrator, keeps its own.
+ * Routes between the top-level modes (§25): STARTING, EASY (watching), ADMIN, LIBRARY, and on
+ * MotionTV's first run WELCOME, its quick setup. What the Viewer sees takes the text size of
+ * Preferences; Settings and the quick setup, which are for the administrator, keep their own.
  *
  * [touchUi]: a phone or tablet, where Easy Mode is worked by touch ([TouchEasyModeScreen]) instead of
  * a remote; Settings adapts its layout to the narrower screen. [onFullscreen] turns a phone sideways
@@ -59,6 +61,8 @@ fun FluxApp(
                     AppMode.STARTING -> ScaledText(textScale) {
                         StartingScreen(state.startupMessage, networkLost = state.playback.networkLost, progress = state.loadProgress)
                     }
+                    // The quick setup is for whoever sets FluxTV up, as Settings is, and keeps its sizes.
+                    AppMode.WELCOME -> WelcomeScreen(state, vm, onExit)
                     AppMode.EASY -> ScaledText(textScale) {
                         if (touchUi) TouchEasyModeScreen(state, vm, onFullscreen, onPictureBounds)
                         else EasyModeScreen(state, vm, onExit)

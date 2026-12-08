@@ -39,6 +39,11 @@ import kotlin.concurrent.thread
  * provider gave (see [XtreamLogin]), on a page of its own, which is easier to fill in on a phone than
  * a long link is to find. It goes to the TV as the account's playlist link.
  *
+ * [pasteFirst] (MotionTV's quick setup): the page opens on a single box for whatever the provider
+ * sent, their whole message or the link alone, rather than asking first whether it is a link or a
+ * sign-in. What was pasted is read for either ([Pasted]); a sign-in that is not complete comes back as
+ * the sign-in form, filled in with what was found. The link and sign-in forms are still a tap away.
+ *
  * [submit] is called on a server thread with the link and name the phone sent; false means the TV is
  * still busy with the last one. [status] is what the phone is shown afterwards. [signInProblem] says,
  * in plain words, what is missing from a sign-in that is not complete.
@@ -49,7 +54,8 @@ class PhoneSetupServer(
     private val device: String = "TV",
     private val status: () -> AddStatus?,
     private val submit: (link: String, name: String) -> Boolean,
-    private val signInProblem: (server: String, username: String, password: String) -> String
+    private val signInProblem: (server: String, username: String, password: String) -> String,
+    private val pasteFirst: Boolean = false
 ) {
     val token: String = randomToken()
 
@@ -185,9 +191,11 @@ class PhoneSetupServer(
         if (!sameToken(segments[0])) return Response(404, page(null, expired(), showTv = false))
         val home = "/$token"
         return when (segments.getOrNull(1).orEmpty()) {
-            "" -> Response(200, page(null, form()))
+            "" -> Response(200, page(null, if (pasteFirst) pasteForm() else form()))
             "send" -> if (request.method == "POST") send(request.body) else Response(303, location = home)
             "signin" -> if (request.method == "POST") signIn(request.body) else Response(200, page(null, signInForm()))
+            "paste" -> if (request.method == "POST" && pasteFirst) paste(request.body) else Response(303, location = home)
+            "link" -> if (pasteFirst) Response(200, page(null, form())) else Response(303, location = home)
             "status" -> statusPage()
             else -> Response(303, location = home)
         }
@@ -204,6 +212,10 @@ class PhoneSetupServer(
         )
         val login = XtreamLogin.fromParts(sent.server, sent.username, sent.password)
             ?: return Response(200, page(failed(signInProblem(sent.server, sent.username, sent.password)), signInForm(sent)))
+        return sendSignIn(login, sent)
+    }
+
+    private fun sendSignIn(login: XtreamLogin, sent: SignInForm): Response {
         if (submit(login.link(), sent.name)) lastSignIn = sent
         return Response(303, location = "/$token/status")
     }
@@ -216,6 +228,10 @@ class PhoneSetupServer(
         if (link.isEmpty()) {
             return Response(200, page(failed("Paste the playlist link first."), form(link, name)))
         }
+        return sendLink(link, name)
+    }
+
+    private fun sendLink(link: String, name: String): Response {
         // Still busy with the last link, the TV takes no other: the phone is shown how that one goes.
         if (submit(link, name)) {
             lastLink = link
@@ -223,6 +239,44 @@ class PhoneSetupServer(
             lastSignIn = null
         }
         return Response(303, location = "/$token/status")
+    }
+
+    /**
+     * Whatever the provider sent, pasted whole: a link goes to the TV as one, a whole sign-in as the
+     * account's link, and part of a sign-in comes back as the sign-in form, filled in with what was
+     * found and saying what is left to type. Nothing is sent that the person did not send.
+     */
+    private fun paste(body: String): Response {
+        val form = parseForm(body) ?: return Response(400, page(null, pasteForm()))
+        val text = form["message"].orEmpty()
+        if (text.isBlank()) return Response(200, page(failed("Paste what your provider sent first."), pasteForm()))
+        return when (val pasted = Pasted.read(text)) {
+            null -> Response(
+                200,
+                page(
+                    failed(
+                        "There is no link, server address, user name or password in what you pasted. " +
+                            "Copy your provider's whole message, or just the link, and paste it again."
+                    ),
+                    pasteForm(text)
+                )
+            )
+            is Pasted.Link -> sendLink(pasted.link, "")
+            is Pasted.SignIn -> sendSignIn(
+                pasted.login,
+                SignInForm(pasted.login.serverLabel, pasted.login.username, pasted.login.password, name = "")
+            )
+            is Pasted.Partial -> {
+                val found = pasted.found
+                Response(
+                    200,
+                    page(
+                        box("Almost there", esc(found.said) + " Then press Send to ${device.replaceFirstChar { it.uppercase() }}.", style = ""),
+                        signInForm(SignInForm(found.server.orEmpty(), found.username.orEmpty(), found.password.orEmpty(), name = ""))
+                    )
+                )
+            }
+        }
     }
 
     private fun statusPage(): Response = when (val s = status()) {
@@ -326,6 +380,21 @@ class PhoneSetupServer(
         </form>
         <p class="switch">Did your provider give you a server address, user name and password instead?
         <a href="/$token/signin">Sign in with them</a></p>
+        ${if (pasteFirst) "<p class=\"switch\"><a href=\"/$token\">Paste your provider's whole message instead</a></p>" else ""}
+    """.trimIndent()
+
+    /**
+     * The one box of the quick setup: whatever the provider sent, pasted whole. No name to choose: the
+     * provider's address names it, and Settings can rename it later.
+     */
+    private fun pasteForm(text: String = ""): String = """
+        <form method="post" action="/$token/paste" accept-charset="utf-8">
+        <label for="message">What your provider sent you</label>
+        <textarea id="message" name="message" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" required placeholder="Paste their whole message, or just the link">${esc(text)}</textarea>
+        <p class="hint">Copy the e-mail or message your provider sent, then paste it here. The $device finds the link, or the server address, user name and password, in it.</p>
+        <button type="submit">Send to ${device.replaceFirstChar { it.uppercase() }}</button>
+        </form>
+        <p class="switch">Rather type them? <a href="/$token/signin">Server, user name and password</a> or <a href="/$token/link">a playlist link</a></p>
     """.trimIndent()
 
     private fun signInForm(sent: SignInForm? = null): String = """
@@ -347,8 +416,14 @@ class PhoneSetupServer(
     """.trimIndent()
 
     private fun expired() = "<div class=\"status bad\"><h2>This link no longer works</h2>" +
-        "<p>Phone setup ends when the $device leaves its screen. On the $device, choose " +
-        "<strong>${if (device == "TV") "Use your phone" else "Send it from another phone"}</strong> again and scan the new code.</p></div>"
+        if (pasteFirst) {
+            "<p>Phone setup ends when the $device leaves its screen, and after 15 minutes. Scan the code the $device " +
+                "shows now. If it shows none, choose <strong>Show a new code</strong> there, or " +
+                "<strong>${if (device == "TV") "Use your phone" else "Send it from another phone"}</strong> in Settings → Playlists.</p></div>"
+        } else {
+            "<p>Phone setup ends when the $device leaves its screen. On the $device, choose " +
+                "<strong>${if (device == "TV") "Use your phone" else "Send it from another phone"}</strong> again and scan the new code.</p></div>"
+        }
 
     private fun failed(message: String) =
         box("Not added", "${esc(message)} Nothing on the $device was changed.", style = "bad")
@@ -367,8 +442,12 @@ class PhoneSetupServer(
         const val READ_TIMEOUT_MS = 10_000
         const val MAX_HEADER_BYTES = 8 * 1024
 
-        /** A playlist link with its user name and password runs to a few hundred characters. */
-        const val MAX_BODY_BYTES = 16 * 1024
+        /**
+         * A playlist link with its user name and password runs to a few hundred characters; a
+         * provider's whole message, pasted, to a few thousand, each sent as up to twelve bytes (an
+         * emoji is four, each written %XX).
+         */
+        const val MAX_BODY_BYTES = 64 * 1024
         const val MAX_NAME_LENGTH = 60
 
         const val ANOTHER = "<p><a href=\"./\">Add another playlist</a></p>"

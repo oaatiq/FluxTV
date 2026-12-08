@@ -126,6 +126,11 @@ android {
         // Diagnostics times how long each channel takes to show its picture, and says what is typical
         // (FluxPlayerController.onRenderedFirstFrame). MotionTV's; FluxTV's Diagnostics are as they were.
         buildConfigField("boolean", "PICTURE_TIMING", "false")
+        // The first run opens on a quick setup of its own rather than on Settings → Playlists: the
+        // phone's QR code at once on a TV, one box for whatever the provider sent on the phone page and
+        // on a phone, then TV by itself (ui/welcome/WelcomeScreen.kt). MotionTV's; FluxTV's first run
+        // is as it was.
+        buildConfigField("boolean", "QUICK_SETUP", "false")
     }
 
     signingConfigs {
@@ -195,6 +200,7 @@ android {
             buildConfigField("boolean", "NAMED_CHANNEL_BUTTONS", "true")
             buildConfigField("boolean", "BACK_TO_LAST_CHANNEL", "true")
             buildConfigField("boolean", "PICTURE_TIMING", "true")
+            buildConfigField("boolean", "QUICK_SETUP", "true")
         }
     }
 
