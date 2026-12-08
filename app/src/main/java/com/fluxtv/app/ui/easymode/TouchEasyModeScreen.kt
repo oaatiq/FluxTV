@@ -363,6 +363,17 @@ fun TouchEasyModeScreen(
         }
     }
     val touched = { controlsTouches++ }
+    // Out of full screen sideways, whichever way (its button, Channels or Back): back upright when that
+    // is where it was asked for, since with the rotation locked nothing else turns the screen back;
+    // otherwise to the split, beside the channels.
+    val leaveFullSideways = {
+        controlsShown = false
+        fullSideways = false
+        if (fullFromPortrait) {
+            fullFromPortrait = false
+            onFullscreen(false)
+        }
+    }
 
     val channel = state.currentChannel
     val isFavorite = channel != null && channel.stableId in state.favorites
@@ -432,6 +443,7 @@ fun TouchEasyModeScreen(
         val screenWidthPx = constraints.maxWidth
         val landscapeSplit = !portrait && !pip && !mini && !fullSideways && state.channels.isNotEmpty()
         val browserWidth = maxOf(maxWidth * 0.4f, 280.dp * LocalTextScale.current).coerceAtMost(maxWidth * 0.5f)
+        val splitPictureWidth = maxWidth - browserWidth
         LaunchedEffect(portrait, mini, swipeHintDismissed, channel != null, state.playerClosed) {
             if (portrait && !mini && channel != null && !state.playerClosed && !swipeHintDismissed) {
                 delay(5_000)
@@ -461,8 +473,10 @@ fun TouchEasyModeScreen(
             slide = 0f
         }
 
-        // The picture is this one view in either layout, in the small player and in PiP: it is never
-        // removed or rebuilt as the phone turns, or the picture changes size.
+        // The picture is this one view in every layout, in the small player and in PiP: it is never
+        // removed or rebuilt as the phone turns, or the picture changes size. That holds only while it
+        // stays the first child of the one column below: moved into another parent, its video surface
+        // would be destroyed, and the channel re-tuned on the new one (AppViewModel.onVideoSurfaceLost).
         val collapse = if (miniBounds == null) Modifier else Modifier.collapsing { 1f - shrink.value }
         val pictureArea = if (portrait) {
             Modifier
@@ -583,9 +597,7 @@ fun TouchEasyModeScreen(
                             onNext = vm::channelUp,
                             onChannels = {
                                 if (!portrait && fullSideways) {
-                                    fullSideways = false
-                                    fullFromPortrait = false
-                                    controlsShown = false
+                                    leaveFullSideways()
                                 } else if (!landscapeSplit) {
                                     vm.openChannelList()
                                 }
@@ -628,21 +640,10 @@ fun TouchEasyModeScreen(
                                 isFavorite = isFavorite,
                                 onPrevious = { touched(); vm.channelDown() },
                                 onNext = { touched(); vm.channelUp() },
-                                onChannels = {
-                                    controlsShown = false
-                                    fullSideways = false
-                                    fullFromPortrait = false
-                                },
+                                onChannels = leaveFullSideways,
                                 onFavorite = { touched(); channel?.let(toggleFavorite) },
                                 onSettings = vm::requestAdmin,
-                                onLeaveFullscreen = {
-                                    controlsShown = false
-                                    fullSideways = false
-                                    if (fullFromPortrait) {
-                                        fullFromPortrait = false
-                                        onFullscreen(false)
-                                    }
-                                },
+                                onLeaveFullscreen = leaveFullSideways,
                                 onMinimize = if (canMinimize) vm::minimizePlayer else null,
                                 // Paused, the Play button in the middle takes its place.
                                 onPause = if (pausedBySystem || channel == null) null else ({ controlsShown = false; vm.togglePause() }),
@@ -734,94 +735,85 @@ fun TouchEasyModeScreen(
                 }
             }
 
+        // Sideways, split: the browser at the end, beside the column of the picture and its strip. Laid
+        // down before that column, so that the picture, on its way to or from the small player's corner,
+        // is drawn over it.
         if (landscapeSplit) {
-            Row(Modifier.fillMaxSize()) {
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    BoxWithConstraints(
-                        Modifier.weight(1f).fillMaxWidth().background(Color.Black),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val videoWidth = minOf(maxWidth, maxHeight * (16f / 9f))
-                        Box(
-                            Modifier
-                                .width(videoWidth)
-                                .aspectRatio(16f / 9f)
-                                .then(pictureModifier),
-                            content = pictureContent
-                        )
-                    }
-                    LandscapePlayerStrip(
-                        channel = channel,
-                        isFavorite = isFavorite,
-                        paused = pausedBySystem,
-                        onPrevious = vm::channelDown,
-                        onPlayPause = if (pausedBySystem) vm::resumePlayback else vm::togglePause,
-                        onNext = vm::channelUp,
-                        onFavorite = { channel?.let(toggleFavorite) },
-                        onFullscreen = {
-                            fullSideways = true
-                            fullFromPortrait = false
-                            controlsShown = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                Column(
-                    Modifier
-                        .width(browserWidth)
-                        .fillMaxHeight()
-                        .background(PanelBackground)
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
-                ) {
-                    ChannelBrowser(
-                        state = state,
-                        guide = guide,
-                        browse = browse,
-                        onSelect = select,
-                        onToggleFavorite = toggleFavorite,
-                        modifier = Modifier.fillMaxSize(),
-                        onSettings = vm::requestAdmin,
-                        onLibrary = if (state.libraryAvailable) vm::openLibrary else null,
-                        onPlaylists = openPlaylists
-                    )
-                }
+            Column(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .width(browserWidth)
+                    .fillMaxHeight()
+                    .background(PanelBackground)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
+            ) {
+                ChannelBrowser(
+                    state = state,
+                    guide = guide,
+                    browse = browse,
+                    onSelect = select,
+                    onToggleFavorite = toggleFavorite,
+                    modifier = Modifier.fillMaxSize(),
+                    onSettings = vm::requestAdmin,
+                    onLibrary = if (state.libraryAvailable) vm::openLibrary else null,
+                    onPlaylists = openPlaylists
+                )
             }
-        } else {
-            Column(Modifier.fillMaxSize()) {
-                Box(pictureModifier, content = pictureContent)
-                // Upright under the picture; with the small player, on the whole screen, either way up.
-                if (!pip && (portrait || shrunk)) {
-                    ChannelPanel(
-                        state = state,
-                        guide = guide,
-                        browse = browse,
-                        isFavorite = isFavorite,
-                        vm = vm,
-                        onSelect = select,
-                        onToggleFavorite = toggleFavorite,
-                        details = portrait && !mini,
-                        settingsAtTop = mini,
-                        compact = !portrait,
-                        onPlaylists = openPlaylists,
-                        insets = if (portrait) {
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
-                        } else {
-                            WindowInsets.safeDrawing
-                        },
-                        keepClear = if (miniBounds == null) {
-                            Modifier
-                        } else {
-                            val gap = with(density) { (MINI_PLAYER_MARGIN_DP.dp + 8.dp).roundToPx() }
-                            val room = (if (portrait) miniBounds.height else miniBounds.width) + gap
-                            Modifier.keepingClear(
-                                amount = { (room * shrink.value * presence.value).roundToInt() },
-                                bottom = portrait,
-                                atRight = miniBounds.left + miniBounds.width / 2 > screenWidthPx / 2
-                            )
-                        },
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    )
-                }
+        }
+        Column(Modifier.fillMaxSize()) {
+            // Split, the picture has the height the strip leaves, beside the browser; the video view
+            // letterboxes the channel in it.
+            val splitArea = if (landscapeSplit) Modifier.weight(1f).width(splitPictureWidth) else Modifier
+            Box(splitArea.then(pictureModifier), content = pictureContent)
+            if (landscapeSplit) {
+                LandscapePlayerStrip(
+                    channel = channel,
+                    isFavorite = isFavorite,
+                    paused = pausedBySystem,
+                    onPrevious = vm::channelDown,
+                    onPlayPause = if (pausedBySystem) vm::resumePlayback else vm::togglePause,
+                    onNext = vm::channelUp,
+                    onFavorite = { channel?.let(toggleFavorite) },
+                    onFullscreen = {
+                        fullSideways = true
+                        fullFromPortrait = false
+                        controlsShown = false
+                    },
+                    modifier = Modifier.width(splitPictureWidth)
+                )
+            }
+            // Upright under the picture; with the small player, on the whole screen, either way up.
+            if (!pip && !landscapeSplit && (portrait || shrunk)) {
+                ChannelPanel(
+                    state = state,
+                    guide = guide,
+                    browse = browse,
+                    isFavorite = isFavorite,
+                    vm = vm,
+                    onSelect = select,
+                    onToggleFavorite = toggleFavorite,
+                    details = portrait && !mini,
+                    settingsAtTop = mini,
+                    compact = !portrait,
+                    onPlaylists = openPlaylists,
+                    insets = if (portrait) {
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                    } else {
+                        WindowInsets.safeDrawing
+                    },
+                    keepClear = if (miniBounds == null) {
+                        Modifier
+                    } else {
+                        val gap = with(density) { (MINI_PLAYER_MARGIN_DP.dp + 8.dp).roundToPx() }
+                        val room = (if (portrait) miniBounds.height else miniBounds.width) + gap
+                        Modifier.keepingClear(
+                            amount = { (room * shrink.value * presence.value).roundToInt() },
+                            bottom = portrait,
+                            atRight = miniBounds.left + miniBounds.width / 2 > screenWidthPx / 2
+                        )
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
             }
         }
 
@@ -909,11 +901,7 @@ fun TouchEasyModeScreen(
                 browse.searchOpen = false
             }
             categoryFilter -> browse.categoryQuery = ""
-            fullSideways -> {
-                fullSideways = false
-                fullFromPortrait = false
-                controlsShown = false
-            }
+            fullSideways -> leaveFullSideways()
             controlsShown -> controlsShown = false
             canPick -> browse.pickCategory()
             state.overlay != EasyOverlay.NONE -> vm.closeOverlay()

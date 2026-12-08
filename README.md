@@ -479,7 +479,7 @@ banner, as on the TV.
 | **Swipe up / down on the picture** | Next / previous channel (like ▲ / ▼ on the remote) |
 | **Press and hold a channel** | Add it to the favorites, or take it out; a message says which |
 | **Tap the picture** (sideways fullscreen) | Show or hide the controls |
-| **Back** | Close search, return to categories, then return from fullscreen to the split layout; finally leave FluxTV (MotionTV first shrinks the picture into its small player, below) |
+| **Back** | Close search, return to categories, then leave fullscreen (back upright if it was entered upright, else to the split layout); finally leave FluxTV (MotionTV first shrinks the picture into its small player, below) |
 
 The full-screen button turns the screen at once, whichever way the phone is held. With auto-rotate
 on, the phone takes over again once it is held the new way; with the rotation locked, the screen
