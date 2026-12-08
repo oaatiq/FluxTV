@@ -1,7 +1,9 @@
 package com.fluxtv.app.data.m3u
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class M3uParserTest {
@@ -44,5 +46,57 @@ class M3uParserTest {
         val parsed = M3uParser.parse(getPhp.reader().buffered())
         assertEquals(5, parsed.entries.size)
         assertEquals("Films | Action", parsed.entries[2].group)
+    }
+
+    // As iptv-org and most generated playlists start: the guide in x-tvg-url, a tvg-id on each channel.
+    @Test
+    fun theGuideIsReadFromXTvgUrlAndEachChannelKeepsItsTvgId() {
+        val playlist = """
+            #EXTM3U x-tvg-url="https://guide.example/ma.xml.gz"
+            #EXTINF:-1 tvg-id="AlAoula.ma@SD" tvg-logo="https://logo.example/a.png" group-title="General",Al Aoula (480p)
+            https://stream.example/aoula.m3u8
+            #EXTINF:-1 tvg-id="" group-title="General",No Guide Id
+            https://stream.example/other.m3u8
+        """.trimIndent()
+        val parsed = M3uParser.parse(playlist.reader().buffered())
+        assertEquals(listOf("https://guide.example/ma.xml.gz"), parsed.guideUrls)
+        assertEquals("AlAoula.ma@SD", parsed.entries[0].tvgId)
+        assertNull(parsed.entries[1].tvgId)
+    }
+
+    @Test
+    fun everyGuideTheHeaderNamesIsKeptOnceInOrder() {
+        val playlist = """
+            #EXTM3U url-tvg="https://a.example/1.xml, https://a.example/2.xml" X-TVG-URL="https://a.example/2.xml"
+            #EXTINF:-1 tvg-id="one.fr",One
+            http://s.example/1.ts
+            #EXTM3U tvg-url="https://a.example/3.xml"
+            #EXTINF:-1 tvg-id="two.fr",Two
+            http://s.example/2.ts
+        """.trimIndent()
+        val parsed = M3uParser.parse(playlist.reader().buffered())
+        assertEquals(
+            listOf("https://a.example/1.xml", "https://a.example/2.xml", "https://a.example/3.xml"),
+            parsed.guideUrls
+        )
+        assertEquals(listOf("one.fr", "two.fr"), parsed.entries.map { it.tvgId })
+    }
+
+    @Test
+    fun aPlaylistWithoutAGuideNamesNone() {
+        assertTrue(M3uParser.parse(getPhp.reader().buffered()).guideUrls.isEmpty())
+    }
+
+    @Test
+    fun theHeadersTvgShiftMovesEveryChannelWithoutOneOfItsOwn() {
+        val playlist = """
+            #EXTM3U x-tvg-url="https://guide.example/g.xml" tvg-shift="+1"
+            #EXTINF:-1 tvg-id="a.fr",A
+            http://s.example/a.ts
+            #EXTINF:-1 tvg-id="b.fr" tvg-shift="-2",B
+            http://s.example/b.ts
+        """.trimIndent()
+        val parsed = M3uParser.parse(playlist.reader().buffered())
+        assertEquals(listOf(60, -120), parsed.entries.map { it.guideShiftMin })
     }
 }
