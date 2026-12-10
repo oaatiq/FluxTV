@@ -278,7 +278,12 @@ fun VodPlayer(
     }
 
     DisposableEffect(player) {
+        // Films found to be HLS behind an address that does not say so, opened that way from then on.
         val triedAsHls = HashSet<String>()
+
+        // The queue, each film opened as HLS or as a file ([triedAsHls]), at item [i], [atMs] into it.
+        fun setQueue(i: Int, atMs: Long) =
+            player.setMediaItems(request.queue.map { mediaItemOf(it, asHls = it.id in triedAsHls) }, i, atMs)
 
         // Paused a while: the connection to the provider is let go, the place and the picture kept.
         fun releaseWhilePaused() {
@@ -338,7 +343,7 @@ fun VodPlayer(
                 healLater(playable, reason, VodRecovery.HEAL_ROUND_MS)
             }
         }
-        player.setMediaItems(request.queue.map { mediaItemOf(it, asHls = false) }, request.startIndex, request.startPositionMs)
+        setQueue(request.startIndex, request.startPositionMs)
         player.prepare()
         player.playWhenReady = true
         val listener = object : Player.Listener {
@@ -397,14 +402,24 @@ fun VodPlayer(
             override fun onPlayerError(e: PlaybackException) {
                 val playable = request.queue.getOrNull(player.currentMediaItemIndex) ?: return
                 if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && triedAsHls.add(playable.id)) {
-                    val at = player.currentPosition
-                    val i = player.currentMediaItemIndex
-                    player.replaceMediaItem(i, mediaItemOf(playable, asHls = true))
-                    player.seekTo(i, at)
+                    // HLS behind a film address that does not say so (".mp4"), as some panels send it on.
+                    // The queue is set again rather than the one item replaced: replaceMediaItem keeps the
+                    // source it has for an unchanged address (Media3 1.5 compares the address, not the
+                    // type), so the film was opened as a file once more and failed the same way.
+                    model.logPlaybackEvent(playable, "not a film file: opening it as HLS")
+                    setQueue(player.currentMediaItemIndex, player.currentPosition)
                     player.prepare()
                     return
                 }
                 save()
+                if ((e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+                        e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED) &&
+                    triedAsHls.remove(playable.id)
+                ) {
+                    // Not an HLS playlist either, such as a provider's error page sent in place of the film:
+                    // said below, and Try again opens it as a file again, as its address says.
+                    setQueue(player.currentMediaItemIndex, player.currentPosition)
+                }
                 val reason = ErrorMapper.technicalText(e)
                 val status = ErrorMapper.httpStatus(e)
                 if (VodRecovery.recoversFrom(e.errorCode, status) && recovery.policy.canRetry(PlaybackProblem.CONNECTION)) {
