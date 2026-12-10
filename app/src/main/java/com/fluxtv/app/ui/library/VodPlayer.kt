@@ -385,7 +385,9 @@ fun VodPlayer(
                                 )
                             }
                         }
-                        player.videoFormat?.frameRate?.takeIf { it > 0f }?.let(model::reportFrameRate)
+                        // Known or not (0): an episode that does not say its rate does not keep the
+                        // TV in the mode matched for the one before.
+                        model.reportFrameRate(player.videoFormat?.frameRate?.takeIf { it > 0f } ?: 0f)
                     }
                     Player.STATE_ENDED -> ended(player.currentMediaItemIndex, player.currentPosition, last = true)
                     else -> Unit

@@ -298,7 +298,8 @@ class AppViewModel(
 
     /**
      * The frame rate of what is on screen, for the TV's refresh-rate matching: a film's while Movies
-     * or Series plays one, else the channel's. Nothing (0) leaves the TV's mode as it is.
+     * or Series plays one, else the channel's, said by its stream or measured from its frames. Nothing
+     * (0: none plays, or its rate could not be found) puts the TV back in its own mode.
      */
     val videoFrameRate: Flow<Float> = combine(
         container.playerController.videoFrameRate,

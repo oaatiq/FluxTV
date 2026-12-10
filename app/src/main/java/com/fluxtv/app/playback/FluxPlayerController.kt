@@ -1,6 +1,7 @@
 package com.fluxtv.app.playback
 
 import android.content.Context
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.SystemClock
 import androidx.media3.common.C
@@ -17,6 +18,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import com.fluxtv.app.AppName
 import com.fluxtv.app.BootTrace
 import com.fluxtv.app.BuildConfig
@@ -43,6 +45,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Owns a single, reused ExoPlayer and implements the spec's reliability philosophy:
@@ -171,6 +174,16 @@ class FluxPlayerController(
     val videoFrameRate: StateFlow<Float> = _videoFrameRate.asStateFlow()
 
     /**
+     * Each tune's number, so that a frame rate measured for one channel is not given to the next
+     * ([frameRateWatch]); whether the channel's stream said its rate, which then wins over a measured
+     * one; and the rate measured for it, 0 for none.
+     */
+    private var tuneNumber = 0
+    private var frameRateSaid = false
+    private var measuredFrameRate = 0f
+    private val frameRateWatch = FrameRateWatch()
+
+    /**
      * The player the video view shows: none until the first tune, and a new one each time healing
      * rebuilds it ([rebuildPlayer]), which the view then binds to in place of the old one.
      */
@@ -274,6 +287,10 @@ class FluxPlayerController(
         frozenRestarts = 0
         noPictureReported = false
         frozenPictureWatch?.cancel()
+        tuneNumber++
+        frameRateSaid = false
+        measuredFrameRate = 0f
+        frameRateWatch.stop()
         healRound = 0
         lastHealFailure = null
         stallStartedMs = 0L
@@ -329,6 +346,7 @@ class FluxPlayerController(
 
     /** User pressed "Try again" on the recovery prompt (REQ-REC-005). Resets the budget. */
     fun retryNow() {
+        retryJob?.cancel()
         slowRetryJob?.cancel()
         recovery.reset()
         healRound = 0
@@ -519,9 +537,11 @@ class FluxPlayerController(
         slowRetryJob?.cancel()
         frozenPictureWatch?.cancel()
         slowConnectionJob?.cancel()
+        frameRateWatch.stop()
         bundle?.player?.let {
             it.removeListener(playerListener)
             it.removeAnalyticsListener(analyticsListener)
+            it.clearVideoFrameMetadataListener(frameRateWatch)
             it.release()
         }
         stabilityJob?.cancel()
@@ -574,6 +594,7 @@ class FluxPlayerController(
         created.evenVolume.leveler.enabled = evenVolume
         created.player.addListener(playerListener)
         created.player.addAnalyticsListener(analyticsListener)
+        created.player.setVideoFrameMetadataListener(frameRateWatch)
         // A player rebuilt while a phone plays with its screen off stays sound only.
         if (soundOnly) {
             created.player.trackSelectionParameters = created.player.trackSelectionParameters.buildUpon()
@@ -593,6 +614,7 @@ class FluxPlayerController(
         val old = bundle ?: return
         old.player.removeListener(playerListener)
         old.player.removeAnalyticsListener(analyticsListener)
+        old.player.clearVideoFrameMetadataListener(frameRateWatch)
         old.player.release()
         bundle = null
         ensurePlayer()
@@ -641,6 +663,9 @@ class FluxPlayerController(
         if (!onScreen) return
         val phase = _status.value.phase
         if (currentChannel != null && (phase == PlaybackPhase.RECOVERING || phase == PlaybackPhase.FAILED)) {
+            // The quick retry already waiting goes too: left, it could fire after this try had the
+            // channel playing again, and start it over, through another round of buffering.
+            retryJob?.cancel()
             slowRetryJob?.cancel()
             recovery.reset()
             healRound = 0
@@ -1327,6 +1352,54 @@ class FluxPlayerController(
         }
     }
 
+    /**
+     * [fps] measured from the frames of tune [tune] (see [FrameRateWatch]), 0 when they kept no steady
+     * rate, which puts the TV back in its own mode. Dropped when another channel has been tuned since,
+     * or the stream said its rate after all.
+     */
+    private fun onFrameRateMeasured(tune: Int, fps: Float) {
+        if (tune != tuneNumber || frameRateSaid) return
+        measuredFrameRate = fps
+        _videoFrameRate.value = fps
+        _diagnostics.value = _diagnostics.value.copy(frameRate = fps, frameRateMeasured = fps > 0f)
+    }
+
+    /**
+     * Measures the frame rate of a channel whose stream does not say it, from the frames shown (see
+     * [FrameRateEstimator]), once per tune. Media3 reports each frame on the player's own thread, as
+     * it is about to be shown; the rate is handed to the main thread ([onFrameRateMeasured]). Once it
+     * is in, or while nothing is measured, a frame costs one read of [measuring].
+     */
+    private inner class FrameRateWatch : VideoFrameMetadataListener {
+        /** The tune being measured, 0 for none: set on the main thread, read on the player's. */
+        private val measuring = AtomicInteger(0)
+        private val estimator = FrameRateEstimator()
+        private var fedTune = 0
+
+        fun start(tune: Int) = measuring.set(tune)
+
+        fun stop() = measuring.set(0)
+
+        override fun onVideoFrameAboutToBeRendered(
+            presentationTimeUs: Long,
+            releaseTimeNs: Long,
+            format: Format,
+            mediaFormat: MediaFormat?
+        ) {
+            val tune = measuring.get()
+            if (tune == 0) return
+            // Locked: a player rebuilt mid-measure ([rebuildPlayer]) can report from two threads at once.
+            val fps = synchronized(estimator) {
+                if (tune != fedTune) {
+                    estimator.reset()
+                    fedTune = tune
+                }
+                estimator.onFrame(presentationTimeUs)
+            } ?: return
+            if (measuring.compareAndSet(tune, 0)) scope.launch { onFrameRateMeasured(tune, fps) }
+        }
+    }
+
     private val analyticsListener = object : AnalyticsListener {
         /**
          * A load of the stream (an HLS or DASH segment or playlist) that started after Android
@@ -1360,9 +1433,20 @@ class FluxPlayerController(
             decoderReuseEvaluation: DecoderReuseEvaluation?
         ) {
             val fps = if (format.frameRate > 0f) format.frameRate else 0f
-            if (fps > 0f) _videoFrameRate.value = fps
+            if (fps > 0f) {
+                frameRateSaid = true
+                frameRateWatch.stop()
+                _videoFrameRate.value = fps
+            } else if (bundle?.channelSwitch?.pending == true && !frameRateSaid) {
+                // A new channel whose stream does not say its rate (plain MPEG-TS never does) is
+                // measured from its first frames ([onFrameRateMeasured]). It used to keep the channel
+                // before's, and the TV its 50 Hz for a 24 or 30 fps picture. Until the rate is in, the
+                // one before stays: going to the TV's own mode meanwhile could switch it twice.
+                frameRateWatch.start(tuneNumber)
+            }
             _diagnostics.value = _diagnostics.value.copy(
-                frameRate = fps,
+                frameRate = if (fps > 0f) fps else measuredFrameRate,
+                frameRateMeasured = fps <= 0f && measuredFrameRate > 0f,
                 videoBitrate = if (format.bitrate != Format.NO_VALUE) format.bitrate else _diagnostics.value.videoBitrate,
                 videoCodec = format.codecs ?: format.sampleMimeType,
                 videoWidth = if (format.width != Format.NO_VALUE) format.width else _diagnostics.value.videoWidth,

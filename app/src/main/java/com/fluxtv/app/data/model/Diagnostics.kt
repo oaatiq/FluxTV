@@ -10,6 +10,8 @@ data class DiagnosticsSnapshot(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val frameRate: Float = 0f,
+    /** Whether [frameRate] was measured from the picture, the stream not saying it (FrameRateEstimator). */
+    val frameRateMeasured: Boolean = false,
     val videoBitrate: Int = 0,
     val videoCodec: String? = null,
     val audioCodec: String? = null,

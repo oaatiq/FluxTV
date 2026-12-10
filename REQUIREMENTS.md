@@ -606,8 +606,9 @@ sections) is met in this implementation.
   shifts the frame cadence to hold a live offset (`FluxPlayerController.STEADY_LIVE_SPEED`).
 - **REQ-PLAY-006 / REQ-BUF-004** — phases distinguish loading / transient / prolonged / failure in
   `FluxPlayerController`, each with its own visual (see *Visual feedback for streaming problems*).
-- **REQ-BUF-001/002** — `DefaultLoadControl` 30–60s buffer, `prioritizeTimeOverSizeThresholds`; where
-  apps get 192 MB of heap or less, the buffer is capped at a quarter of it instead.
+- **REQ-BUF-001/002** — `DefaultLoadControl` 30–60s buffer, capped at a quarter of the app's heap on
+  every device (`PlayerFactory.bufferBytes`); the cap wins over the 30 s, so a high-bitrate channel
+  gets less time ahead rather than running the app out of memory.
 - **REQ-BUF-003** — short buffering shows no message: under 1.5 s nothing at all, then only the
   moving dots, without words; only a watchdog escalates: 8 s for a stall, 15 s for a channel still
   starting, armed by every prepare. A stall whose buffer is filling up again gets further 8 s
@@ -621,13 +622,19 @@ sections) is met in this implementation.
 
 ## 14. Frame-rate adaptability
 - **REQ-FPS-001/002** — `FrameRateController` + ExoPlayer AFR (`VIDEO_CHANGE_FRAME_RATE_STRATEGY_*`).
+  A channel whose stream does not say its frame rate (Media3 reads none from plain MPEG-TS, most IPTV
+  channels) has it measured from the times of its first frames (`FrameRateEstimator`, under a second
+  at 25 fps) and matched like any other; until then the mode stays as it is. Diagnostics shows such a
+  rate as "(measured)".
 - **REQ-FPS-003/004** — only switches on fps change at equal resolution; mode de-dup; only once the
   new frame rate has held for 3 s, so zapping does not switch the TV's mode at every step. Turned
   off, the TV goes back to its own mode at once; turned on, the channel playing is matched. A mode
   matches when it is within 0.5% of 1–4× the frame rate (`RefreshRateMatch`); of equally good ones
   the mode in use is kept, else the one nearest the TV's own rate is taken (50 Hz, not 25 Hz, for
   25 fps on a 60 Hz TV).
-- **REQ-FPS-005** — all guarded; if unavailable, playback continues unchanged.
+- **REQ-FPS-005** — all guarded; if unavailable, playback continues unchanged. No frame rate (a
+  channel whose rate could not be measured, Movies and Series with nothing playing), or one no mode
+  matches, puts the TV back in its own mode rather than leave it in the one matched before.
 
 ## 15–17. Network, reliability, recovery
 - **REQ-NET-001..006** — `NetworkMonitor` classifies connectivity; auto-reconnect without restart;

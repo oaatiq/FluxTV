@@ -1547,7 +1547,7 @@ private fun DiagnosticsSection(state: UiState, vm: AppViewModel) {
                 reachability?.let { InfoRow("Reachability", it) }
                 InfoRow("Decoding", decodeLabel(d))
                 InfoRow("Resolution", if (d.videoWidth > 0) "${d.videoWidth}×${d.videoHeight}" else "—")
-                InfoRow("Frame rate", if (d.frameRate > 0f) "${d.frameRate} fps" else "—")
+                InfoRow("Frame rate", frameRateLabel(d))
                 InfoRow("Video codec", d.videoCodec ?: "—")
                 InfoRow("Audio codec", d.audioCodec ?: "—")
                 InfoRow("Video bitrate", if (d.videoBitrate > 0) "${d.videoBitrate / 1000} kbps" else "—")
@@ -1792,6 +1792,13 @@ private fun decodeLabel(d: DiagnosticsSnapshot): String {
         null -> "Unknown"
     }
     return "$kind ($name)"
+}
+
+/** "25 fps", "29.97 fps (measured)": measured when the stream does not say it (plain MPEG-TS). */
+private fun frameRateLabel(d: DiagnosticsSnapshot): String {
+    if (d.frameRate <= 0f) return "—"
+    val rate = String.format(Locale.ROOT, "%.3f", d.frameRate).trimEnd('0').trimEnd('.')
+    return if (d.frameRateMeasured) "$rate fps (measured)" else "$rate fps"
 }
 
 private fun formatMbps(bitsPerSecond: Long): String =

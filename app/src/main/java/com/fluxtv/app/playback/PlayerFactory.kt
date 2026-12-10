@@ -31,8 +31,8 @@ import okhttp3.OkHttpClient
  * Builds a reliability-tuned ExoPlayer.
  *
  * Buffering favors uninterrupted viewing over low latency (REQ-BUF-001/002): a large 30–60s buffer,
- * capped by size on low-memory boxes, with a short pre-roll (1.5 s) so channels start fast
- * (REQ-START-004).
+ * capped by size at a quarter of the app's heap ([bufferBytes]), with a short pre-roll (1.5 s) so
+ * channels start fast (REQ-START-004).
  * Adaptive track selection is on by default and can be capped by the administrator (REQ-ADP).
  * Decoder fallback is enabled so one unsupported track doesn't kill playback (REQ-PLAY-003,
  * REQ-REL-004). The sound goes through [EvenVolumeAudioProcessor], which evens out the volume between
@@ -40,7 +40,11 @@ import okhttp3.OkHttpClient
  */
 object PlayerFactory {
 
-    /** At or below this Java heap per app (ActivityManager.memoryClass), the buffer is capped by size. */
+    /**
+     * At or below this Java heap per app (ActivityManager.memoryClass), memory is short: a film's
+     * buffer keeps nothing played (VodPlayerFactory), and Movies and Series keep less of the
+     * catalogue in memory.
+     */
     const val LOW_MEMORY_HEAP_MB = 192
 
     /** How much a channel buffers again after a stall before it goes on (see the load control below). */
@@ -54,6 +58,19 @@ object PlayerFactory {
         val channelSwitch: ChannelSwitchSignal,
         val evenVolume: EvenVolumeAudioProcessor
     )
+
+    /**
+     * How much a channel's buffer may hold where apps get [heapMb] MB of Java heap, where the buffer is
+     * kept: a quarter of it, on every device. Null when the heap is not known (0): Media3's own cap
+     * then, about 140 MB.
+     *
+     * The cap wins over the 30 s the buffer otherwise keeps at least. Kept by time alone, as it used
+     * to be above 192 MB, a high-bitrate channel could fill whatever 30 s took: about 190 MB at
+     * 50 Mbit/s, more than a 256 MB heap has beside the rest of FluxTV, enough to close the app for
+     * want of memory. A quarter of a 256 MB heap still holds 30 s of anything up to about 17 Mbit/s
+     * (any HD channel); a 4K one gets less time ahead, rather than a crash.
+     */
+    internal fun bufferBytes(heapMb: Int): Int? = if (heapMb > 0) heapMb / 4 * 1024 * 1024 else null
 
     /**
      * [httpClient]: the client the playlist downloads use too (see AppContainer).
@@ -76,16 +93,10 @@ object PlayerFactory {
                 /* bufferForPlaybackAfterRebufferMs = */ BUFFER_AFTER_STALL_MS
             )
             .apply {
-                val heapMb = context.getSystemService(ActivityManager::class.java)?.memoryClass ?: 0
-                if (heapMb in 1..LOW_MEMORY_HEAP_MB) {
-                    // The buffer is held on the app's Java heap. Kept by time alone (30 s at least),
-                    // a high-bitrate or on-demand stream can fill about 100 MB, too much where apps get
-                    // 192 MB or less; there a size cap, a quarter of the heap, wins over the time.
-                    setTargetBufferBytes(heapMb / 4 * 1024 * 1024)
-                    setPrioritizeTimeOverSizeThresholds(false)
-                } else {
-                    setPrioritizeTimeOverSizeThresholds(true)
-                }
+                // The buffer is held on the app's Java heap: the size cap wins over the time.
+                bufferBytes(context.getSystemService(ActivityManager::class.java)?.memoryClass ?: 0)
+                    ?.let { setTargetBufferBytes(it) }
+                setPrioritizeTimeOverSizeThresholds(false)
             }
             .build()
 
