@@ -104,12 +104,18 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
 
         if (showRecovery) {
             val problem = state.playback.problem ?: PlaybackProblem.UNAVAILABLE
+            val wayOut = rememberNotOnWayOut(state)
             ReconnectingScreen(
                 channel = state.playback.channel ?: channel,
                 problem = problem,
-                // Healing needs nothing from the Viewer; a channel this TV cannot play at all needs
-                // another channel, the one thing worth showing.
-                actions = if (problem.healing) null else { { KeyHint("▲ ▼", "Change channel") } }
+                // Healing needs nothing from the Viewer; a channel that is not on gets its one way
+                // out on OK (MainActivity), and one this TV cannot play at all needs another
+                // channel, the one thing worth showing.
+                actions = when {
+                    problem.notOn -> { { NotOnKeys(wayOut) } }
+                    problem.healing -> null
+                    else -> { { KeyHint("▲ ▼", "Change channel") } }
+                }
             )
         }
 

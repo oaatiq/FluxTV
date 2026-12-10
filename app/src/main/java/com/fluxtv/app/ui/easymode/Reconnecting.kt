@@ -73,9 +73,13 @@ private val Backdrop = Color(0xF00A0F18)
  * on its own, OK tries again at once, ▲ ▼ change channel as always. Why it happened is in small
  * print at the bottom, with an icon, for whoever looks after the TV.
  *
- * A channel FluxTV is not trying to bring back, because this TV cannot play it at all
- * ([PlaybackProblem.healing] false), shows a crossed-out TV instead of the dots, and [actions]
- * (on a TV, the ▲ ▼ key hint) says what can be done.
+ * The moving dots mean "wait, it is coming", and are kept for what waiting does fix: no network, a
+ * connection that keeps failing. A channel the provider has said is not there for now
+ * ([PlaybackProblem.notOn]) shows its icon and says so in words instead, still, so that nobody waits
+ * in front of it for nothing, and [actions] gives the one way out (NotOnWayOut); FluxTV still checks
+ * in the background and shows the channel once it is back. A channel FluxTV is not trying to bring
+ * back, because this TV cannot play it at all ([PlaybackProblem.healing] false), shows a crossed-out
+ * TV the same way, and [actions] (on a TV, the ▲ ▼ key hint) says what can be done.
  *
  * [compact]: the small picture above the channel list on an upright phone, where the channel is
  * marked in the list below and only the dots, the word, the reason and [actions] fit. Short of the
@@ -109,7 +113,8 @@ fun ReconnectingScreen(
                         ChannelMark(channel, roomy)
                         Spacer(Modifier.height(if (roomy) 40.dp else 18.dp))
                     }
-                    if (problem.healing) {
+                    val waiting = problem.healing && !problem.notOn
+                    if (waiting) {
                         WaitingDots(
                             when {
                                 roomy -> 22.dp
@@ -127,7 +132,8 @@ fun ReconnectingScreen(
                             style = TextStyle(color = FluxOnSurface, fontSize = wordSize, textAlign = TextAlign.Center)
                         )
                     }
-                    if (compact) {
+                    // In small, the reason in words only where the middle has not said it already.
+                    if (compact && waiting) {
                         Spacer(Modifier.height(8.dp))
                         Reason(problem, compact = true)
                     }
@@ -196,10 +202,10 @@ private fun Reason(problem: PlaybackProblem, compact: Boolean) {
         ProblemIcon(problem, if (compact) 16.dp else 26.dp, FluxMuted)
         Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
         BasicText(
-            // A crossed-out TV already says the title in the middle of the screen.
+            // An icon with the title in the middle of the screen has said the title already.
             when {
                 compact -> problem.title
-                problem.healing -> "${problem.title} ${problem.hint}"
+                problem.healing && !problem.notOn -> "${problem.title} ${problem.hint}"
                 else -> problem.hint
             },
             maxLines = if (compact) 1 else 2,

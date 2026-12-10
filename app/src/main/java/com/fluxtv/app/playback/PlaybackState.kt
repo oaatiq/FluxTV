@@ -18,6 +18,9 @@ enum class PlaybackPhase { IDLE, PREPARING, PLAYING, BUFFERING, RECOVERING, FAIL
  * be playing what it buffered); [slowConnection], the channel keeps stopping to load; and
  * [pictureProblem], the sound plays but the picture does not ([PlaybackProblem.FROZEN],
  * [PlaybackProblem.SOUND_ONLY]).
+ *
+ * [notOn]: the channels (stable ids) found not on in the last few minutes ([PlaybackProblem.notOn]),
+ * which the screen of one does not offer as the way out of another.
  */
 data class PlaybackStatus(
     val phase: PlaybackPhase = PlaybackPhase.IDLE,
@@ -28,5 +31,6 @@ data class PlaybackStatus(
     val problem: PlaybackProblem? = null,
     val networkLost: Boolean = false,
     val slowConnection: Boolean = false,
-    val pictureProblem: PlaybackProblem? = null
+    val pictureProblem: PlaybackProblem? = null,
+    val notOn: Set<String> = emptySet()
 )

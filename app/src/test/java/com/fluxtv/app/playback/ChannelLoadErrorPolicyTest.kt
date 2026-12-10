@@ -52,9 +52,16 @@ class ChannelLoadErrorPolicyTest {
     }
 
     @Test
-    fun aPlainStreamThatFailedOtherwiseIsStillAskedForAgain() {
-        // A failing server (5xx) or a connection that broke: Media3's own quick retries, as before.
-        assertEquals(0L, policy.getRetryDelayMsFor(failure(503, C.DATA_TYPE_MEDIA, null)))
+    fun aPlainStreamTheProviderCannotSendNowIsNotAskedForAgainAtOnce() {
+        // 503 and the rest: the controller tries again with its own pauses, and says so within seconds.
+        for (status in listOf(500, 502, 503, 504, 512)) {
+            assertEquals("HTTP $status", C.TIME_UNSET, policy.getRetryDelayMsFor(failure(status, C.DATA_TYPE_MEDIA, null)))
+        }
+    }
+
+    @Test
+    fun aPlainStreamWithNoAnswerIsStillAskedForAgain() {
+        // A connection that failed or broke: Media3's own quick retries, as before.
         assertEquals(0L, policy.getRetryDelayMsFor(failure(null, C.DATA_TYPE_MEDIA, null)))
         assertEquals(1_000L, policy.getRetryDelayMsFor(failure(null, C.DATA_TYPE_MEDIA, null, errorCount = 2)))
     }
@@ -73,6 +80,7 @@ class ChannelLoadErrorPolicyTest {
         assertFalse(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = false, httpStatus = 404))
         assertTrue(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = true, httpStatus = 404))
         assertTrue(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = false, httpStatus = null))
-        assertTrue(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = false, httpStatus = 500))
+        assertFalse(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = false, httpStatus = 500))
+        assertTrue(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MANIFEST, hasTrackFormat = false, httpStatus = 503))
     }
 }

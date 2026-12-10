@@ -6,7 +6,10 @@ import android.os.Handler
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -26,6 +29,10 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
 import okhttp3.Call
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Builds a reliability-tuned ExoPlayer.
@@ -56,8 +63,85 @@ object PlayerFactory {
         val trackSelector: DefaultTrackSelector,
         val bandwidthMeter: DefaultBandwidthMeter,
         val channelSwitch: ChannelSwitchSignal,
-        val evenVolume: EvenVolumeAudioProcessor
+        val evenVolume: EvenVolumeAudioProcessor,
+        val received: ReceivedData,
+        val calls: ChannelCalls
     )
+
+    /**
+     * Makes a channel's requests to the provider, through [client], and closes those of a load that
+     * has been replaced ([closeOlder]). Media3 lets go of a replaced load by marking it cancelled,
+     * which a request waiting on a provider that sends nothing only notices once its read times out,
+     * 30 s later. Until then the provider counts the connection as a TV still watching: on a
+     * subscription allowed one connection at a time, the next try at a channel that had gone silent
+     * was refused (HTTP 403, 458 or 509), and the channel could not come back for those 30 s.
+     * Closing the request ends the connection at once.
+     */
+    class ChannelCalls(private val client: () -> OkHttpClient) : Call.Factory {
+        private val made = ArrayList<Pair<Int, WeakReference<Call>>>()
+        private var load = 0
+
+        override fun newCall(request: Request): Call {
+            val call = client().newCall(request)
+            synchronized(made) {
+                made.removeAll { it.second.get() == null }
+                made.add(load to WeakReference(call))
+            }
+            return call
+        }
+
+        /** The requests made from now on are a new load's; its number, for [closeOlder]. */
+        fun nextLoad(): Int = synchronized(made) { ++load }
+
+        /**
+         * Closes the requests of the loads before [load]. Called once the player has been handed what
+         * replaces them, so that it has let go of them before their reads fail.
+         */
+        fun closeOlder(load: Int) {
+            val older = ArrayList<Call>()
+            synchronized(made) {
+                val each = made.iterator()
+                while (each.hasNext()) {
+                    val (number, call) = each.next()
+                    if (number < load) {
+                        call.get()?.let(older::add)
+                        each.remove()
+                    }
+                }
+            }
+            older.forEach { it.cancel() }
+        }
+
+        /** Closes every request made so far, once the player has stopped or been released. */
+        fun closeAll() = closeOlder(nextLoad())
+    }
+
+    /**
+     * What has come in from the provider: how many times it answered a request for the channel
+     * ([opened], counted once its HTTP headers say yes; an error status is not counted) and the bytes
+     * after those answers ([bytes]). The controller compares them over a channel's first seconds to
+     * tell a provider that answers and then sends nothing from one that sends slowly
+     * (FluxPlayerController.startNoDataWatch). Counted on Media3's loading threads.
+     */
+    class ReceivedData : TransferListener {
+        private val answers = AtomicInteger()
+        private val received = AtomicLong()
+
+        val opened: Int get() = answers.get()
+        val bytes: Long get() = received.get()
+
+        override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+
+        override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {
+            if (isNetwork) answers.incrementAndGet()
+        }
+
+        override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+            if (isNetwork) received.addAndGet(bytesTransferred.toLong())
+        }
+
+        override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+    }
 
     /**
      * How much a channel's buffer may hold where apps get [heapMb] MB of Java heap, where the buffer is
@@ -114,12 +198,15 @@ object PlayerFactory {
         // provider, and its timeouts (15 s to connect, 30 s between reads). Redirects between http and
         // https are followed, as before. The client is asked for at the first request, which Media3
         // makes on its loading thread, so a first tune does not build it on the main thread.
-        val httpDataSourceFactory = OkHttpDataSource.Factory(Call.Factory { httpClient().newCall(it) })
+        val received = ReceivedData()
+        val calls = ChannelCalls(httpClient)
+        val httpDataSourceFactory = OkHttpDataSource.Factory(calls)
             .setUserAgent(DEFAULT_USER_AGENT)
+            .setTransferListener(received)
 
         val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
-        // A plain stream the provider does not have or refuses is not asked for again at once by
-        // Media3: the controller's retries, with their pauses, are the only ones (ChannelLoadErrorPolicy).
+        // A plain stream the provider answers with an error is not asked for again at once by Media3:
+        // the controller's retries, with their pauses, are the only ones (ChannelLoadErrorPolicy).
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
             .setLoadErrorHandlingPolicy(ChannelLoadErrorPolicy())
 
@@ -149,7 +236,7 @@ object PlayerFactory {
                 setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ true)
             }
 
-        return Bundle(player, httpDataSourceFactory, trackSelector, bandwidthMeter, channelSwitch, evenVolume)
+        return Bundle(player, httpDataSourceFactory, trackSelector, bandwidthMeter, channelSwitch, evenVolume, received, calls)
     }
 }
 

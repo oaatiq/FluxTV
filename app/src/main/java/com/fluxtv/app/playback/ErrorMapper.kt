@@ -15,12 +15,23 @@ enum class ErrorKind { NETWORK, SOURCE, DECODER, DRM, NO_NETWORK, UNKNOWN }
  * unavailable." [healing]: FluxTV goes on trying to bring the channel back in the background; false
  * for what no retry helps: a channel this TV cannot play at all, or only the sound of.
  *
+ * [notOn]: the provider has said the channel is not there for now (an error status, or an answer
+ * with nothing after it), so waiting a few seconds more does not bring it. The screen says so,
+ * still, with no moving dots, and offers the way to another channel (NotOnWayOut); FluxTV goes on
+ * checking in the background and shows the channel once it is back. The moving dots are kept for
+ * what waiting does fix: a connection that fails or no network.
+ *
  * The last three are about a channel that does play, but not fully: they are said in the middle of
  * the picture while they last, never on the recovery screen.
  *
  * Their words call the device by [thisDevice] ("this TV", "this phone"), known before anything plays.
  */
-enum class PlaybackProblem(val title: String, val hint: String, val healing: Boolean = true) {
+enum class PlaybackProblem(
+    val title: String,
+    val hint: String,
+    val healing: Boolean = true,
+    val notOn: Boolean = false
+) {
     NO_NETWORK(
         "No network connection.",
         "Check this $thisDevice's internet connection. The channel comes back on its own when it returns."
@@ -35,11 +46,13 @@ enum class PlaybackProblem(val title: String, val hint: String, val healing: Boo
     ),
     GONE(
         "The provider does not have this channel.",
-        "It may have moved, or been removed from the playlist."
+        "It may have moved, or been removed from the playlist. ${AppName} keeps checking.",
+        notOn = true
     ),
     UNAVAILABLE(
-        "This channel is temporarily unavailable.",
-        "The provider is not sending it right now. ${AppName} keeps trying."
+        "This channel is not on right now.",
+        "The provider is not sending it. ${AppName} keeps checking, and shows it as soon as it is back.",
+        notOn = true
     ),
     CANNOT_PLAY(
         "This $thisDevice can't play this channel.",
@@ -69,7 +82,8 @@ enum class PlaybackProblem(val title: String, val hint: String, val healing: Boo
 /**
  * [recoverable]: retried at once, a few times (RecoveryPolicy). [keepTrying]: once those retries are
  * used up, or for an error not retried at once, worth trying again in the background, a round at a
- * time, until the channel plays: the cause may go away by itself.
+ * time, until the channel plays: the cause may go away by itself. [answered]: the provider answered
+ * with an HTTP status, which a few seconds seldom change (RecoveryPolicy.canRetry).
  */
 data class MappedError(
     val kind: ErrorKind,
@@ -77,7 +91,8 @@ data class MappedError(
     val recoverable: Boolean,
     val technical: String,
     val problem: PlaybackProblem,
-    val keepTrying: Boolean = recoverable
+    val keepTrying: Boolean = recoverable,
+    val answered: Boolean = false
 )
 
 /**
@@ -87,7 +102,7 @@ data class MappedError(
 object ErrorMapper {
 
     const val CONNECTION_INTERRUPTED = "Connection interrupted. Trying again…"
-    const val CHANNEL_UNAVAILABLE = "Channel temporarily unavailable."
+    const val CHANNEL_UNAVAILABLE = "The channel is not coming through. Trying again…"
     const val CANNOT_PLAY = "Unable to play this channel."
     const val NO_NETWORK = "No network connection."
 
@@ -132,7 +147,7 @@ object ErrorMapper {
                     in GONE_STATUSES -> PlaybackProblem.GONE
                     else -> PlaybackProblem.UNAVAILABLE
                 }
-                MappedError(ErrorKind.SOURCE, CHANNEL_UNAVAILABLE, recoverable = true, technical, problem)
+                MappedError(ErrorKind.SOURCE, CHANNEL_UNAVAILABLE, recoverable = true, technical, problem, answered = true)
             }
 
             PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,

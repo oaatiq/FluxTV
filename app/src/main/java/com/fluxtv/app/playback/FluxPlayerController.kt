@@ -133,6 +133,17 @@ class FluxPlayerController(
 
     private var retryJob: Job? = null
     private var bufferingWatchdog: Job? = null
+    private var noDataWatch: Job? = null
+
+    /** Whether this start of the channel has already had its one more try for a silent provider. */
+    private var silentTries = 0
+
+    /**
+     * Channels found not on ([PlaybackProblem.notOn]), by stable id, with when: kept for
+     * [NOT_ON_MEMORY_MS] so that the screen of one never offers another as the way out
+     * ([PlaybackStatus.notOn]); a channel that plays is taken off at once.
+     */
+    private val notOnSince = HashMap<String, Long>()
     private var slowRetryJob: Job? = null
     private var stabilityJob: Job? = null
     private var frozenPictureWatch: Job? = null
@@ -279,6 +290,7 @@ class FluxPlayerController(
         val p = bundle!!.player
         retryJob?.cancel()
         bufferingWatchdog?.cancel()
+        noDataWatch?.cancel()
         slowRetryJob?.cancel()
         currentChannel = channel
         onScreen = true
@@ -286,6 +298,7 @@ class FluxPlayerController(
         _playingWithScreenOff.value = false
         setSoundOnly(p, false)
         recovery.reset()
+        silentTries = 0
         decoderRetried = false
         loadAsHls = firstTryAsHls(channel.url)
         hlsTried = loadAsHls
@@ -332,7 +345,10 @@ class FluxPlayerController(
         logEvent("startup", "Preparing ${channel.name} (${channel.url})")
 
         bundle!!.channelSwitch.pending = true
-        if (load(p, channel)) startBufferingWatchdog(START_TIMEOUT_MS)
+        if (load(p, channel)) {
+            startBufferingWatchdog(START_TIMEOUT_MS)
+            startNoDataWatch()
+        }
     }
 
     /**
@@ -355,6 +371,7 @@ class FluxPlayerController(
         retryJob?.cancel()
         slowRetryJob?.cancel()
         recovery.reset()
+        silentTries = 0
         healRound = 0
         lastHealFailure = null
         decoderRetried = false
@@ -377,6 +394,7 @@ class FluxPlayerController(
         val channel = currentChannel ?: return
         if (_status.value.phase != PlaybackPhase.PLAYING && _status.value.phase != PlaybackPhase.BUFFERING) return
         bufferingWatchdog?.cancel()
+        noDataWatch?.cancel()
         pausedAtMs = SystemClock.elapsedRealtime()
         p.pause()
         // After the pause, whose listener counts every pause as not Android's.
@@ -419,6 +437,12 @@ class FluxPlayerController(
         // A stall the watchdog let pass while FluxTV was off screen gets its turn now.
         if (p.playbackState == Player.STATE_BUFFERING && bufferingWatchdog?.isActive != true) {
             startBufferingWatchdog()
+        }
+        // And a start that has had no picture yet, its look at what the provider sends (which a
+        // moment off screen, such as Android's own notice over the picture, had ended), counted
+        // afresh from now.
+        if (p.playbackState == Player.STATE_BUFFERING && prepareStartMs > 0L && noDataWatch?.isActive != true) {
+            startNoDataWatch()
         }
     }
 
@@ -486,11 +510,13 @@ class FluxPlayerController(
         val p = bundle?.player ?: return false
         retryJob?.cancel()
         bufferingWatchdog?.cancel()
+        noDataWatch?.cancel()
         slowRetryJob?.cancel()
         stabilityJob?.cancel()
         frozenPictureWatch?.cancel()
         stallStartedMs = 0L
         p.stop()
+        bundle?.calls?.closeAll()
         setSoundOnly(p, false)
         return true
     }
@@ -540,6 +566,7 @@ class FluxPlayerController(
         soundOnly = false
         retryJob?.cancel()
         bufferingWatchdog?.cancel()
+        noDataWatch?.cancel()
         slowRetryJob?.cancel()
         frozenPictureWatch?.cancel()
         slowConnectionJob?.cancel()
@@ -550,6 +577,7 @@ class FluxPlayerController(
             it.clearVideoFrameMetadataListener(frameRateWatch)
             it.release()
         }
+        bundle?.calls?.closeAll()
         stabilityJob?.cancel()
         bundle = null
         _activePlayer.value = null
@@ -567,6 +595,7 @@ class FluxPlayerController(
     fun showWaitingForPicture(channel: Channel) {
         retryJob?.cancel()
         bufferingWatchdog?.cancel()
+        noDataWatch?.cancel()
         slowRetryJob?.cancel()
         frozenPictureWatch?.cancel()
         _pausedBySystem.value = false
@@ -622,6 +651,7 @@ class FluxPlayerController(
         old.player.removeAnalyticsListener(analyticsListener)
         old.player.clearVideoFrameMetadataListener(frameRateWatch)
         old.player.release()
+        old.calls.closeAll()
         bundle = null
         ensurePlayer()
     }
@@ -688,7 +718,10 @@ class FluxPlayerController(
         recoveryCount++
         prepareStartMs = SystemClock.elapsedRealtime()
         if (reason != null) logEvent("recovery", "Recovery attempt ${recovery.attempt} for ${channel.name}: $reason")
-        if (load(p, channel)) startBufferingWatchdog(START_TIMEOUT_MS)
+        if (load(p, channel)) {
+            startBufferingWatchdog(START_TIMEOUT_MS)
+            startNoDataWatch()
+        }
     }
 
     /**
@@ -703,6 +736,8 @@ class FluxPlayerController(
             setUserAgent(request.userAgent)
             setDefaultRequestProperties(request.headers)
         }
+        val calls = bundle?.calls
+        val thisLoad = calls?.nextLoad()
         p.setMediaItem(
             MediaItem.Builder()
                 .setUri(request.address)
@@ -711,6 +746,9 @@ class FluxPlayerController(
                 .build()
         )
         p.prepare()
+        // The load this one replaces lets go of the provider now, not when a silent read times out
+        // (PlayerFactory.ChannelCalls).
+        if (thisLoad != null) calls?.closeOlder(thisLoad)
         // A retry while FluxTV is off screen reconnects, and only plays once FluxTV is back. One
         // while Android has the channel paused (headphones unplugged, another app's sound) stays
         // paused: it used to start the sound again, out of the phone's speaker or over that app.
@@ -728,6 +766,7 @@ class FluxPlayerController(
     private fun cannotPlay(reason: String) {
         retryJob?.cancel()
         bufferingWatchdog?.cancel()
+        noDataWatch?.cancel()
         slowRetryJob?.cancel()
         stabilityJob?.cancel()
         frozenPictureWatch?.cancel()
@@ -812,15 +851,22 @@ class FluxPlayerController(
         error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
             error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
 
-    /** [problem]: why, for the recovery prompt's heading if this was the last retry. */
-    private fun scheduleRetry(message: String, reason: String, problem: PlaybackProblem) {
-        if (!recovery.canRetry(problem)) {
+    /**
+     * [problem]: why, for the recovery prompt's heading if this was the last retry. [answered]: the
+     * provider said so with an HTTP status, which gets fewer quick retries (RecoveryPolicy.canRetry).
+     */
+    private fun scheduleRetry(message: String, reason: String, problem: PlaybackProblem, answered: Boolean = false) {
+        if (!recovery.canRetry(problem, answered)) {
             failAndKeepTrying(message, reason, problem)
             return
         }
         val delayMs = recovery.nextDelayMs()
-        // The problem goes with the message, for its icon: why, recognisable without reading.
-        updateStatus(PlaybackPhase.RECOVERING, message, prompt = false, attempt = recovery.attempt, problem = problem)
+        // The problem goes with the message, for its icon: why, recognisable without reading. A
+        // provider's answer gets its few seconds of quick retries with the dots alone, or with what
+        // is said already: what follows is the picture or the screen saying the channel is not on,
+        // and a message in between would only change again a moment later.
+        val shown = if (answered && problem.notOn && _status.value.userMessage == null) null else message
+        updateStatus(PlaybackPhase.RECOVERING, shown, prompt = false, attempt = recovery.attempt, problem = problem)
         retryJob?.cancel()
         retryJob = scope.launch {
             delay(delayMs)
@@ -836,7 +882,10 @@ class FluxPlayerController(
      */
     private fun failAndKeepTrying(message: String, reason: String, problem: PlaybackProblem) {
         updateStatus(PlaybackPhase.FAILED, message, prompt = true, problem = problem)
+        if (problem.notOn) markNotOn(currentChannel, notOn = true)
         when {
+            healRound == 0 && problem.notOn ->
+                logEvent("error", "${currentChannel?.name} is not on: $reason. Checking again every ${HEAL_ROUND_MS / 1000} s")
             healRound == 0 -> logEvent("error", "Recovery exhausted for ${currentChannel?.name}: $reason")
             reason != lastHealFailure ->
                 logEvent("error", "Still not playing ${currentChannel?.name} after $healRound background tries: $reason")
@@ -897,6 +946,63 @@ class FluxPlayerController(
     /** Recorded by the app once the reload [playlistReloadWanted] asked for has finished. */
     fun logPlaylistReload(result: String) {
         logEvent("recovery", result)
+    }
+
+    /**
+     * A provider that answers for a channel and then sends nothing: many IPTV panels do that for a
+     * channel whose source is down, and keep the connection open. Such a channel used to show the
+     * moving dots for 15 s, then be retried six times, each with as long a wait: about two and a
+     * half minutes of "wait" before the screen said anything else.
+     *
+     * Armed by every start of a channel. If, [NO_DATA_MS] later, the channel is still not playing,
+     * the provider has answered and next to nothing has come since ([FirstSeconds]), the channel is
+     * started once more on a new connection: a panel starting a channel's source for its first
+     * viewer can be slow. If that one brings nothing either in [NO_DATA_AGAIN_MS], the screen says
+     * the channel is not on ([PlaybackProblem.UNAVAILABLE]), about 14 s after the tune, and FluxTV
+     * keeps checking in the background, as for any failure, a round of [NO_DATA_AGAIN_MS] at a time.
+     * A provider that sends, if slowly, is waited for as before: the channel is on its way. One that
+     * has not answered at all is left to the connection's own timeouts and to the watchdog
+     * ([startBufferingWatchdog]): that is a connection failing, not the provider saying no.
+     */
+    private fun startNoDataWatch() {
+        noDataWatch?.cancel()
+        val b = bundle ?: return
+        val answers = b.received.opened
+        val bytes = b.received.bytes
+        val windowMs = if (silentTries == 0 && healRound == 0) NO_DATA_MS else NO_DATA_AGAIN_MS
+        noDataWatch = scope.launch {
+            delay(windowMs)
+            if (bundle !== b || !onScreen || b.player.playbackState != Player.STATE_BUFFERING) return@launch
+            val seen = FirstSeconds.of(answers = b.received.opened - answers, bytes = b.received.bytes - bytes)
+            if (seen != FirstSeconds.SILENT) return@launch
+            val reason = "the provider answered but sent nothing in ${windowMs / 1000} s"
+            bufferingWatchdog?.cancel()
+            if (healRound == 0 && silentTries == 0) {
+                silentTries = 1
+                logEvent("recovery", "${currentChannel?.name}: $reason; trying once more on a new connection")
+                reprepareCurrent(reason = null)
+            } else {
+                retryJob?.cancel()
+                // The connection held open for nothing is let go: a provider that counts this
+                // subscription's connections would count it as a TV watching.
+                b.player.stop()
+                b.calls.closeAll()
+                failAndKeepTrying(ErrorMapper.CHANNEL_UNAVAILABLE, reason, PlaybackProblem.UNAVAILABLE)
+            }
+        }
+    }
+
+    /** Marks [channel] not on, or on again, in what the screen is told ([PlaybackStatus.notOn]). */
+    private fun markNotOn(channel: Channel?, notOn: Boolean) {
+        val id = channel?.stableId ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (notOn) {
+            notOnSince[id] = now
+        } else if (notOnSince.remove(id) == null) {
+            return
+        }
+        notOnSince.values.removeAll { now - it > NOT_ON_MEMORY_MS }
+        _status.value = _status.value.copy(notOn = notOnSince.keys.toSet())
     }
 
     /**
@@ -1280,6 +1386,10 @@ class FluxPlayerController(
                 Player.STATE_READY -> {
                     bundle?.channelSwitch?.pending = false
                     bufferingWatchdog?.cancel()
+                    noDataWatch?.cancel()
+                    silentTries = 0
+                    markNotOn(currentChannel, notOn = false)
+        noDataWatch?.cancel()
                     slowRetryJob?.cancel()
                     if (stallStartedMs > 0L) {
                         if (SystemClock.elapsedRealtime() - stallStartedMs >= NOTICEABLE_STALL_MS) noteStall()
@@ -1329,6 +1439,8 @@ class FluxPlayerController(
 
         override fun onPlayerError(error: PlaybackException) {
             bufferingWatchdog?.cancel()
+            noDataWatch?.cancel()
+        noDataWatch?.cancel()
             stabilityJob?.cancel()
             stallStartedMs = 0L // an error is not a stall: it is said as itself
             if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && rejoinLive()) return
@@ -1340,7 +1452,7 @@ class FluxPlayerController(
             // A background round that fails as the last one did is not written again (see failAndKeepTrying).
             if (healRound == 0 || mapped.technical != lastHealFailure) logEvent("error", mapped.technical)
             when {
-                mapped.recoverable -> scheduleRetry(mapped.userMessage, mapped.technical, mapped.problem)
+                mapped.recoverable -> scheduleRetry(mapped.userMessage, mapped.technical, mapped.problem, mapped.answered)
                 mapped.kind == ErrorKind.DECODER && !decoderRetried -> retryDecoderOnce()
                 mapped.keepTrying -> failAndKeepTrying(mapped.userMessage, mapped.technical, mapped.problem)
                 else -> updateStatus(PlaybackPhase.FAILED, mapped.userMessage, prompt = true, problem = mapped.problem)
@@ -1592,6 +1704,18 @@ class FluxPlayerController(
 
         /** The pause between background healing rounds, see [scheduleHealRound]. */
         const val HEAL_ROUND_MS = 30_000L
+
+        /**
+         * How long a channel's start may bring nothing from a provider that answered before it is
+         * started once more ([NO_DATA_MS]), and the once more, or a background round, before the
+         * screen says it is not on ([NO_DATA_AGAIN_MS]); see [startNoDataWatch]. The channels of a
+         * working provider show their picture in about a second, the slowest seen in 4 s.
+         */
+        const val NO_DATA_MS = 6_000L
+        const val NO_DATA_AGAIN_MS = 8_000L
+
+        /** How long a channel found not on is kept from being offered as the way out of another. */
+        const val NOT_ON_MEMORY_MS = 10 * 60_000L
 
         /** How long a healing round waits for the video view to take the new player. */
         const val SURFACE_WAIT_MS = 2_000L

@@ -25,6 +25,7 @@ import com.fluxtv.app.ui.AppMode
 import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.EasyOverlay
 import com.fluxtv.app.ui.easymode.TvTextEntry
+import com.fluxtv.app.ui.easymode.notOnWayOut
 import com.fluxtv.app.ui.FluxApp
 import com.fluxtv.app.ui.components.HeldArrowGate
 import kotlinx.coroutines.Dispatchers
@@ -448,7 +449,12 @@ class MainActivity : ComponentActivity() {
                                 // On letting go, not as the time is reached: Settings would get the
                                 // rest of the hold, its repeats pressing whatever has the focus there.
                                 held >= AppViewModel.HOLD_FOR_SETTINGS_MS -> viewModel.requestAdmin()
-                                state.playback.showRecoveryPrompt -> viewModel.retryCurrent()
+                                // A channel that is not on: OK takes the way out the screen shows
+                                // (NotOnKeys), with none, tries again.
+                                state.playback.showRecoveryPrompt -> {
+                                    val wayOut = state.notOnWayOut()
+                                    if (wayOut != null) viewModel.selectChannel(wayOut.channel) else viewModel.retryCurrent()
+                                }
                                 // Paused for another app's sound: the screen shows OK as "Play".
                                 viewModel.controller.pausedBySystem.value && state.currentChannel != null ->
                                     viewModel.resumePlayback()

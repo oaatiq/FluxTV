@@ -587,11 +587,14 @@ fun TouchEasyModeScreen(
 
                     val problem = state.playback.problem ?: PlaybackProblem.UNAVAILABLE
                     val listOpen = state.overlay != EasyOverlay.NONE
+                    val wayOut = rememberNotOnWayOut(state)
                     when {
-                        recovery && portrait -> CompactRecovery(problem, onRetry = vm::retryCurrent)
+                        recovery && portrait -> CompactRecovery(problem, wayOut, onWayOut = select, onRetry = vm::retryCurrent)
                         recovery && !listOpen -> RecoveryCard(
                             channel = state.playback.channel ?: channel,
                             problem = problem,
+                            wayOut = wayOut,
+                            onWayOut = select,
                             onRetry = vm::retryCurrent,
                             onPrevious = vm::channelDown,
                             onNext = vm::channelUp,
@@ -2361,15 +2364,43 @@ private fun LandscapeControls(
 
 /**
  * Upright, when the channel could not be brought back: the reconnecting screen in small, and Try
- * again. The channel is marked in the list right below, which is also where another is chosen.
+ * again. The channel is marked in the list right below, which is also where another is chosen. A
+ * channel that is not on offers its way out first ([NotOnWayOut]).
  */
 @Composable
-private fun CompactRecovery(problem: PlaybackProblem, onRetry: () -> Unit) {
+private fun CompactRecovery(
+    problem: PlaybackProblem,
+    wayOut: NotOnWayOut?,
+    onWayOut: (Channel) -> Unit,
+    onRetry: () -> Unit
+) {
     ReconnectingScreen(
         channel = null,
         problem = problem,
         compact = true,
-        actions = { PillButton("Try again", Icons.Filled.Refresh, primary = true, onClick = onRetry) }
+        actions = {
+            if (wayOut != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WayOutButton(wayOut, onWayOut)
+                    PillButton("Try again", Icons.Filled.Refresh, onClick = onRetry)
+                }
+            } else {
+                PillButton("Try again", Icons.Filled.Refresh, primary = true, onClick = onRetry)
+            }
+        }
+    )
+}
+
+/** The way out of a channel that is not on, as a button: "Watch" or "Back to", the channel under it. */
+@Composable
+private fun WayOutButton(wayOut: NotOnWayOut, onWayOut: (Channel) -> Unit) {
+    val name = rememberShownName(wayOut.channel.name, wayOut.channel.group).text
+    PillButton(
+        wayOut.verb,
+        if (wayOut.kind == NotOnWayOut.Kind.BACK) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.Filled.PlayArrow,
+        primary = true,
+        details = listOf("${wayOut.channel.number} · ${isolatedText(name)}", isolatedText(name)),
+        onClick = { onWayOut(wayOut.channel) }
     )
 }
 
@@ -2381,6 +2412,8 @@ private fun CompactRecovery(problem: PlaybackProblem, onRetry: () -> Unit) {
 private fun RecoveryCard(
     channel: Channel?,
     problem: PlaybackProblem,
+    wayOut: NotOnWayOut?,
+    onWayOut: (Channel) -> Unit,
     onRetry: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -2390,10 +2423,16 @@ private fun RecoveryCard(
         channel = channel,
         problem = problem,
         actions = {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                PillButton("Try again", Icons.Filled.Refresh, primary = true, onClick = onRetry)
-                PillButton("Previous", Icons.AutoMirrored.Filled.KeyboardArrowLeft, onClick = onPrevious)
-                PillButton("Next", Icons.AutoMirrored.Filled.KeyboardArrowRight, iconAtEnd = true, onClick = onNext)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (wayOut != null) {
+                    // A channel that is not on: its one way out first, and fewer buttons beside it.
+                    WayOutButton(wayOut, onWayOut)
+                    PillButton("Try again", Icons.Filled.Refresh, onClick = onRetry)
+                } else {
+                    PillButton("Try again", Icons.Filled.Refresh, primary = true, onClick = onRetry)
+                    PillButton("Previous", Icons.AutoMirrored.Filled.KeyboardArrowLeft, onClick = onPrevious)
+                    PillButton("Next", Icons.AutoMirrored.Filled.KeyboardArrowRight, iconAtEnd = true, onClick = onNext)
+                }
                 PillButton("Channels", Icons.AutoMirrored.Filled.List, onClick = onChannels)
             }
         }

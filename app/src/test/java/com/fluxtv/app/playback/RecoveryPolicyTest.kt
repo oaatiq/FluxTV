@@ -7,11 +7,11 @@ import org.junit.Test
 
 class RecoveryPolicyTest {
 
-    /** The quick retries [problem] gets, and their pauses. */
-    private fun pauses(problem: PlaybackProblem): List<Long> {
+    /** The quick retries [problem] gets, and their pauses; [answered]: said with an HTTP status. */
+    private fun pauses(problem: PlaybackProblem, answered: Boolean = false): List<Long> {
         val policy = RecoveryPolicy()
         val out = ArrayList<Long>()
-        while (policy.canRetry(problem)) out.add(policy.nextDelayMs())
+        while (policy.canRetry(problem, answered)) out.add(policy.nextDelayMs())
         return out
     }
 
@@ -26,6 +26,19 @@ class RecoveryPolicyTest {
     @Test
     fun aChannelTheProviderDoesNotHaveGetsTwo() {
         assertEquals(listOf(1_000L, 2_000L), pauses(PlaybackProblem.GONE))
+    }
+
+    @Test
+    fun aChannelTheProviderCannotSendNowGetsTwo() {
+        // HTTP 503 and the like: the screen says the channel is not on about 3 s after the tune.
+        assertEquals(listOf(1_000L, 2_000L), pauses(PlaybackProblem.UNAVAILABLE, answered = true))
+    }
+
+    @Test
+    fun aRefusalKeepsAllSix() {
+        // Another TV on the same subscription may only be letting go of its connection.
+        assertEquals(6, pauses(PlaybackProblem.REFUSED, answered = true).size)
+        assertEquals(6, pauses(PlaybackProblem.CONNECTION, answered = true).size)
     }
 
     @Test

@@ -505,7 +505,9 @@ sections) is met in this implementation.
   (`StreamNotice.Busy`); shorter ones show nothing, so zapping and a good line stay clean. The
   watchdog still restarts the channel after 15 s (start) or 8 s (stall).
 - **Retrying** — the message of §20 with the icon of its cause (`StreamNotice.Retrying`;
-  `PlaybackStatus.problem` is now set while retrying, not only on the prompt).
+  `PlaybackStatus.problem` is now set while retrying, not only on the prompt). The few seconds of
+  quick retries after a provider's error status show the dots alone: what follows is the picture or
+  the screen saying the channel is not on, and a message in between would change again at once.
 - **No network** — `FluxPlayerController.watchNetwork`: Android reporting no network for 3 s shows
   *No network connection* (crossed-out Wi-Fi) at the top right while the channel may still play from
   its buffer, so the Viewer knows why before the picture stops, and in the channel list's header and
@@ -686,18 +688,44 @@ sections) is met in this implementation.
 - **REQ-REC-001..005** — Detect→Recover→Inform; bounded backoff; success returns silently; once
   exhausted, a calm *Reconnecting…* screen made to be understood without reading
   (`ReconnectingScreen`): the channel's logo and number, slowly moving dots, one word, and nothing
-  to choose (OK still tries at once, ▲ ▼ still change channel). Why is in small print at the bottom
+  to choose (OK still tries at once, ▲ ▼ still change channel). The moving dots mean "wait, it is
+  coming" and are kept for what waiting fixes (no network, a connection that keeps failing).
+- **A channel that is not on** (`PlaybackProblem.notOn`: the provider answered with an error status
+  such as 503, or 404/410, or answered and then sent nothing) — said within seconds rather than after
+  minutes of dots, so that an elderly Viewer does not wait in front of a channel that is not coming:
+  the same screen, still, with the "i" (or magnifier) icon and *This channel is not on right now.*
+  (*The provider does not have this channel.* for 404/410), and one way out on OK, in words with the
+  channel's number and name (`NotOnWayOut`, `NotOnKeys`): *Watch 882 · Arrabiaa HD*, the same
+  channel in another version (`ChannelVersions`: same name and provider label once quality words
+  such as FHD, HD, SD, 4K, HEVC, ᶠᴴᴰ or Backup are left out; its own category first, then the
+  nearest number), or else *Back to 892 · Medi 1 TV*, the channel watched before; with neither, OK
+  tries again. A channel found not on in the last 10 min is never offered as a way out
+  (`PlaybackStatus.notOn`). ▲ ▼ change channel as always; nothing changes channel by itself. The
+  small print says FluxTV keeps checking: one request every 30 s, and the picture comes back on its
+  own. A phone shows the way out as the first button (*Watch* or *Back to*, the channel under it).
+  An error status gets two quick retries, 1 s and 2 s apart (`RecoveryPolicy`, `answered`), so the
+  screen says it about 3 s after the tune, after three requests; it used to take about 80 s and 28
+  requests for a 503 (Media3's own four requests per try, now one: `ChannelLoadErrorPolicy`). A
+  provider that answers and sends next to nothing (under 4 KB, `FirstSeconds`) for 6 s gets one more
+  try on a new connection, which a panel starting a channel's source for its first viewer may need,
+  and after 8 s more of nothing the screen says the channel is not on, about 14 s after the tune
+  (`FluxPlayerController.startNoDataWatch`, counting what arrives with `PlayerFactory.ReceivedData`);
+  it used to be about 2.5 min of dots. The connection held open for nothing is closed. A provider
+  that sends slowly is waited for as before, and one that does not answer at all is left to the
+  connection's timeouts and the watchdog. A refusal (401/403/458…) keeps its six quick retries:
+  another TV on the subscription may only be letting go of its connection. Why is in small print at the bottom
   with an icon (`PlaybackProblem`): no network (Wi-Fi crossed out), a connection that keeps failing
   (faint Wi-Fi), the provider refusing the channel (padlock; HTTP 401/402/403/429/458/509, such as
   another TV on the same subscription), the provider not having it (magnifier; 404/410), a decoder
-  that failed (TV), or else temporarily unavailable ("i"). A channel this TV cannot play at all
+  that failed (TV), or else not on right now ("i"). A channel this TV cannot play at all
   shows a crossed-out TV and "▲ ▼ Change channel" instead of the dots, as nothing will bring it
   back. The quick retries before it show the same dots beside their message: six, over about 45 s,
-  or two, over about 3 s, for a channel the provider does not have (404/410), which a few seconds
-  do not bring back (`RecoveryPolicy`). Each one is a single request: Media3 does not ask again by
-  itself for a plain stream the provider does not have or refuses (`ChannelLoadErrorPolicy`), which
-  made each quick retry four requests, 24 for one missing channel in under a minute, and can get an
-  account blocked by a provider that counts connections. Behind the
+  or two, over about 3 s, for a channel the provider answered with an error status other than a
+  refusal (404/410, 503…), which a few seconds do not bring back (`RecoveryPolicy`). Each one is a
+  single request: Media3 does not ask again by itself for a plain stream the provider answered
+  with an error status (`ChannelLoadErrorPolicy`), which made each quick retry four requests, 24 for
+  one missing channel in under a minute, and can get an account blocked by a provider that counts
+  connections. Behind the
   screen FluxTV keeps healing on its own, one try every 30 s for as long as the channel is on
   screen (`scheduleHealRound`): each try builds a new player and opens new connections, whatever
   Android says about the network (an HTTP answer counts as proof the network works); a channel that
