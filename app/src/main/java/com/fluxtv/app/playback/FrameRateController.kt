@@ -10,8 +10,11 @@ import kotlin.math.abs
  *
  * Only switches when a genuinely better matching mode exists at the *same resolution*, so resolution
  * changes alone never trigger a mode switch (REQ-FPS-004) and unnecessary switches are avoided
- * (REQ-FPS-003). If no good match exists, it does nothing and playback continues (REQ-FPS-005).
- * Which mode is a match, and which of several is best, is [RefreshRateMatch]'s choice.
+ * (REQ-FPS-003). Which mode is a match, and which of several is best, is [RefreshRateMatch]'s choice.
+ * No frame rate (0: nothing plays, or a channel's could not be measured, see FrameRateEstimator), or
+ * one no mode matches, puts the TV back in its own mode, if FluxTV had changed it: the mode matched
+ * before (50 Hz for 25 fps) used to stay, and a 24 or 30 fps channel after it played unevenly.
+ * Playback goes on whatever happens here (REQ-FPS-005).
  */
 class FrameRateController(private val activity: Activity) {
 
@@ -22,7 +25,11 @@ class FrameRateController(private val activity: Activity) {
 
     fun apply(frameRate: Float) {
         try {
-            if (frameRate <= 0f || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+            if (frameRate <= 0f) {
+                backToOwnMode()
+                return
+            }
             val display = currentDisplay() ?: return
             val current = display.mode ?: return
             val modes = display.supportedModes ?: return
@@ -36,7 +43,11 @@ class FrameRateController(private val activity: Activity) {
                 sameResolution.map { it.refreshRate },
                 currentIndex = sameResolution.indexOfFirst { it.modeId == current.modeId },
                 homeRefreshRate = homeRefreshRate
-            ) ?: return
+            )
+            if (chosen == null) {
+                backToOwnMode()
+                return
+            }
             val best = sameResolution[chosen]
             if (best.modeId == current.modeId || best.modeId == lastAppliedModeId) return
 
@@ -47,6 +58,11 @@ class FrameRateController(private val activity: Activity) {
         } catch (_: Exception) {
             // Never let an optional display tweak affect playback.
         }
+    }
+
+    /** The TV's own mode again, where FluxTV had chosen another; else nothing, not even a black screen. */
+    private fun backToOwnMode() {
+        if (lastAppliedModeId != -1) reset()
     }
 
     fun reset() {
@@ -88,9 +104,9 @@ internal object RefreshRateMatch {
 
     /**
      * The index in [refreshRates] of the one to show [frameRate] with, or null when none is close
-     * enough to a multiple of it (the mode is then left as it is). Of the ones that match best, the
-     * one in use ([currentIndex], -1 for none) is kept, so the TV does not go dark to switch to
-     * another just as good. Else it is the one nearest [homeRefreshRate], the TV's own: 50 Hz for
+     * enough to a multiple of it (the TV then goes back to its own mode). Of the ones that match
+     * best, the one in use ([currentIndex], -1 for none) is kept, so the TV does not go dark to switch
+     * to another just as good. Else it is the one nearest [homeRefreshRate], the TV's own: 50 Hz for
      * 25 fps on a 60 Hz TV, not 25 Hz, which would make the screen's own movement (menus, the
      * channel list) as jerky as 25 pictures a second. It used to be whichever the TV listed first.
      */
