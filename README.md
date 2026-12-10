@@ -161,6 +161,8 @@ HTTP (cleartext) playlists and streams are allowed, since IPTV feeds are frequen
 Channels can be HLS, DASH or plain MPEG-TS over HTTP, as long as they are not DRM-protected. An
 HLS channel whose address does not end in `.m3u8` plays too: one ending in `.m3u` is opened as HLS
 straight away, and when the player cannot tell another stream's format, FluxTV tries it once as HLS.
+What such a channel turned out to be is remembered, also after FluxTV is closed, so it opens the
+right way from its first try the next time.
 The playlist itself can be `.m3u` or `.m3u8` either way. Headers written after a `|` in a channel's
 address, as in playlists made for Kodi (`http://…|User-Agent=…&Referer=…`), are sent as headers.
 Sound in AC-3, E-AC-3, MP2 or DTS plays on TVs without a decoder of their own for it (FFmpeg). A

@@ -125,6 +125,12 @@ class FluxPlayerController(
     /** ".m3u" addresses that turned out not to be HLS: opened as they are from the start. */
     private val knownPlain = HashSet<String>()
 
+    /**
+     * What addresses that do not look it turned out to be, kept across starts of FluxTV: a channel's
+     * first try at a later start follows it (see [firstTryAsHls]).
+     */
+    private val streamTypes = StreamTypeStore(context)
+
     private var retryJob: Job? = null
     private var bufferingWatchdog: Job? = null
     private var slowRetryJob: Job? = null
@@ -749,7 +755,8 @@ class FluxPlayerController(
      * Some IPTV addresses serve an HLS playlist without ".m3u8" in their path. The player then takes
      * the stream for a single file, finds no format it can read in it, and the channel never played,
      * however often it was retried. Such a channel gets one try as HLS, straight away and without
-     * using the retry budget; one that plays that way is loaded as HLS until FluxTV is closed.
+     * using the retry budget; one that plays that way is loaded as HLS from the start next time, also
+     * after FluxTV is closed ([streamTypes]).
      */
     private fun tryAsHls(): Boolean {
         val channel = currentChannel ?: return false
@@ -764,15 +771,24 @@ class FluxPlayerController(
     }
 
     /**
-     * Whether a channel's first try opens it as HLS: one that played that way before, and one whose
-     * address ends in ".m3u", the older name of an HLS playlist. Media3 only takes ".m3u8" for HLS and
-     * would open ".m3u" as a single file, which fails before [tryAsHls] gets its turn.
+     * Whether a channel's first try opens it as HLS: one that played that way before, since FluxTV
+     * started or at an earlier start ([streamTypes]), and else as its address looks
+     * ([looksLikeHlsList]). A wrong first try costs a failed one, a second or more, before the other
+     * way is tried ([tryAsHls], [tryAsPlain]).
      */
     private fun firstTryAsHls(url: String): Boolean {
         if (url in knownHls) return true
         if (url in knownPlain) return false
-        return streamAddress(url).substringBefore('?').substringBefore('#').endsWith(".m3u", ignoreCase = true)
+        streamTypes.isHls(url)?.let { return it }
+        return looksLikeHlsList(url)
     }
+
+    /**
+     * Whether [url] ends in ".m3u", the older name of an HLS playlist. Media3 only takes ".m3u8" for HLS
+     * and would open ".m3u" as a single file, which fails before [tryAsHls] gets its turn.
+     */
+    private fun looksLikeHlsList(url: String): Boolean =
+        streamAddress(url).substringBefore('?').substringBefore('#').endsWith(".m3u", ignoreCase = true)
 
     /**
      * Opened as HLS on its first try, and the answer is not an HLS playlist: the address is opened as
@@ -1269,7 +1285,13 @@ class FluxPlayerController(
                         if (SystemClock.elapsedRealtime() - stallStartedMs >= NOTICEABLE_STALL_MS) noteStall()
                         stallStartedMs = 0L
                     }
-                    if (loadAsHls) currentChannel?.let { knownHls.add(it.url); knownPlain.remove(it.url) }
+                    currentChannel?.let {
+                        if (loadAsHls) {
+                            knownHls.add(it.url)
+                            knownPlain.remove(it.url)
+                        }
+                        streamTypes.played(it.url, hls = loadAsHls, asAddressLooks = looksLikeHlsList(it.url))
+                    }
                     if (healRound > 0) {
                         val tries = if (healRound == 1) "1 background try" else "$healRound background tries"
                         logEvent("recovery", "${currentChannel?.name} is playing again after $tries")

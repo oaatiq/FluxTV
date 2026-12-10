@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.net.Uri
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -331,6 +332,10 @@ class AppViewModel(
     private var lastChannelJob: Job? = null
     private var numberJob: Job? = null
     private var transientJob: Job? = null
+
+    /** The tune of the channel a quick run of steps stopped on, waiting for the run to end ([step]). */
+    private var runTuneJob: Job? = null
+    private val stepRun = StepRun(QUICK_STEP_MS)
     private var currentChannelId: String? = null
     private var previousChannelId: String? = null
     private var started = false
@@ -711,6 +716,8 @@ class AppViewModel(
     // ---------- tuning ----------
 
     fun tuneTo(channel: Channel) {
+        runTuneJob?.cancel()
+        runTuneJob = null
         if (currentChannelId != null && currentChannelId != channel.stableId) previousChannelId = currentChannelId
         currentChannelId = channel.stableId
         numberJob?.cancel()
@@ -834,8 +841,11 @@ class AppViewModel(
         }
     }
 
-    fun channelUp() = step(1)
-    fun channelDown() = step(-1)
+    fun channelUp() = step(1, held = false)
+    fun channelDown() = step(-1, held = false)
+
+    /** CH+ or CH− held down: a step every half second, of which only the last is tuned ([step]). */
+    fun channelStepHeld(upward: Boolean) = step(if (upward) 1 else -1, held = true)
 
     /**
      * The remote's last-channel key, and ◀ on the picture: back to the channel watched before, and
@@ -849,8 +859,44 @@ class AppViewModel(
         return true
     }
 
-    private fun step(direction: Int) {
-        stepFrom(_state.value.lineup, currentChannelId, direction)?.let(::tuneTo)
+    /**
+     * One channel on or back. A lone step tunes at once. A quick run of steps (see [StepRun]) shows
+     * each channel's banner as it comes, and tunes only the one it stops on, once no step has come
+     * for [QUICK_STEP_MS] ([HELD_STEP_WAIT_MS] for a key held down, which steps every half second).
+     * Each tune opens a connection to the provider, and an account that allows one at a time could
+     * be refused while the provider is still closing the last; five presses to go five on opened five.
+     */
+    private fun step(direction: Int, held: Boolean) {
+        val channel = stepFrom(_state.value.lineup, currentChannelId, direction) ?: return
+        if (!stepRun.step(SystemClock.elapsedRealtime(), held)) {
+            tuneTo(channel)
+            return
+        }
+        // As tuneTo does, without the tune: the channel is the current one, its banner on screen.
+        if (currentChannelId != null && currentChannelId != channel.stableId) previousChannelId = currentChannelId
+        currentChannelId = channel.stableId
+        numberJob?.cancel()
+        _state.update {
+            it.copy(
+                currentChannel = channel,
+                previousChannelId = previousChannelId,
+                overlay = EasyOverlay.NONE,
+                numberEntry = "",
+                transientMessage = null
+            )
+        }
+        showBanner(channel)
+        runTuneJob?.cancel()
+        // Off screen or in Settings when the run ends, the channel is tuned on the way back. Movies or
+        // Series opened meanwhile cancels it, so that it does not open a second connection to the
+        // provider under the film; the channel still starts by itself on the way back, being the
+        // current one (openLibrary, then closeLibrary's retuneIfReturning). The small player's ×
+        // cancels it for good, as it stops any channel.
+        runTuneJob = viewModelScope.launch {
+            delay(if (held) HELD_STEP_WAIT_MS else QUICK_STEP_MS)
+            runTuneJob = null
+            if (resumed && _state.value.mode == AppMode.EASY) tuneTo(channel) else tuneWhenBack(channel)
+        }
     }
 
     // ---------- overlays ----------
@@ -958,6 +1004,7 @@ class AppViewModel(
         val st = _state.value
         if (!st.miniPlayer || st.playerClosed) return
         bannerJob?.cancel()
+        runTuneJob?.cancel()
         surfaceWatchJob?.cancel()
         retuneWhenOnScreen = false
         tuneAwaitsSurface = false
@@ -1046,6 +1093,7 @@ class AppViewModel(
         val login = st.libraryLogin ?: return
         val playlist = st.settings.activePlaylist ?: return
         numberJob?.cancel()
+        runTuneJob?.cancel()
         if (st.currentChannel != null && !st.playerClosed) retuneWhenOnScreen = true
         container.playerController.stopForOtherPlayback(if (kind == LibraryKind.MOVIES) "Movies" else "Series")
         _state.update { it.copy(mode = AppMode.LIBRARY, overlay = EasyOverlay.NONE, numberEntry = "", switched = null) }
@@ -1952,6 +2000,8 @@ class AppViewModel(
      * picture would come back on a decoder that never had a surface: the black-picture case.
      */
     private fun tuneWhenBack(channel: Channel) {
+        runTuneJob?.cancel()
+        runTuneJob = null
         currentChannelId = channel.stableId
         _state.update { it.copy(currentChannel = channel) }
         retuneWhenOnScreen = true
@@ -1999,6 +2049,15 @@ class AppViewModel(
 
         /** How long a channel has to stay on before it is remembered for the next start. */
         private const val LAST_CHANNEL_SAVE_DELAY_MS = 3_000L
+
+        /**
+         * Channel steps this close together are a quick run, whose last channel alone is tuned, this
+         * long after the run's last step: a lone step still tunes at once ([step]).
+         */
+        private const val QUICK_STEP_MS = 400L
+
+        /** After a held CH+ or CH−'s last step (they come every 500 ms), the wait before it is tuned. */
+        private const val HELD_STEP_WAIT_MS = 700L
 
         /** How long FluxTV on screen waits for its video surface before rebuilding the view. */
         private const val SURFACE_WAIT_MS = 3_000L

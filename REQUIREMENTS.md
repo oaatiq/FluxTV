@@ -92,7 +92,12 @@ sections) is met in this implementation.
   where they lead as each digit comes: the channel's logo and name, or *No channel 55* at once, from
   the same lookup OK tunes with (`UiState.channelNumbered`, unit-tested), so what shows is what plays.
   The remote's last-channel key, where there is one, goes back to the previous channel.
-- **REQ-REM-006** — ▲/▼ change channel without opening the list.
+- **REQ-REM-006** — ▲/▼ change channel without opening the list. A lone press tunes at once. Presses
+  within 0.4 s of each other, and a held key's steps, show each channel's banner as they come and
+  tune only the channel they stop on, 0.4 s after the last (0.7 s after a held key's): one connection
+  to the provider for the run, not one per channel passed, which an account allowing one at a time
+  could refuse (`AppViewModel.step`, `StepRun`, unit-tested). Movies or Series opened meanwhile does
+  not stop that channel starting on the way back.
 - **No key that does nothing on the picture** — most remotes have no last-channel, Info or Guide key, so
   ◀ and ▶ do what they do (`MainActivity.handleRemoteKey`): ◀ goes back to the channel watched before
   (`AppViewModel.previousChannel`), or shows the banner while there is none (`showChannelInfo`), as
@@ -593,9 +598,11 @@ sections) is met in this implementation.
   closing the app (`FluxPlayerController.load`). Live TV never pauses itself when the audio output
   changes (HDMI counts as one), and picking the channel already on screen plays it on. An address
   whose format the player cannot recognise (HLS served without ".m3u8") is tried once as HLS, and
-  one that plays that way is opened as HLS for the rest of the session (`tryAsHls`). A ".m3u"
-  address is opened as HLS from its first try, and as it is if it turns out not to be HLS
-  (`firstTryAsHls`, `tryAsPlain`). Kodi-style headers after "|" in an address are sent as headers
+  one that plays that way is opened as HLS from then on (`tryAsHls`). A ".m3u" address is opened as
+  HLS from its first try, and as it is if it turns out not to be HLS (`firstTryAsHls`, `tryAsPlain`).
+  What such an address turned out to be is kept across starts, as a hash of the address, for the
+  latest 3,000 (`StreamTypeStore`, unit-tested): its first try is right after a restart too, and a
+  provider that changes a stream still gets the other way tried. Kodi-style headers after "|" in an address are sent as headers
   (`streamRequestFor`), and the player name sent to providers can be set in Preferences. Channels and
   playlists share one OkHttp client, which accepts older TLS after the modern versions.
 - **REQ-PLAY-003/REQ-REL-004** — `setEnableDecoderFallback(true)`; one bad channel/track doesn't
@@ -628,7 +635,9 @@ sections) is met in this implementation.
   rate as "(measured)".
 - **REQ-FPS-003/004** — only switches on fps change at equal resolution; mode de-dup; only once the
   new frame rate has held for 3 s, so zapping does not switch the TV's mode at every step. Turned
-  off, the TV goes back to its own mode at once; turned on, the channel playing is matched. A mode
+  off, the TV goes back to its own mode at once; turned on, the channel playing is matched. On until
+  changed in FluxTV, off in MotionTV, where a TV going dark to switch would read as a slow zap
+  (`BuildConfig.FRAME_RATE_MATCHING_DEFAULT`). A mode
   matches when it is within 0.5% of 1–4× the frame rate (`RefreshRateMatch`); of equally good ones
   the mode in use is kept, else the one nearest the TV's own rate is taken (50 Hz, not 25 Hz, for
   25 fps on a 60 Hz TV).

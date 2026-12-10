@@ -337,7 +337,8 @@ class MainActivity : ComponentActivity() {
         }
         if (now - holdStartedAt < 2000L || now - lastHoldStepAt < 500L) return
         lastHoldStepAt = now
-        if (upward) viewModel.channelUp() else viewModel.channelDown()
+        // Shown as it goes; the channel the hold stops on is the one tuned.
+        viewModel.channelStepHeld(upward)
     }
 
     private fun handleRemoteKey(event: KeyEvent): Boolean {

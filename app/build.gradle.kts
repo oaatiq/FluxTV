@@ -131,6 +131,11 @@ android {
         // on a phone, then TV by itself (ui/welcome/WelcomeScreen.kt). MotionTV's; FluxTV's first run
         // is as it was.
         buildConfigField("boolean", "QUICK_SETUP", "false")
+        // Whether Settings → Match TV refresh rate starts on, until the Viewer changes it (MainActivity,
+        // FrameRateController). FluxTV's does. MotionTV's starts off: many TVs go dark for a second or
+        // more to switch, which after a zap to a channel of another frame rate reads as a slow zap,
+        // and zapping is what MotionTV is judged on.
+        buildConfigField("boolean", "FRAME_RATE_MATCHING_DEFAULT", "true")
     }
 
     signingConfigs {
@@ -201,6 +206,7 @@ android {
             buildConfigField("boolean", "BACK_TO_LAST_CHANNEL", "true")
             buildConfigField("boolean", "PICTURE_TIMING", "true")
             buildConfigField("boolean", "QUICK_SETUP", "true")
+            buildConfigField("boolean", "FRAME_RATE_MATCHING_DEFAULT", "false")
         }
     }
 

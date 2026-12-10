@@ -37,9 +37,11 @@ It is the `play` build type in `app/build.gradle.kts`, with its own manifest and
 | `targetSdk` | 34 | 36, which Play has required of phone apps since 31 August 2026 |
 | Picture-in-picture | No | On phones and tablets: leaving with a channel playing keeps it in a small window (`PictureInPicture.kt`). Never on a TV |
 | Small player | No: Back on the picture leaves | On phones and tablets: Back on the picture, or its ⌄ button, shrinks it into a small player in a bottom corner over the channel list (dragged to the other corner if wanted), the channel playing on (`TouchEasyModeScreen.kt`). Never on a TV |
+| Match TV refresh rate | On until changed | Off until changed: many TVs go dark for a second or more to switch modes, which after a zap reads as a slow channel change. A choice already saved is kept |
 
 The code reads these as `BuildConfig.APP_NAME`, `SELF_UPDATE`, `WAKE_SERVICE`, `SHIZUKU`,
-`SAMPLE_PLAYLIST_URL`, `SAMPLE_PLAYLIST_NAME`, `PICTURE_IN_PICTURE` and `MINI_PLAYER`. Every name a
+`SAMPLE_PLAYLIST_URL`, `SAMPLE_PLAYLIST_NAME`, `PICTURE_IN_PICTURE`, `MINI_PLAYER` and
+`FRAME_RATE_MATCHING_DEFAULT`. Every name a
 person reads comes from `AppName`.
 
 Checked on the Android 17 emulator with 16 KB memory pages, at target 36: a playlist added, live HLS

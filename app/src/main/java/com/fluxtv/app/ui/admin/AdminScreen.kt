@@ -1389,8 +1389,8 @@ private fun TvPreferences(state: UiState, vm: AppViewModel, initialKey: String?,
             label = "Match refresh rate",
             title = "Match TV refresh rate to the video",
             description = "The TV switches to the refresh rate that suits the channel's frame rate, for " +
-                "smooth movement, where it has one at the same resolution. Off: the TV goes back to its " +
-                "own mode at once.",
+                "smooth movement, where it has one at the same resolution. Many TVs go dark for a " +
+                "second or more as they switch. Off: the TV goes back to its own mode at once.",
             kind = TvSettingKind.Toggle(settings.frameRateMatching) { vm.setFrameRateMatching(it) }
         ),
         TvSettingItem(

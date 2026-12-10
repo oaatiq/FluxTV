@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
 import com.fluxtv.app.data.remote.headerValue
 import kotlinx.coroutines.delay
@@ -170,7 +171,8 @@ data class FluxSettings(
     val adminPin: String = "",
     val maxVideoHeight: Int = 0,
     val refreshIntervalHours: Int = 12,
-    val frameRateMatching: Boolean = true,
+    /** Off at first in MotionTV, whose zaps a TV going dark to switch modes would slow. */
+    val frameRateMatching: Boolean = BuildConfig.FRAME_RATE_MATCHING_DEFAULT,
     val startOnBoot: Boolean = true,
     /**
      * Preferences → When MotionTV opens: on the channel chosen for the playlist in use
@@ -253,7 +255,7 @@ class SettingsRepository(private val context: Context) {
             adminPin = p[Keys.ADMIN_PIN] ?: "",
             maxVideoHeight = p[Keys.MAX_VIDEO_HEIGHT] ?: 0,
             refreshIntervalHours = p[Keys.REFRESH_HOURS] ?: 12,
-            frameRateMatching = p[Keys.FRAME_RATE] ?: true,
+            frameRateMatching = p[Keys.FRAME_RATE] ?: BuildConfig.FRAME_RATE_MATCHING_DEFAULT,
             startOnBoot = p[Keys.START_ON_BOOT] ?: true,
             openOnChosenChannel = p[Keys.OPEN_ON_CHOSEN] ?: false,
             userAgent = p[Keys.USER_AGENT] ?: "",
