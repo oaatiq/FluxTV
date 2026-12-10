@@ -6,6 +6,7 @@ import okhttp3.Request
 import okhttp3.Response
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -91,6 +92,31 @@ class PhoneSetupServerTest {
     @Test
     fun anotherTokenGetsNothing() {
         get("/abcdefabcdef/signin").use { assertEquals(404, it.code) }
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun aWrongCodeSaysTheLinkNoLongerWorks() {
+        val html = get("/abcdefabcdef").use { it.body!!.string() }
+        assertTrue(html.contains("This link no longer works"))
+        assertFalse(html.contains(server.token))
+    }
+
+    @Test
+    fun theBareAddressSaysWhatIsMissingAndGivesNothingAway() {
+        for (path in listOf("", "/", "//")) {
+            get(path).use { response ->
+                assertEquals(404, response.code)
+                val html = response.body!!.string()
+                assertTrue(html.contains("This address is not complete"))
+                assertTrue(html.contains("after the last slash"))
+                assertFalse(html.contains("no longer works"))
+                assertFalse(html.contains(server.token))
+                // No TV name or TV code either (its four digits alone could turn up in the page's colours).
+                assertFalse(html.contains("class=\"tv\""))
+                assertFalse(html.contains("Living room TV"))
+            }
+        }
         assertTrue(sent.isEmpty())
     }
 

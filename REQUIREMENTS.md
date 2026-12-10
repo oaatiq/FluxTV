@@ -182,6 +182,12 @@ sections) is met in this implementation.
   `endPhoneSetup`). Every address carries a random code that only the QR code holds; a new session
   gets a new one. On MotionTV, before the first playlist (no PIN yet), the quick setup's TV screen
   and a phone's *Send it from another phone* screen open the same session.
+- **A wrong address said as such** — an address with another code (an old QR code, a session that
+  ended) answers *This link no longer works*, with how to get a new code. The TV's address typed
+  without its code (`http://<TV>:8790`, or just `/`) answers *This address is not complete* instead:
+  scan the square code, or type the whole address the TV shows, with the letters and numbers after
+  the last slash (`PhoneSetupServer.incomplete`). Neither page shows the code, the TV's name or its
+  four-digit TV code. Tests: `PhoneSetupServerTest`.
 - **Paste the whole message (MotionTV)** — with `pasteFirst` (`BuildConfig.QUICK_SETUP`) the page
   opens on one box, *What your provider sent you*, posted to `/<code>/paste` and read by
   `setup/Pasted.kt` (`Pasted.read`): the first account link as written, else a complete sign-in
@@ -757,7 +763,12 @@ sections) is met in this implementation.
   exception underneath (an untrusted certificate, a name that does not resolve, a timeout).
 - **REQ-DIA-001..004** — admin-only Diagnostics screen + persisted `DiagnosticsStore` history, kept in
   memory and saved one appended line per event (the file is compacted at twice its 300-event cap).
-  A crash leaves a note (`CrashNotes`) that the next start adds to the history.
+  A crash leaves a note (`CrashNotes`) that the next start adds to the history. On a TV the history,
+  newest first under the figures, is read with the remote alone: each entry takes the focus
+  (`HistoryEntry`, framed as an on-or-off setting's line), so ▼ from *Check this channel* or *Clear
+  history* goes down through it and the list follows; the foot says *▲ ▼: read the history*. ▲ from
+  the newest entry goes back to *Check this channel*, never to *Clear history*, where one OK would
+  empty it. An entry in focus keeps it when a new one comes in above. A phone scrolls it by touch.
 - **REQ-CFG-001..005** — admin behind ⚙ in the channel list / hold-OK / MENU and optional PIN; no
   config needed for daily use.
 - **REQ-UPD-001..003** — DataStore + JSON cache survive updates; stable IDs absorb playlist changes.

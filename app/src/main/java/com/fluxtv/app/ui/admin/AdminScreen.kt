@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -19,8 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,11 +54,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -71,6 +80,7 @@ import com.fluxtv.app.FluxTvApplication
 import com.fluxtv.app.R
 import com.fluxtv.app.ShizukuWake
 import com.fluxtv.app.canStartItself
+import com.fluxtv.app.data.model.DiagnosticsEvent
 import com.fluxtv.app.data.model.DiagnosticsSnapshot
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
 import com.fluxtv.app.data.settings.SavedPlaylist
@@ -102,6 +112,7 @@ import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
 import com.fluxtv.app.ui.theme.FluxOnSurface
 import com.fluxtv.app.ui.theme.FluxSurface
+import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.FluxWarning
 import com.fluxtv.app.ui.theme.LocalTouchUi
 import com.fluxtv.app.update.InstallRoute
@@ -259,9 +270,11 @@ fun AdminScreen(state: UiState, vm: AppViewModel, onExitApp: () -> Unit) {
                 AdminSection.UPDATES -> UpdatesSection(state, vm)
             }
         }
-        // The two-pane Preferences says what the keys do in its panel, as the menu does, and the list
-        // of channels of When MotionTV opens says it under the list.
-        if (!touch && section != AdminSection.MENU && section != AdminSection.PREFERENCES && !inPreferences) {
+        // The two-pane Preferences says what the keys do in its panel, as the menu does, the list
+        // of channels of When MotionTV opens says it under the list, and Diagnostics under its history.
+        if (!touch && section != AdminSection.MENU && section != AdminSection.PREFERENCES && !inPreferences &&
+            section != AdminSection.DIAGNOSTICS
+        ) {
             Spacer(Modifier.height(10.dp))
             TvKeyHint(if (inPlaylists) "Back: Playlists" else "Back: Settings")
         }
@@ -1522,64 +1535,131 @@ private fun DiagnosticsSection(state: UiState, vm: AppViewModel) {
     // Read from the player directly rather than through UiState, which would change with them.
     val d by vm.controller.diagnostics.collectAsStateWithLifecycle()
     val events by vm.controller.events.collectAsStateWithLifecycle()
+    val history = remember(events) { newestFirst(events) }
+    val list = rememberLazyListState()
+    // ▲ from the newest entry goes back to Check this channel, the screen's first button, rather than
+    // to Clear history, which the focus would otherwise find nearest and which OK would empty.
+    val backToTop: () -> Unit = {
+        scope.launch {
+            list.scrollToItem(0)
+            delay(60)
+            runCatching { first.requestFocus() }
+        }
+    }
 
     // One list, figures and history alike, so that a phone held sideways, too short for the figures
     // alone, can scroll down to the history; a TV shows it as before, the history under the figures.
-    LazyColumn(Modifier.fillMaxSize()) {
-        item { SectionTitle("Diagnostics", Modifier.padding(bottom = 12.dp)) }
-        item {
-            ButtonRow(Modifier.padding(bottom = 12.dp)) {
-                FluxButton("Check this channel", focusRequester = first) {
-                    val channel = state.currentChannel
-                    if (channel != null) {
-                        reachability = "Checking…"
-                        scope.launch { reachability = if (vm.checkReachable(channel)) "Reachable" else "Not reachable" }
+    // On a TV each entry of the history takes the focus: ▼ from the buttons goes down through it,
+    // and the list follows, so that whoever helps a Viewer can read it with the remote alone.
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list) {
+            item { SectionTitle("Diagnostics", Modifier.padding(bottom = 12.dp)) }
+            item {
+                ButtonRow(Modifier.padding(bottom = 12.dp)) {
+                    FluxButton("Check this channel", focusRequester = first) {
+                        val channel = state.currentChannel
+                        if (channel != null) {
+                            reachability = "Checking…"
+                            scope.launch { reachability = if (vm.checkReachable(channel)) "Reachable" else "Not reachable" }
+                        }
                     }
+                    FluxButton("Clear history") { vm.clearDiagnostics() }
                 }
-                FluxButton("Clear history") { vm.clearDiagnostics() }
             }
-        }
 
-        item {
-            Column(Modifier.padding(bottom = 12.dp)) {
-                InfoRow("${AppName} version", vm.installedVersion)
-                InfoRow("Channel", d.channelName ?: "—")
-                reachability?.let { InfoRow("Reachability", it) }
-                InfoRow("Decoding", decodeLabel(d))
-                InfoRow("Resolution", if (d.videoWidth > 0) "${d.videoWidth}×${d.videoHeight}" else "—")
-                InfoRow("Frame rate", frameRateLabel(d))
-                InfoRow("Video codec", d.videoCodec ?: "—")
-                InfoRow("Audio codec", d.audioCodec ?: "—")
-                InfoRow("Video bitrate", if (d.videoBitrate > 0) "${d.videoBitrate / 1000} kbps" else "—")
-                InfoRow("Estimated bandwidth", if (d.bandwidthBps > 0) formatMbps(d.bandwidthBps) else "—")
-                InfoRow("Buffered", "${d.bufferedMs / 1000} s")
-                InfoRow("Dropped frames", d.droppedFrames.toString())
-                InfoRow("Buffering events", d.bufferingEvents.toString())
-                InfoRow("Recoveries", d.recoveryCount.toString())
-                InfoRow("Channel startup time", if (d.startupTimeMs > 0) "${d.startupTimeMs} ms" else "—")
-                if (BuildConfig.PICTURE_TIMING) InfoRow("Time to picture", pictureTimeLabel(d))
-                InfoRow("Volume levelling", d.volumeLevelling)
-                InfoRow("Playback state", d.playbackState)
+            item {
+                Column(Modifier.padding(bottom = 12.dp)) {
+                    InfoRow("${AppName} version", vm.installedVersion)
+                    InfoRow("Channel", d.channelName ?: "—")
+                    reachability?.let { InfoRow("Reachability", it) }
+                    InfoRow("Decoding", decodeLabel(d))
+                    InfoRow("Resolution", if (d.videoWidth > 0) "${d.videoWidth}×${d.videoHeight}" else "—")
+                    InfoRow("Frame rate", frameRateLabel(d))
+                    InfoRow("Video codec", d.videoCodec ?: "—")
+                    InfoRow("Audio codec", d.audioCodec ?: "—")
+                    InfoRow("Video bitrate", if (d.videoBitrate > 0) "${d.videoBitrate / 1000} kbps" else "—")
+                    InfoRow("Estimated bandwidth", if (d.bandwidthBps > 0) formatMbps(d.bandwidthBps) else "—")
+                    InfoRow("Buffered", "${d.bufferedMs / 1000} s")
+                    InfoRow("Dropped frames", d.droppedFrames.toString())
+                    InfoRow("Buffering events", d.bufferingEvents.toString())
+                    InfoRow("Recoveries", d.recoveryCount.toString())
+                    InfoRow("Channel startup time", if (d.startupTimeMs > 0) "${d.startupTimeMs} ms" else "—")
+                    if (BuildConfig.PICTURE_TIMING) InfoRow("Time to picture", pictureTimeLabel(d))
+                    InfoRow("Volume levelling", d.volumeLevelling)
+                    InfoRow("Playback state", d.playbackState)
+                }
             }
-        }
 
-        item {
-            BasicText(
-                "History",
-                modifier = Modifier.padding(bottom = 12.dp),
-                style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            )
-        }
-        items(events.reversed()) { event ->
-            Column(Modifier.padding(vertical = 4.dp)) {
+            item {
                 BasicText(
-                    "${formatTime(event.timestampMs)}  [${event.category}]  ${event.channelName ?: ""}",
-                    style = TextStyle(color = FluxMuted, fontSize = 14.sp)
+                    "History",
+                    modifier = Modifier.padding(bottom = 12.dp),
+                    style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 )
-                BasicText(event.message, style = TextStyle(color = FluxOnSurface, fontSize = 16.sp))
             }
+            itemsIndexed(history, key = { _, entry -> entry.first }) { i, (_, event) ->
+                HistoryEntry(event, focusable = !touch, onUp = if (i == 0) backToTop else null)
+            }
+        }
+        if (!touch) {
+            Spacer(Modifier.height(10.dp))
+            TvKeyHint(if (history.isEmpty()) "Back: Settings" else "▲ ▼: read the history   •   Back: Settings")
         }
     }
+}
+
+/**
+ * One entry of the Diagnostics history: when, what kind and on which channel, then what happened.
+ * [focusable]: on a TV, so that the remote can go through the history; the entry in focus is framed
+ * as an on-or-off setting's line is. [onUp]: what ▲ does there instead of going to what is above.
+ */
+@Composable
+private fun HistoryEntry(event: DiagnosticsEvent, focusable: Boolean, onUp: (() -> Unit)? = null) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    val frame = if (focusable) {
+        Modifier
+            .padding(vertical = 2.dp)
+            .onFocusChanged { focused = it.isFocused }
+            // Read out as one, when, kind, channel and what happened together.
+            .semantics(mergeDescendants = true) {}
+            .then(
+                if (onUp == null) Modifier
+                else Modifier.onPreviewKeyEvent { e ->
+                    val up = e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp
+                    if (up) onUp()
+                    up
+                }
+            )
+            .focusable()
+            .clip(shape)
+            .background(if (focused) FluxSurfaceVariant else Color.Transparent)
+            .border(3.dp, if (focused) FluxAccent else Color.Transparent, shape)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    } else {
+        Modifier.padding(vertical = 4.dp)
+    }
+    Column(Modifier.fillMaxWidth().then(frame)) {
+        BasicText(
+            "${formatTime(event.timestampMs)}  [${event.category}]  ${event.channelName ?: ""}",
+            style = TextStyle(color = FluxMuted, fontSize = 14.sp)
+        )
+        BasicText(event.message, style = TextStyle(color = FluxOnSurface, fontSize = 16.sp))
+    }
+}
+
+/**
+ * The history newest first, each entry with a key of its own, so that the entry in focus keeps it
+ * (and stays where it is on screen) when a new one comes in above it. Two entries alike to the
+ * millisecond are told apart by their order.
+ */
+private fun newestFirst(events: List<DiagnosticsEvent>): List<Pair<String, DiagnosticsEvent>> {
+    val seen = HashMap<String, Int>()
+    return events.map { event ->
+        val same = "${event.timestampMs}|${event.category}|${event.message.hashCode()}"
+        val n = seen.merge(same, 1, Int::plus)
+        "$same|$n" to event
+    }.asReversed()
 }
 
 /**

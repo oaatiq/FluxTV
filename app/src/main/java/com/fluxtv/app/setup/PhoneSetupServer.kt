@@ -188,6 +188,8 @@ class PhoneSetupServer(
 
     private fun route(request: Request): Response {
         val segments = request.path.trim('/').split('/')
+        // The address typed without its code is not one that stopped working: it is missing a part.
+        if (segments[0].isEmpty()) return Response(404, page(null, incomplete(), showTv = false))
         if (!sameToken(segments[0])) return Response(404, page(null, expired(), showTv = false))
         val home = "/$token"
         return when (segments.getOrNull(1).orEmpty()) {
@@ -414,6 +416,18 @@ class PhoneSetupServer(
         <p class="hint">These are the details a provider gives for apps, sometimes called an Xtream Codes login. The $device loads the live channels and their programme guide.</p>
         <p class="switch">Got a playlist link instead? <a href="/$token">Paste the link</a></p>
     """.trimIndent()
+
+    /**
+     * The TV's address with nothing after it, as someone typing it from the screen may stop: the page
+     * is under the code that follows the slash. Nothing of the session is shown, not even the TV's
+     * name, since anyone on the network can open this address.
+     */
+    private fun incomplete() = box(
+        "This address is not complete",
+        "Scan the square code on the $device's screen with your phone's camera. Or type the whole address the " +
+            "$device shows, with the letters and numbers after the last slash (/).",
+        style = ""
+    )
 
     private fun expired() = "<div class=\"status bad\"><h2>This link no longer works</h2>" +
         if (pasteFirst) {
