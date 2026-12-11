@@ -1427,6 +1427,15 @@ class FluxPlayerController(
                     markNotOn(currentChannel, notOn = false)
         noDataWatch?.cancel()
                     slowRetryJob?.cancel()
+                    // A quick retry still waiting goes too. Only the watchdog's can find the channel
+                    // playing (an error stops the player): it gave up on a load that went on loading
+                    // through the retry's pause, and has the channel playing after all. Left, the retry
+                    // threw that away and started the channel over, through another round of buffering;
+                    // a channel whose first connection came in late could be started over every time.
+                    if (retryJob?.isActive == true) {
+                        retryJob?.cancel()
+                        logEvent("recovery", "${currentChannel?.name} plays again by itself: the retry waiting for it is dropped")
+                    }
                     if (stallStartedMs > 0L) {
                         if (SystemClock.elapsedRealtime() - stallStartedMs >= NOTICEABLE_STALL_MS) noteStall()
                         stallStartedMs = 0L
