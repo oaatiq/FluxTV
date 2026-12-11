@@ -120,6 +120,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -151,6 +152,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fluxtv.app.AppName
 import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.R
+import com.fluxtv.app.turnsScreenItself
 import com.fluxtv.app.data.guide.Guide
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.data.xtream.LibraryKind
@@ -438,6 +440,8 @@ fun TouchEasyModeScreen(
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         // The small window holds the picture alone, whatever its shape.
         val portrait = !pip && maxHeight > maxWidth
+        // A tablet is not turned sideways for full screen: there, it is the sideways layout's button.
+        val turnsItself = turnsScreenItself(LocalConfiguration.current)
         val screenWidth = maxWidth
         val screenHeight = constraints.maxHeight
         val screenWidthPx = constraints.maxWidth
@@ -685,7 +689,7 @@ fun TouchEasyModeScreen(
                         ) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
                     }
 
-                    if (portrait && channel != null) {
+                    if (portrait && channel != null && turnsItself) {
                         RoundButton(
                             "Full screen",
                             onClick = {

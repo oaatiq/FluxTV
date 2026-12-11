@@ -381,7 +381,12 @@ sections) is met in this implementation.
   its UI mode or the leanback feature, and a device without a touchscreen (a TV box built from plain
   Android) is a TV too, so a TV is never given the touch layout. `AppContainer.isTelevision`,
   `LocalTouchUi` (`ui/theme/Theme.kt`). The manifest no longer locks the screen to landscape;
-  `MainActivity` sets landscape on a TV and follows the phone on a phone.
+  `MainActivity` sets landscape on a TV and follows the phone on a phone. Only a phone is turned by
+  the app (the full-screen button, a film): a large screen (smallest width 600 dp and more,
+  `DeviceKind.turnsScreenItself`) is never locked, as Android 16 ignores such locks there for apps
+  that target it and Google Play warns of them; upright it has no full-screen button. The window is
+  drawn under the bars with `enableEdgeToEdge` (transparent bars, light icons), not the bar colours
+  Android 15 deprecated.
 - **Easy channel switching by touch** — `ui/easymode/TouchEasyModeScreen.kt`. Upright: the picture,
   the channel playing with ★ and Settings, and the channel list always on screen (one tap watches a
   channel; picture swipes change channels, with a brief dismissible hint). Sideways: a 3:2 split,

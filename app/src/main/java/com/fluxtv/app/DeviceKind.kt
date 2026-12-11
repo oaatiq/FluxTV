@@ -29,6 +29,22 @@ fun isTelevision(context: Context): Boolean {
     return answer
 }
 
+/**
+ * The smallest width, in dp, from which a screen is a large one: a tablet, an unfolded foldable. There,
+ * Android 16 turns an app with the device whatever orientation the app asks for (for an app that
+ * targets it, as MotionTV does), and Google Play asks apps not to lock it.
+ */
+const val LARGE_SCREEN_DP = 600
+
+/**
+ * Whether FluxTV turns a phone's screen itself ([configuration] being the activity's): the full-screen
+ * button turning it sideways, a film turning it sideways while it plays. Not on a large screen
+ * ([LARGE_SCREEN_DP]), which turns only as it is held, on every Android version alike; full screen is
+ * then the sideways layout's button. A TV keeps its landscape, which this is not about.
+ */
+fun turnsScreenItself(configuration: Configuration): Boolean =
+    configuration.smallestScreenWidthDp < LARGE_SCREEN_DP
+
 @Volatile
 private var deviceName: String? = null
 
@@ -45,7 +61,7 @@ fun learnDevice(context: Context) {
     if (deviceName != null) return
     deviceName = when {
         isTelevision(context) -> "TV"
-        context.resources.configuration.smallestScreenWidthDp >= 600 -> "tablet"
+        context.resources.configuration.smallestScreenWidthDp >= LARGE_SCREEN_DP -> "tablet"
         else -> "phone"
     }
 }

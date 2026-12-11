@@ -486,6 +486,10 @@ banner, as on the TV.
 The full-screen button turns the screen at once, whichever way the phone is held. With auto-rotate
 on, the phone takes over again once it is held the new way; with the rotation locked, the screen
 stays as the button left it, so full screen works with the lock on too.
+A tablet (or an unfolded foldable) is never turned by FluxTV, as Android 16 no longer lets an app
+turn a large screen and Google Play asks apps not to: it shows the screen as it is held. Upright, it
+has no full-screen button; held sideways, the full-screen button there gives the picture the whole
+screen, and a film plays the way the tablet is held.
 
 **Pausing.** Sideways, **Pause** sits between Previous and Channels while the channel plays. Paused,
 the picture shows the large **Play** button, which goes on from that moment while the provider still

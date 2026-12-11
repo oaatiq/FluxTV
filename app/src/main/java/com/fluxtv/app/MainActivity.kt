@@ -12,10 +12,11 @@ import android.view.KeyEvent
 import android.view.OrientationEventListener
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.ui.geometry.Rect
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
@@ -80,7 +81,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        // Drawn under the system bars, which are see-through with light icons over the black of the
+        // screens (the layouts keep their buttons clear of them and of a camera cut-out). Android's
+        // own way, on every version: Android 15 no longer takes bar colours from an app, and Google
+        // Play warns of an app that still sets them.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (touchUi) {
             // Upright or sideways, as the phone is held (and as its rotation lock allows).
@@ -90,10 +98,6 @@ class MainActivity : ComponentActivity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             @Suppress("DEPRECATION")
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            @Suppress("DEPRECATION")
-            window.statusBarColor = Color.TRANSPARENT
-            @Suppress("DEPRECATION")
-            window.navigationBarColor = Color.TRANSPARENT
         } else {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
@@ -148,6 +152,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // Turned sideways by the full-screen button on a folded foldable, then unfolded: the large
+        // screen turns as it is held again (turnsScreenItself).
+        if (touchUi && !turnsScreenItself(newConfig) &&
+            requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        ) {
+            orientationRelease?.disable()
+            orientationRelease = null
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        }
         applySystemBars()
     }
 
@@ -189,11 +202,15 @@ class MainActivity : ComponentActivity() {
      * channel list. The screen turns at once, whichever way the phone is held. With auto-rotate on,
      * the phone takes over again once it is held the new way, so turning it keeps working as usual;
      * with the rotation locked, the screen stays as the button left it.
+     *
+     * A tablet is never turned (turnsScreenItself): it shows the screen as it is held, which Android
+     * 16 does whatever an app asks, and Google Play asks apps not to lock it.
      */
     private fun setFullscreen(on: Boolean) {
         if (!touchUi) return
         orientationRelease?.disable()
         orientationRelease = null
+        if (!turnsScreenItself(resources.configuration)) return
         val autoRotate = Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
         if (!on && !autoRotate) {
             // Back to the way the rotation lock holds the screen: upright, for most.
