@@ -19,11 +19,16 @@ class TsClockAlignmentTest {
     private val start = 18_082L * 90_000 // M24's picture time when it was captured, 90 kHz
     private val pusi = TsPayloadReader.FLAG_PAYLOAD_UNIT_START_INDICATOR
 
-    /** What a reader passes on to Media3's: the bytes and flags of each TS packet payload. */
+    /** What a reader passes on to Media3's: the bytes and flags of each TS packet payload, and its resets. */
     private class Recorder : TsPayloadReader {
         val got = ArrayList<Pair<ByteArray, Int>>()
+
+        /** How many payloads had been passed on at each reset. */
+        val resetsAt = ArrayList<Int>()
         override fun init(timestampAdjuster: TimestampAdjuster, extractorOutput: ExtractorOutput, idGenerator: TsPayloadReader.TrackIdGenerator) = Unit
-        override fun seek() = Unit
+        override fun seek() {
+            resetsAt += got.size
+        }
         override fun consume(data: ParsableByteArray, flags: Int) {
             got += data.data.copyOfRange(data.position, data.limit()) to flags
         }
@@ -41,6 +46,10 @@ class TsClockAlignmentTest {
         val pictureReader = PictureReader(picture, clock)
         val soundReader = FollowingReader(sound, clock) { gaps += it }
     }
+
+    private fun Stream.picture(pts: Long) = pictureReader.feed(pes(0xE0, pts), pusi)
+
+    private fun Stream.sound(pts: Long) = soundReader.feed(pes(0xC0, pts), pusi)
 
     /** A TS payload holding the start of a PES packet of [streamId] stamped [pts] (and [dts]). */
     private fun pes(streamId: Int, pts: Long, dts: Long? = null, payload: Int = 40): ByteArray {
@@ -180,14 +189,106 @@ class TsClockAlignmentTest {
     @Test
     fun soundThatComesBackInStepIsNoLongerMoved() {
         val s = Stream()
-        s.pictureReader.feed(pes(0xE0, start), pusi)
-        repeat(FollowingReader.SAMPLES) { s.soundReader.feed(pes(0xC0, start - seconds(78.0)), pusi) }
+        s.picture(start)
+        repeat(FollowingReader.SAMPLES) { s.sound(start - seconds(78.0)) }
         assertEquals(1, s.gaps.size)
-        // The provider fixed its clock: the sound is stamped 0.2 s behind again.
+        // The provider fixed its clock: the sound's own time jumps, to 0.2 s behind the picture.
         val fixed = pes(0xC0, start - seconds(0.2))
         s.soundReader.feed(fixed, pusi)
+        // Measured against the next picture, not one stamped before the jump.
+        assertEquals(FollowingReader.SAMPLES, s.sound.got.size)
+        s.picture(start + seconds(0.04))
+        val next = pes(0xC0, start - seconds(0.16))
+        s.soundReader.feed(next, pusi)
         assertEquals(listOf(-78_000_000L, 0L), s.gaps)
-        assertArrayEquals(fixed, s.sound.got.last().first)
+        assertArrayEquals(fixed, s.sound.got[s.sound.got.size - 2].first)
+        assertArrayEquals(next, s.sound.got.last().first)
+    }
+
+    @Test
+    fun soundThatMovesToAnotherClockIsMeasuredAgain() {
+        val s = Stream()
+        s.picture(start)
+        s.sound(start - seconds(0.2))
+        assertEquals(emptyList<Long>(), s.gaps)
+        // In step, then the provider stamps the sound 78 s behind: a jump of its own time.
+        s.sound(start - seconds(78.0))
+        s.picture(start + seconds(0.04))
+        repeat(FollowingReader.SAMPLES) { s.sound(start - seconds(78.0)) }
+        assertEquals(1, s.gaps.size)
+        assertEquals(-78.04, s.gaps[0] / 1e6, 0.001)
+        // The sound held since the jump too, moved to sit 0.2 s behind the picture it is measured with.
+        assertEquals(FollowingReader.SAMPLES + 2, s.sound.got.size)
+        for (pts in s.sound.times().drop(1)) assertEquals(FollowingReader.IN_STEP, PesTimestamps.difference(pts, start + seconds(0.04)))
+    }
+
+    @Test
+    fun aLostPacketKeepsTheShift() {
+        val s = Stream()
+        s.picture(start)
+        repeat(FollowingReader.SAMPLES) { s.sound(start - seconds(78.0)) }
+        val shift = PesTimestamps.difference(s.sound.times().last(), start - seconds(78.0))
+        // A TS packet of each stream lost before it reached FluxTV: TsExtractor resets their readers.
+        s.pictureReader.seek()
+        s.soundReader.seek()
+        assertEquals(listOf(FollowingReader.SAMPLES), s.sound.resetsAt)
+        assertEquals(listOf(1), s.picture.resetsAt)
+        s.picture(start + seconds(0.5))
+        val after = start - seconds(77.5)
+        s.sound(after)
+        // Passed on at once, moved as before, and nothing told again.
+        assertEquals(FollowingReader.SAMPLES + 1, s.sound.got.size)
+        assertEquals((after + shift).mod(PesTimestamps.WRAP), s.sound.times().last())
+        assertEquals(1, s.gaps.size)
+    }
+
+    @Test
+    fun aLostPacketWhileMeasuringKeepsWhatWasMeasured() {
+        val s = Stream()
+        s.picture(start)
+        repeat(4) { s.sound(start - seconds(78.0)) }
+        s.soundReader.seek()
+        // Held with the sound, and passed on in its place.
+        assertEquals(emptyList<Int>(), s.sound.resetsAt)
+        repeat(FollowingReader.SAMPLES - 4) { s.sound(start - seconds(78.0)) }
+        assertEquals(FollowingReader.SAMPLES, s.sound.got.size)
+        assertEquals(listOf(4), s.sound.resetsAt)
+        assertEquals(1, s.gaps.size)
+    }
+
+    @Test
+    fun aNewTimeBaseIsMeasuredAgainAndToldOnlyWhenTheDistanceChanged() {
+        val s = Stream()
+        s.picture(start)
+        repeat(FollowingReader.SAMPLES) { s.sound(start - seconds(78.0)) }
+        // The provider restarts its encoder: both streams on a new time base, the sound's first.
+        val later = start + seconds(1_000.0)
+        s.sound(later - seconds(78.0))
+        assertEquals(FollowingReader.SAMPLES, s.sound.got.size) // waits for the picture's new time
+        s.picture(later)
+        repeat(FollowingReader.SAMPLES) { s.sound(later - seconds(78.0)) }
+        val after = s.sound.times().drop(FollowingReader.SAMPLES)
+        assertEquals(FollowingReader.SAMPLES + 1, after.size)
+        for (pts in after) assertEquals(FollowingReader.IN_STEP, PesTimestamps.difference(pts, later))
+        // Still 78 s apart: nothing new to tell.
+        assertEquals(1, s.gaps.size)
+    }
+
+    @Test
+    fun anInStepChannelWhoseClocksRestartIsNotMoved() {
+        val s = Stream()
+        s.picture(start)
+        s.sound(start - seconds(0.2))
+        // Both restart on a new time base, the sound first: compared with the picture's old time,
+        // it would look 1000 s ahead of it.
+        val later = start + seconds(1_000.0)
+        val fed = listOf(later - seconds(0.2), later - seconds(0.16), later - seconds(0.12))
+        s.sound(fed[0])
+        s.picture(later)
+        s.sound(fed[1])
+        s.sound(fed[2])
+        assertEquals(listOf(start - seconds(0.2)) + fed, s.sound.times())
+        assertEquals(emptyList<Long>(), s.gaps)
     }
 
     @Test

@@ -1369,6 +1369,17 @@ XTREAM_MOCK_URL=http://127.0.0.1:18080 XTREAM_MOCK_EXPIRED_URL=http://127.0.0.1:
   ./gradlew :app:testDebugUnitTest --tests '*MockPanelTest' --rerun
 ```
 
+**A channel's own timestamps.** `TsFixtureTest` reads real MPEG-TS files, muxed by ffmpeg, through
+Media3's own `TsExtractor`, as a channel is read (under Robolectric, whose first run downloads the
+Android classes it needs): a working channel; one whose sound is stamped 78 s before its picture, as
+M24 Maroc's was; both again on a time base 1000 s on, as from a provider that restarts its encoder;
+and with TS packets lost on the way. It checks where each sound and picture sample ends up.
+`tools/make_ts_fixtures.py` makes the files in `app/src/test/resources/ts` again (needs ffmpeg):
+
+```bash
+python3 tools/make_ts_fixtures.py
+```
+
 ## Project structure
 
 ```

@@ -14,6 +14,9 @@ package com.fluxtv.app.playback
  * and its background tries then ask for the channel once every 30 s rather than six more times in
  * under a minute. A refusal (401, 403, 458…) keeps all six: another TV on the same subscription may
  * only be letting go of its connection.
+ *
+ * A stream that came in and did not play ([PlaybackProblem.STREAM]) gets as few as an answer does:
+ * each try waits up to 15 s for it, and the same stream a few seconds later is made the same way.
  */
 class RecoveryPolicy(
     private val maxAttempts: Int = 6,
@@ -33,7 +36,8 @@ class RecoveryPolicy(
      * provider said so with an HTTP status.
      */
     fun canRetry(problem: PlaybackProblem, answered: Boolean = false): Boolean {
-        val short = problem == PlaybackProblem.GONE || (answered && problem == PlaybackProblem.UNAVAILABLE)
+        val short = problem == PlaybackProblem.GONE || problem == PlaybackProblem.STREAM ||
+            (answered && problem == PlaybackProblem.UNAVAILABLE)
         return attempt < if (short) maxAttemptsWhenAnswered else maxAttempts
     }
 

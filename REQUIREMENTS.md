@@ -514,7 +514,14 @@ sections) is met in this implementation.
   colour, nothing to choose; FluxTV heals what is transient by itself (REQ-REC, REQ-BUF-005/006).
 - **Slow start or stall** — after 1.5 s without a picture (`BUSY_GRACE_MS`), the dots alone
   (`StreamNotice.Busy`); shorter ones show nothing, so zapping and a good line stay clean. The
-  watchdog still restarts the channel after 15 s (start) or 8 s (stall).
+  watchdog still restarts the channel after 15 s (start) or 8 s (stall). One that has 5 s or more
+  loaded by then and still does not play is not waiting on the connection, and is not said as one:
+  *This channel comes in, but does not play.* (a warning sign), with two quick retries before it, as
+  for an answer from the provider, and not counted towards a slow connection. The `[buffering]` line
+  says how much was loaded, what came in during the wait, and the pictures shown and sound decoded
+  (`StallReading`). M24 Maroc, before its sound stamped 78 s early was put in step, was such a
+  channel: its first picture, no sound, seconds loaded, and it was retried for ever as a failing
+  connection.
 - **Retrying** — the message of §20 with the icon of its cause (`StreamNotice.Retrying`;
   `PlaybackStatus.problem` is now set while retrying, not only on the prompt). The few seconds of
   quick retries after a provider's error status show the dots alone: what follows is the picture or
@@ -728,7 +735,11 @@ sections) is met in this implementation.
   with an icon (`PlaybackProblem`): no network (Wi-Fi crossed out), a connection that keeps failing
   (faint Wi-Fi), the provider refusing the channel (padlock; HTTP 401/402/403/429/458/509, such as
   another TV on the same subscription), the provider not having it (magnifier; 404/410), a decoder
-  that failed (TV), or else not on right now ("i"). A channel this TV cannot play at all
+  that failed or that Android took back (TV), a sound output that would not start (loudspeaker), a
+  stream that comes in and does not play (warning sign), the provider not sending it: not on right
+  now ("i"). An error no one is known to be at fault for (one Media3 does not name, its own checks)
+  says *This channel stopped playing.* ("i") and is not marked not on: it used to say the provider was
+  not sending the channel, and so did a sound output or decoder of this TV's that failed. A channel this TV cannot play at all
   shows a crossed-out TV and "▲ ▼ Change channel" instead of the dots, as nothing will bring it
   back. The quick retries before it show the same dots beside their message: six, over about 45 s,
   or two, over about 3 s, for a channel the provider answered with an error status other than a

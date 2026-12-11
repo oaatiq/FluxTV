@@ -792,7 +792,8 @@ class FluxPlayerController(
     /**
      * A decoder error gets one more try, a moment later and without a message, before the channel
      * is declared unplayable: a TV's hardware decoder can still be held by whatever used it last
-     * (just after a boot or a wake, or a quick zap) and be free again a second later.
+     * (just after a boot or a wake, or a quick zap) and be free again a second later. So can its
+     * sound output, while the TV set or an amplifier sets the HDMI sound up again.
      */
     private fun retryDecoderOnce() {
         decoderRetried = true
@@ -1031,8 +1032,14 @@ class FluxPlayerController(
      * server sends at the live rate fills no faster than it plays, so a dropout of a few seconds
      * outlasted the timeout while it refilled, and the reconnect threw that refill away and started
      * over with a thinner buffer than the one it had nearly rebuilt, which the next dropout emptied
-     * again: one stall after another. A stall that stopped filling, or that has that much in and
-     * still does not play, is not a matter of waiting, and is reconnected as before.
+     * again: one stall after another. A stall that stopped filling is not a matter of waiting, and
+     * is reconnected as before.
+     *
+     * Nor is one that has more than it needs to play on and still does not ([StallReading]): the
+     * data came, and what came does not play. That is reconnected too, a fresh start being what a
+     * stream that changed its make-up mid-way needs, but said as itself ([PlaybackProblem.STREAM]),
+     * not as a failing connection, and not counted towards a slow one. Either way the history says
+     * how much was loaded, what came in during the wait, and what the decoders made of it.
      */
     private fun startBufferingWatchdog(timeoutMs: Long = STALL_TIMEOUT_MS) {
         bufferingWatchdog?.cancel()
@@ -1040,6 +1047,8 @@ class FluxPlayerController(
         val waitOutRefill = timeoutMs == STALL_TIMEOUT_MS
         bufferingWatchdog = scope.launch {
             var bufferedMs = bundle?.player?.totalBufferedDuration ?: 0L
+            val received = bundle?.received
+            val bytesAtStart = received?.bytes ?: 0L
             var waitedMs = 0L
             while (true) {
                 delay(timeoutMs)
@@ -1052,11 +1061,24 @@ class FluxPlayerController(
                     nowBufferedMs < PlayerFactory.BUFFER_AFTER_STALL_MS
                 bufferedMs = nowBufferedMs
                 if (waitOutRefill && refilling && waitedMs < STALL_MAX_WAIT_MS) continue
+                val reading = StallReading(
+                    waitedMs = waitedMs,
+                    bufferedMs = nowBufferedMs,
+                    receivedBytes = ((received?.bytes ?: 0L) - bytesAtStart).coerceAtLeast(0L),
+                    picturesShown = p.videoDecoderCounters?.run { ensureUpdated(); renderedOutputBufferCount },
+                    soundBuffers = p.audioDecoderCounters?.run { ensureUpdated(); renderedOutputBufferCount }
+                )
+                if (reading.dataDoesNotPlay) {
+                    stallStartedMs = 0L
+                    logEvent("buffering", "${currentChannel?.name} does not play with plenty loaded: ${reading.describe()}")
+                    scheduleRetry(ErrorMapper.NOT_PLAYING, "loaded but not playing", PlaybackProblem.STREAM)
+                    return@launch
+                }
                 if (stallStartedMs > 0L) {
                     stallStartedMs = 0L
                     noteStall()
                 }
-                logEvent("buffering", "Prolonged buffering on ${currentChannel?.name}")
+                logEvent("buffering", "Prolonged buffering on ${currentChannel?.name}: ${reading.describe()}")
                 scheduleRetry(ErrorMapper.CONNECTION_INTERRUPTED, "prolonged buffering", PlaybackProblem.CONNECTION)
                 return@launch
             }
@@ -1467,7 +1489,7 @@ class FluxPlayerController(
             if (healRound == 0 || mapped.technical != lastHealFailure) logEvent("error", mapped.technical)
             when {
                 mapped.recoverable -> scheduleRetry(mapped.userMessage, mapped.technical, mapped.problem, mapped.answered)
-                mapped.kind == ErrorKind.DECODER && !decoderRetried -> retryDecoderOnce()
+                (mapped.kind == ErrorKind.DECODER || mapped.kind == ErrorKind.SOUND_OUTPUT) && !decoderRetried -> retryDecoderOnce()
                 mapped.keepTrying -> failAndKeepTrying(mapped.userMessage, mapped.technical, mapped.problem)
                 else -> updateStatus(PlaybackPhase.FAILED, mapped.userMessage, prompt = true, problem = mapped.problem)
             }

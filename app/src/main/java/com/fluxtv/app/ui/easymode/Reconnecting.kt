@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -260,7 +261,8 @@ fun WaitingDots(dotSize: Dp, modifier: Modifier = Modifier, color: Color = FluxA
  * Wi-Fi for a connection that keeps failing (or too slow), a padlock for a provider that refuses the
  * channel, a magnifier for one that does not have it, a TV for a decoder that failed (crossed out
  * when it cannot play the channel at all, with the pause sign on its screen when its picture
- * stopped), a loudspeaker for sound only, the pause sign for a channel paused, and "i" for the
+ * stopped), a loudspeaker for sound only or a sound output that would not start, a warning sign for
+ * a stream that comes in and does not play, the pause sign for a channel paused, and "i" for the
  * rest. Drawn here, as the icon set FluxTV carries has no Wi-Fi, TV, loudspeaker or pause sign.
  */
 @Composable
@@ -278,7 +280,9 @@ fun ProblemIcon(problem: PlaybackProblem, size: Dp, color: Color) {
             drawTv(color, crossed = false)
             drawPause(color, centerY = 0.45f, height = 0.24f)
         }
-        PlaybackProblem.SOUND_ONLY -> Canvas(modifier) { drawSpeaker(color) }
+        PlaybackProblem.SOUND_ONLY, PlaybackProblem.SOUND_OUTPUT -> Canvas(modifier) { drawSpeaker(color) }
+        PlaybackProblem.STREAM -> Image(Icons.Filled.Warning, null, modifier, colorFilter = ColorFilter.tint(color))
+        PlaybackProblem.OTHER -> Image(Icons.Filled.Info, null, modifier, colorFilter = ColorFilter.tint(color))
         PlaybackProblem.PAUSED -> Canvas(modifier) { drawPause(color, centerY = 0.5f, height = 0.64f) }
     }
 }

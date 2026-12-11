@@ -19,6 +19,8 @@ work = "2.9.1"
 shizuku = "13.1.5"
 zxing = "3.5.3"
 junit = "4.13.2"
+# Real Android classes in unit tests, for Media3's TsExtractor (TsFixtureTest).
+robolectric = "4.14.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -55,6 +57,7 @@ zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" 
 # Tests of the update logic (manifest, policy, download), run on the build machine.
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

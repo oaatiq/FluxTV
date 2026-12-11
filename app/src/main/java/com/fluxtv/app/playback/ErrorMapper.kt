@@ -6,7 +6,7 @@ import androidx.media3.datasource.HttpDataSource
 import com.fluxtv.app.AppName
 import com.fluxtv.app.thisDevice
 
-enum class ErrorKind { NETWORK, SOURCE, DECODER, DRM, NO_NETWORK, UNKNOWN }
+enum class ErrorKind { NETWORK, SOURCE, DECODER, SOUND_OUTPUT, DRM, NO_NETWORK, UNKNOWN }
 
 /**
  * Why a channel could not be brought back, as the recovery screen says it: [title] and [hint] in
@@ -20,6 +20,10 @@ enum class ErrorKind { NETWORK, SOURCE, DECODER, DRM, NO_NETWORK, UNKNOWN }
  * still, with no moving dots, and offers the way to another channel (NotOnWayOut); FluxTV goes on
  * checking in the background and shows the channel once it is back. The moving dots are kept for
  * what waiting does fix: a connection that fails or no network.
+ *
+ * [STREAM] and [OTHER] blame no one they cannot name: a stream that comes in and does not play may
+ * be the provider's fault or this TV's, and an error Media3 does not name is neither known to be.
+ * Before them, every such case said the provider was not sending the channel, and marked it not on.
  *
  * The last three are about a channel that does play, but not fully: they are said in the middle of
  * the picture while they last, never on the recovery screen.
@@ -63,6 +67,18 @@ enum class PlaybackProblem(
         "This $thisDevice could not play this channel.",
         "Its decoder may only be busy for now. ${AppName} keeps trying."
     ),
+    SOUND_OUTPUT(
+        "This $thisDevice's sound did not start.",
+        "Its sound output may only be busy for now. ${AppName} keeps trying."
+    ),
+    STREAM(
+        "This channel comes in, but does not play.",
+        "The provider's stream may have a fault, or this $thisDevice cannot play it. ${AppName} keeps trying."
+    ),
+    OTHER(
+        "This channel stopped playing.",
+        "${AppName} keeps trying."
+    ),
     FROZEN(
         "The picture has stopped.",
         "The sound plays on. ${AppName} restarts the picture by itself."
@@ -105,6 +121,9 @@ object ErrorMapper {
     const val CHANNEL_UNAVAILABLE = "The channel is not coming through. Trying again…"
     const val CANNOT_PLAY = "Unable to play this channel."
     const val NO_NETWORK = "No network connection."
+
+    /** While a channel is retried for what is neither the connection's fault nor known to be the provider's. */
+    const val NOT_PLAYING = "The channel is not playing. Trying again…"
 
     /**
      * HTTP answers with which a provider refuses this TV rather than the channel being missing:
@@ -161,10 +180,20 @@ object ErrorMapper {
 
             // A decoder that would not start, or stopped mid-stream, may only have been busy: still
             // held by what used it last, after a wake or a quick zap. Tried again in the background.
+            // Android taking the decoder back for another app is the same: it is free again later.
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
             PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
-            PlaybackException.ERROR_CODE_DECODING_FAILED ->
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ->
                 MappedError(ErrorKind.DECODER, CANNOT_PLAY, recoverable = false, technical, PlaybackProblem.DECODER, keepTrying = true)
+
+            // The TV's sound output would not open, or stopped taking sound: often held for a moment
+            // by the TV set or an amplifier while the HDMI sound is set up again. Not the provider's.
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED ->
+                MappedError(ErrorKind.SOUND_OUTPUT, CANNOT_PLAY, recoverable = false, technical, PlaybackProblem.SOUND_OUTPUT, keepTrying = true)
 
             // A format this TV has no decoder for, or beyond what its decoder can do: it will not
             // play however often it is tried.
@@ -185,8 +214,10 @@ object ErrorMapper {
             PlaybackException.ERROR_CODE_DRM_LICENSE_EXPIRED ->
                 MappedError(ErrorKind.DRM, CANNOT_PLAY, recoverable = false, technical, PlaybackProblem.CANNOT_PLAY)
 
+            // What Media3 does not name (1000), its own checks failing (1004), the picture's
+            // processing: nothing says the provider is not sending the channel, so it is not said.
             else ->
-                MappedError(ErrorKind.UNKNOWN, CHANNEL_UNAVAILABLE, recoverable = true, technical, PlaybackProblem.UNAVAILABLE)
+                MappedError(ErrorKind.UNKNOWN, NOT_PLAYING, recoverable = true, technical, PlaybackProblem.OTHER)
         }
     }
 

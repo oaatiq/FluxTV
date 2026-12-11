@@ -1,2 +1,4 @@
 *.sh text eol=lf
 *.lineage binary
+# MPEG-TS test files (TsFixtureTest), not TypeScript: bytes as they are.
+app/src/test/resources/ts/*.ts binary

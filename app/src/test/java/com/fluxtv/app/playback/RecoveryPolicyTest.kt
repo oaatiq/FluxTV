@@ -35,6 +35,14 @@ class RecoveryPolicyTest {
     }
 
     @Test
+    fun aStreamThatCameAndDidNotPlayGetsTwo() {
+        // Each try waits up to 15 s for it; the same stream a moment later is made the same way.
+        assertEquals(listOf(1_000L, 2_000L), pauses(PlaybackProblem.STREAM))
+        // What no one is known to be at fault for keeps all six.
+        assertEquals(6, pauses(PlaybackProblem.OTHER).size)
+    }
+
+    @Test
     fun aRefusalKeepsAllSix() {
         // Another TV on the same subscription may only be letting go of its connection.
         assertEquals(6, pauses(PlaybackProblem.REFUSED, answered = true).size)
