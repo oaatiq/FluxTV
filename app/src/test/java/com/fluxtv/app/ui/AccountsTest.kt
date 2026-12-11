@@ -98,12 +98,18 @@ class AccountsTest {
         assertEquals("The subscription allows one screen at a time, and it is in use. $AppName keeps trying.", loaded(account(active = 1, max = 1)))
         assertEquals("All 2 screens the subscription allows are in use. $AppName keeps trying.", loaded(account(active = 2, max = 2)))
         assertEquals("All 2 screens the subscription allows are in use. $AppName keeps trying.", loaded(account(active = 3, max = 2)))
-        // A screen free: the network, if it goes on.
+        // A screen free rules out the account, and proves nothing else: every other cause is said as
+        // one that may be, none first, the network among them.
         val free = loaded(account(active = 1, max = 2))!!
-        assertTrue(free, free.startsWith("The subscription is active, with a screen free now.") && free.contains("a VPN, or another country"))
-        // The panel does not count screens: both are said.
+        assertTrue(free, free.startsWith("The subscription is active, with a screen free. "))
+        for (cause in listOf("This channel alone", "an outdated address", "a provider fault", "this network (VPN, country)")) {
+            assertTrue("$cause: $free", free.contains(cause))
+        }
+        assertTrue(free, free.endsWith(" may be the cause."))
+        // The panel does not count screens: another device is one more that may be.
         val unknown = loaded(account(active = null, max = 2))!!
-        assertTrue(unknown, unknown.contains("Another device may be using it") && unknown.contains("a VPN"))
+        assertTrue(unknown, unknown.startsWith("The subscription is active. Another device, this channel alone,"))
+        assertTrue(unknown, unknown.endsWith(" may be the cause."))
         assertEquals(unknown, loaded(account(active = 1, max = null)))
         // A state it does not know, in the provider's word.
         assertTrue(loaded(account(status = "Pending"))!!.contains("“Pending”"))
@@ -118,6 +124,17 @@ class AccountsTest {
         assertEquals(null, failed(null, code = 403))
         assertEquals(null, failed(AccountProblem.Unreachable))
         assertEquals(null, failed(AccountProblem.NoLiveChannels))
+    }
+
+    @Test
+    fun eachRefusalHintFitsTheScreensTwoLines() {
+        val hints = listOf(
+            account(active = 1, max = 1), account(active = 2, max = 2), account(active = 1, max = 2),
+            account(active = null, max = null), account(status = "Disabled by admin")
+        ).map { refusalHint(it) } +
+            listOf(AccountProblem.WrongLogin, AccountProblem.Ended(march2027), AccountProblem.Stopped("Banned"))
+                .mapNotNull { refusalHint(RefreshOutcome.Failed("x", keptExisting = true, account = it)) }
+        for (hint in hints) assertTrue("${hint.length}: $hint", hint.length <= REFUSAL_HINT_MAX)
     }
 
     @Test

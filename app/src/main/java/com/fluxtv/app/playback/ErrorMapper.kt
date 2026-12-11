@@ -1,8 +1,10 @@
 package com.fluxtv.app.playback
 
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlaybackException
 import com.fluxtv.app.AppName
 import com.fluxtv.app.thisDevice
 
@@ -68,6 +70,10 @@ enum class PlaybackProblem(
         "This $thisDevice could not play this channel.",
         "Its decoder may only be busy for now. ${AppName} keeps trying."
     ),
+    SOUND_DECODER(
+        "This $thisDevice could not decode this channel's sound.",
+        "Its sound decoder may only be busy for now. ${AppName} keeps trying."
+    ),
     SOUND_OUTPUT(
         "This $thisDevice's sound did not start.",
         "Its sound output may only be busy for now. ${AppName} keeps trying."
@@ -96,7 +102,7 @@ enum class PlaybackProblem(
     ),
     NO_SOUND(
         "No sound.",
-        "This $thisDevice can't play the sound of this channel.",
+        "The picture plays without sound: its stream has none, or this $thisDevice cannot decode it.",
         healing = false
     )
 }
@@ -190,8 +196,11 @@ object ErrorMapper {
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
             PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
             PlaybackException.ERROR_CODE_DECODING_FAILED,
-            PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ->
-                MappedError(ErrorKind.DECODER, CANNOT_PLAY, recoverable = false, technical, PlaybackProblem.DECODER, keepTrying = true)
+            PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED -> {
+                // Said as the sound's when the sound's decoder failed: the picture's may be fine.
+                val problem = if (fromSound(error)) PlaybackProblem.SOUND_DECODER else PlaybackProblem.DECODER
+                MappedError(ErrorKind.DECODER, CANNOT_PLAY, recoverable = false, technical, problem, keepTrying = true)
+            }
 
             // The TV's sound output would not open, or stopped taking sound: often held for a moment
             // by the TV set or an amplifier while the HDMI sound is set up again. Not the provider's.
@@ -242,6 +251,10 @@ object ErrorMapper {
         ).joinToString(" — ")
         return if (detail.isEmpty()) error.errorCodeName else "${error.errorCodeName}: $detail"
     }
+
+    /** Whether [error] is the sound renderer's: what it was rendering is a sound format. */
+    fun fromSound(error: PlaybackException): Boolean =
+        MimeTypes.isAudio((error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType)
 
     /** The status a server answered with, when that is what failed. */
     fun httpStatus(error: PlaybackException): Int? =

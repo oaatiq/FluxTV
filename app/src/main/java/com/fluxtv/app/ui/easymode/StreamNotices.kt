@@ -26,6 +26,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fluxtv.app.playback.NoSound
 import com.fluxtv.app.playback.PlaybackPhase
 import com.fluxtv.app.playback.PlaybackProblem
 import com.fluxtv.app.playback.PlaybackStatus
@@ -61,21 +62,26 @@ sealed interface StreamNotice {
 /**
  * The connection itself, said in a corner for as long as it lasts, whatever else is on screen:
  * [NO_NETWORK] even while the channel still plays from what it buffered, [SLOW] when the channel
- * keeps stopping to load. Each with the icon the reconnecting screen uses for it. [NO_SOUND] is not
- * the connection's, but is said the same way: a picture that plays without its sound, which this TV
- * cannot decode, needs its picture left clear; the connection's come first.
+ * keeps stopping to load. Each with the icon the reconnecting screen uses for it.
+ *
+ * The last two are not the connection's ([isConnection] false), but are said the same way, after
+ * it: a picture playing without sound needs the picture left clear. [NO_SOUND_TRACK]: the stream
+ * has none (the provider's); [SOUND_UNSUPPORTED]: its format is one this TV cannot decode.
  */
-enum class ConnectionNotice(val label: String, val problem: PlaybackProblem) {
+enum class ConnectionNotice(val label: String, val problem: PlaybackProblem, val isConnection: Boolean = true) {
     NO_NETWORK("No network connection", PlaybackProblem.NO_NETWORK),
     SLOW("Slow connection", PlaybackProblem.CONNECTION),
-    NO_SOUND("No sound", PlaybackProblem.NO_SOUND)
+    NO_SOUND_TRACK("No sound track found", PlaybackProblem.NO_SOUND, isConnection = false),
+    SOUND_UNSUPPORTED("Sound format not supported", PlaybackProblem.NO_SOUND, isConnection = false)
 }
 
 /** What [ConnectionNotice] the playback calls for now, if any. */
 fun PlaybackStatus.connectionNotice(): ConnectionNotice? = when {
     networkLost -> ConnectionNotice.NO_NETWORK
     slowConnection -> ConnectionNotice.SLOW
-    noSound && phase == PlaybackPhase.PLAYING -> ConnectionNotice.NO_SOUND
+    phase != PlaybackPhase.PLAYING -> null
+    noSound == NoSound.NO_TRACK -> ConnectionNotice.NO_SOUND_TRACK
+    noSound == NoSound.UNSUPPORTED -> ConnectionNotice.SOUND_UNSUPPORTED
     else -> null
 }
 

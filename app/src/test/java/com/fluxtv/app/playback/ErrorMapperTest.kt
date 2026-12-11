@@ -1,6 +1,10 @@
 package com.fluxtv.app.playback
 
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.exoplayer.ExoPlaybackException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -45,6 +49,31 @@ class ErrorMapperTest {
         assertEquals(ErrorKind.DECODER, mapped.kind)
         assertEquals(PlaybackProblem.DECODER, mapped.problem)
         assertTrue(mapped.keepTrying)
+    }
+
+    @Test
+    fun aDecoderThatFailedIsSaidAsTheSoundsOrThePictures() {
+        fun renderer(mime: String, code: Int) = ErrorMapper.map(
+            ExoPlaybackException.createForRenderer(
+                RuntimeException("test"), "renderer", 1, Format.Builder().setSampleMimeType(mime).build(),
+                C.FORMAT_HANDLED, false, code
+            ),
+            hasNetwork = true
+        )
+        for (code in listOf(
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED
+        )) {
+            val sound = renderer(MimeTypes.AUDIO_AC3, code)
+            assertEquals(PlaybackProblem.SOUND_DECODER, sound.problem)
+            // Tried again as the picture's decoder is: once at once, then in the background.
+            assertEquals(ErrorKind.DECODER, sound.kind)
+            assertTrue(sound.keepTrying)
+            assertEquals(PlaybackProblem.DECODER, renderer(MimeTypes.VIDEO_H264, code).problem)
+        }
+        // An error that names no renderer is not put on the sound.
+        assertEquals(PlaybackProblem.DECODER, map(PlaybackException.ERROR_CODE_DECODING_FAILED).problem)
     }
 
     @Test

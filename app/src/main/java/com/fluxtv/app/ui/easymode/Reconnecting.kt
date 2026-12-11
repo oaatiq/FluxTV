@@ -263,8 +263,8 @@ fun WaitingDots(dotSize: Dp, modifier: Modifier = Modifier, color: Color = FluxA
  * Wi-Fi for a connection that keeps failing (or too slow), a padlock for a provider that refuses the
  * channel, a magnifier for one that does not have it, a TV for a decoder that failed (crossed out
  * when it cannot play the channel at all, with the pause sign on its screen when its picture
- * stopped), a loudspeaker for sound only or a sound output that would not start (crossed out for a
- * picture without its sound), a warning sign for
+ * stopped), a loudspeaker for sound only or a sound decoder or output that failed (crossed out for
+ * a picture without sound), a warning sign for
  * a stream that comes in and does not play, the pause sign for a channel paused, and "i" for the
  * rest. Drawn here, as the icon set FluxTV carries has no Wi-Fi, TV, loudspeaker or pause sign.
  */
@@ -278,6 +278,7 @@ fun ProblemIcon(problem: PlaybackProblem, size: Dp, color: Color) {
         PlaybackProblem.GONE -> Image(Icons.Filled.Search, null, modifier, colorFilter = ColorFilter.tint(color))
         PlaybackProblem.UNAVAILABLE -> Image(Icons.Filled.Info, null, modifier, colorFilter = ColorFilter.tint(color))
         PlaybackProblem.DECODER -> Canvas(modifier) { drawTv(color, crossed = false) }
+        PlaybackProblem.SOUND_DECODER -> Canvas(modifier) { drawSpeaker(color, crossed = false) }
         PlaybackProblem.CANNOT_PLAY -> Canvas(modifier) { drawTv(color, crossed = true) }
         PlaybackProblem.FROZEN -> Canvas(modifier) {
             drawTv(color, crossed = false)

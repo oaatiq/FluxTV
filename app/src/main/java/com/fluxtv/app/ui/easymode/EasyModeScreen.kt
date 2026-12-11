@@ -136,7 +136,8 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
                     onToggleFavorite = { vm.toggleFavorite(it, announce = true) },
                     onOpenSettings = vm::requestAdmin,
                     guide = guide.takeIf { state.settings.programmeInList },
-                    connection = connection,
+                    // Only the connection's: it is why channels picked now may not start.
+                    connection = connection?.takeIf { it.isConnection },
                     onOpenLibrary = if (state.libraryAvailable) vm::openLibrary else null,
                     onOpenPlaylists = if (state.switchablePlaylists.isNotEmpty()) vm::openPlaylists else null
                 )
