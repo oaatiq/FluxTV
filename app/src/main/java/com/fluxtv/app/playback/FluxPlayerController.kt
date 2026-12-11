@@ -830,6 +830,15 @@ class FluxPlayerController(
         streamAddress(url).substringBefore('?').substringBefore('#').endsWith(".m3u", ignoreCase = true)
 
     /**
+     * Whether the channel being tuned is opened as one stream, as IPTV panels send MPEG-TS
+     * (/live/user/password/id.ts), rather than as HLS or DASH, which come in requests.
+     */
+    private fun opensAsOneStream(): Boolean {
+        val channel = currentChannel ?: return false
+        return !loadAsHls && Util.inferContentType(Uri.parse(streamAddress(channel.url))) == C.CONTENT_TYPE_OTHER
+    }
+
+    /**
      * Opened as HLS on its first try, and the answer is not an HLS playlist: the address is opened as
      * it is, straight away and without a message, and from the start next time. One that has played
      * as HLS before stays HLS, and its retries go on that way.
@@ -963,6 +972,14 @@ class FluxPlayerController(
      * A provider that sends, if slowly, is waited for as before: the channel is on its way. One that
      * has not answered at all is left to the connection's own timeouts and to the watchdog
      * ([startBufferingWatchdog]): that is a connection failing, not the provider saying no.
+     *
+     * A provider that sends a little and then stops ([FirstSeconds.STOPPED]) is not sending the
+     * channel either, and is treated the same: many IPTV panels hand whoever asks for a channel whose
+     * source has stopped the last seconds they still hold of it. One still picture shows, often
+     * minutes old, and the channel never starts. As that little counted as sending, such a channel
+     * was retried as a failing connection, under "Connection interrupted. Trying again…", for as
+     * long as the Viewer stayed on it. Told for a channel sent as one stream ([opensAsOneStream]),
+     * looked for every [NO_DATA_CHECK_MS] from the end of the window until the channel starts.
      */
     private fun startNoDataWatch() {
         noDataWatch?.cancel()
@@ -970,19 +987,28 @@ class FluxPlayerController(
         val answers = b.received.opened
         val bytes = b.received.bytes
         val windowMs = if (silentTries == 0 && healRound == 0) NO_DATA_MS else NO_DATA_AGAIN_MS
+        val watch = FirstSecondsWatch(windowMs, oneStream = opensAsOneStream(), answers, bytes)
         noDataWatch = scope.launch {
-            delay(windowMs)
-            if (bundle !== b || !onScreen || b.player.playbackState != Player.STATE_BUFFERING) return@launch
-            val seen = FirstSeconds.of(answers = b.received.opened - answers, bytes = b.received.bytes - bytes)
-            if (seen != FirstSeconds.SILENT) return@launch
-            val reason = "the provider answered but sent nothing in ${windowMs / 1000} s"
+            val startedMs = SystemClock.elapsedRealtime()
+            var seen: FirstSeconds? = null
+            while (seen == null) {
+                delay(NO_DATA_CHECK_MS)
+                if (bundle !== b || !onScreen || b.player.playbackState != Player.STATE_BUFFERING) return@launch
+                seen = watch.look(SystemClock.elapsedRealtime() - startedMs, b.received.opened, b.received.bytes)
+            }
+            val reason = if (seen == FirstSeconds.STOPPED) {
+                "the provider sent a little of the channel, then nothing for ${FirstSeconds.NOTHING_MORE_MS / 1000} s"
+            } else {
+                "the provider answered but sent nothing in ${windowMs / 1000} s"
+            }
             bufferingWatchdog?.cancel()
+            retryJob?.cancel()
             if (healRound == 0 && silentTries == 0) {
                 silentTries = 1
-                logEvent("recovery", "${currentChannel?.name}: $reason; trying once more on a new connection")
+                val sent = if (seen == FirstSeconds.STOPPED) " (${dataAmount(b.received.bytes - bytes)} in all)" else ""
+                logEvent("recovery", "${currentChannel?.name}: $reason$sent; trying once more on a new connection")
                 reprepareCurrent(reason = null)
             } else {
-                retryJob?.cancel()
                 // The connection held open for nothing is let go: a provider that counts this
                 // subscription's connections would count it as a TV watching.
                 b.player.stop()
@@ -1026,6 +1052,10 @@ class FluxPlayerController(
         val waitOutRefill = timeoutMs == STALL_TIMEOUT_MS
         bufferingWatchdog = scope.launch {
             var bufferedMs = bundle?.player?.totalBufferedDuration ?: 0L
+            // What had come in when the wait began, for the history: a provider sending too slowly
+            // and one that sends nothing more read differently there.
+            val received = bundle?.received
+            val receivedAtStart = received?.bytes ?: 0L
             var waitedMs = 0L
             while (true) {
                 delay(timeoutMs)
@@ -1042,7 +1072,15 @@ class FluxPlayerController(
                     stallStartedMs = 0L
                     noteStall()
                 }
-                logEvent("buffering", "Prolonged buffering on ${currentChannel?.name}")
+                val came = if (received != null && bundle?.received === received) {
+                    ": ${dataAmount(received.bytes - receivedAtStart)} came in ${waitedMs / 1000} s, " +
+                        String.format(Locale.ROOT, "%.1f s buffered", nowBufferedMs / 1000.0)
+                } else {
+                    ""
+                }
+                logEvent("buffering", "Prolonged buffering on ${currentChannel?.name}$came")
+                // This try is given up: the start's own watch ends with it, and a new one comes with the next.
+                noDataWatch?.cancel()
                 scheduleRetry(ErrorMapper.CONNECTION_INTERRUPTED, "prolonged buffering", PlaybackProblem.CONNECTION)
                 return@launch
             }
@@ -1713,6 +1751,9 @@ class FluxPlayerController(
          */
         const val NO_DATA_MS = 6_000L
         const val NO_DATA_AGAIN_MS = 8_000L
+
+        /** How often [startNoDataWatch] looks at what has come in, for a provider that stopped sending. */
+        const val NO_DATA_CHECK_MS = 1_000L
 
         /** How long a channel found not on is kept from being offered as the way out of another. */
         const val NOT_ON_MEMORY_MS = 10 * 60_000L

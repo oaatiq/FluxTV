@@ -702,8 +702,9 @@ sections) is met in this implementation.
   to choose (OK still tries at once, ▲ ▼ still change channel). The moving dots mean "wait, it is
   coming" and are kept for what waiting fixes (no network, a connection that keeps failing).
 - **A channel that is not on** (`PlaybackProblem.notOn`: the provider answered with an error status
-  such as 503, or 404/410, or answered and then sent nothing) — said within seconds rather than after
-  minutes of dots, so that an elderly Viewer does not wait in front of a channel that is not coming:
+  such as 503, or 404/410, or answered and then sent nothing, or only a little) — said within seconds
+  rather than after minutes of dots, so that an elderly Viewer does not wait in front of a channel that
+  is not coming:
   the same screen, still, with the "i" (or magnifier) icon and *This channel is not on right now.*
   (*The provider does not have this channel.* for 404/410), and one way out on OK, in words with the
   channel's number and name (`NotOnWayOut`, `NotOnKeys`): *Watch 882 · Arrabiaa HD*, the same
@@ -721,7 +722,16 @@ sections) is met in this implementation.
   try on a new connection, which a panel starting a channel's source for its first viewer may need,
   and after 8 s more of nothing the screen says the channel is not on, about 14 s after the tune
   (`FluxPlayerController.startNoDataWatch`, counting what arrives with `PlayerFactory.ReceivedData`);
-  it used to be about 2.5 min of dots. The connection held open for nothing is closed. A provider
+  it used to be about 2.5 min of dots. The connection held open for nothing is closed. A channel sent
+  as one stream (MPEG-TS) that brings a little and
+  then less than 4 KB for 4 s while it starts (`FirstSeconds.STOPPED`, looked for every second from the
+  end of those 6 s, or 8 s, until it starts) is treated the same: many panels hand whoever asks for a
+  channel whose source has stopped the last seconds they still hold of it, so one still picture shows,
+  often minutes old, and the channel never starts. As that little counted as sending, such a channel
+  was retried as a failing connection, under *Connection interrupted. Trying again…*, for as long as
+  the Viewer stayed on it. HLS comes in requests with pauses between them and is left to the watchdog.
+  The history's *Prolonged buffering* line says how much came in during the wait and how much of it
+  was buffered, which tells a provider sending too slowly from one sending nothing more. A provider
   that sends slowly is waited for as before, and one that does not answer at all is left to the
   connection's timeouts and the watchdog. A refusal (401/403/458…) keeps its six quick retries:
   another TV on the subscription may only be letting go of its connection. Why is in small print at the bottom
