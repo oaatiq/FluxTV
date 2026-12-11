@@ -159,12 +159,16 @@ object PlayerFactory {
     /**
      * [httpClient]: the client the playlist downloads use too (see AppContainer).
      * [pauseOnNoisyAudio]: pause when the sound loses its output (headphones unplugged); phones only.
+     * [onSoundRealigned]: a plain MPEG-TS channel's sound was stamped this far from its picture
+     * (microseconds, negative: behind) and is played in step with it, or 0 once it is stamped in step
+     * again (see [FollowingReader]). Called on Media3's loading thread.
      */
     fun create(
         context: Context,
         maxVideoHeight: Int,
         pauseOnNoisyAudio: Boolean,
-        httpClient: () -> OkHttpClient
+        httpClient: () -> OkHttpClient,
+        onSoundRealigned: (Long) -> Unit = {}
     ): Bundle {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -207,7 +211,9 @@ object PlayerFactory {
         val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
         // A plain stream the provider answers with an error is not asked for again at once by Media3:
         // the controller's retries, with their pauses, are the only ones (ChannelLoadErrorPolicy).
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        // Plain MPEG-TS whose sound is stamped far from its picture is put back in step
+        // (LiveExtractorsFactory); HLS and DASH keep Media3's own extractors.
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, LiveExtractorsFactory(onSoundRealigned))
             .setLoadErrorHandlingPolicy(ChannelLoadErrorPolicy())
 
         val channelSwitch = ChannelSwitchSignal()

@@ -46,6 +46,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 
 /**
  * Owns a single, reused ExoPlayer and implements the spec's reliability philosophy:
@@ -621,11 +622,24 @@ class FluxPlayerController(
         diagnosticsStore.clear()
     }
 
+    /** The channel's sound was stamped [gapUs] from its picture and is now played in step (0: in step again). */
+    private fun logSoundRealigned(gapUs: Long) {
+        val message = if (gapUs == 0L) {
+            "Sound stamped in step with the picture again"
+        } else {
+            val side = if (gapUs < 0) "behind" else "ahead of"
+            "Sound stamped %.1f s %s the picture: played in step with it".format(Locale.ROOT, abs(gapUs) / 1e6, side)
+        }
+        logEvent("playback", message)
+    }
+
     // ---- internals ----
 
     private fun ensurePlayer() {
         if (bundle != null) return
-        val created = PlayerFactory.create(context, maxVideoHeight, pauseOnNoisyAudio, httpClient)
+        val created = PlayerFactory.create(context, maxVideoHeight, pauseOnNoisyAudio, httpClient) { gapUs ->
+            scope.launch { logSoundRealigned(gapUs) }
+        }
         created.evenVolume.leveler.enabled = evenVolume
         created.player.addListener(playerListener)
         created.player.addAnalyticsListener(analyticsListener)
