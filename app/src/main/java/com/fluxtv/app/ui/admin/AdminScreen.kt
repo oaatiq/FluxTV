@@ -1577,6 +1577,8 @@ private fun DiagnosticsSection(state: UiState, vm: AppViewModel) {
                     InfoRow("Frame rate", frameRateLabel(d))
                     InfoRow("Video codec", d.videoCodec ?: "—")
                     InfoRow("Audio codec", d.audioCodec ?: "—")
+                    InfoRow("Sound decoder", d.audioDecoder ?: "—")
+                    InfoRow("Sound output", d.soundOutput ?: "—")
                     InfoRow("Video bitrate", if (d.videoBitrate > 0) "${d.videoBitrate / 1000} kbps" else "—")
                     InfoRow("Estimated bandwidth", if (d.bandwidthBps > 0) formatMbps(d.bandwidthBps) else "—")
                     InfoRow("Buffered", "${d.bufferedMs / 1000} s")

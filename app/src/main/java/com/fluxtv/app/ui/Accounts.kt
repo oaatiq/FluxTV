@@ -1,5 +1,6 @@
 package com.fluxtv.app.ui
 
+import com.fluxtv.app.AppName
 import com.fluxtv.app.data.repository.RefreshOutcome
 import com.fluxtv.app.data.xtream.AccountProblem
 import com.fluxtv.app.data.xtream.XtreamAccount
@@ -69,6 +70,50 @@ fun signInProblemText(outcome: RefreshOutcome.Failed): String {
         code != null -> "The provider's server did not send the channels (error $code). Try again later."
         outcome.noChannels -> accountProblemText(AccountProblem.NoLiveChannels)
         else -> accountProblemText(AccountProblem.Unreachable)
+    }
+}
+
+/**
+ * What the playlist reload a refused channel asks for ([outcome]) says about why the provider refuses
+ * it, for the reconnecting screen in place of its guess ("Another TV may be using the same
+ * subscription, or the subscription has ended"); null when it says nothing more: a playlist that is
+ * not an account, or a server that said nothing about the account.
+ *
+ * The provider's answer to a channel (403, mostly) is the same for an ended subscription, every
+ * screen in use and a network it does not serve; its sign-in, done again by the reload, tells them
+ * apart.
+ */
+fun refusalHint(outcome: RefreshOutcome): String? = when (outcome) {
+    is RefreshOutcome.Failed -> when (val problem = outcome.account) {
+        AccountProblem.WrongLogin -> "The provider no longer accepts this account's user name and password."
+        is AccountProblem.Ended, is AccountProblem.Stopped -> accountProblemText(problem)
+        AccountProblem.Unreachable, AccountProblem.NoLiveChannels, null -> null
+    }
+    is RefreshOutcome.Success -> outcome.account?.let { refusalHint(it) }
+}
+
+/**
+ * Why a channel is refused, by how [account] stands, signed in to just after. The screens in use are
+ * counted at the sign-in, a moment after the refusal: a count that has just gone down (this TV's
+ * last channel, counted a little longer by the provider) is no proof of a network the
+ * provider does not serve, so that is said as what to think of if it goes on.
+ */
+internal fun refusalHint(account: XtreamAccount): String {
+    if (!account.status.equals("Active", ignoreCase = true)) {
+        return "The provider says this account is “${account.status}”. Contact the provider."
+    }
+    val max = account.maxConnections
+    val active = account.activeConnections
+    return when {
+        max != null && active != null && active >= max ->
+            if (max == 1) "The subscription allows one screen at a time, and it is in use. $AppName keeps trying."
+            else "All $max screens the subscription allows are in use. $AppName keeps trying."
+        max != null && active != null ->
+            "The subscription is active, with a screen free now. $AppName keeps trying; if this goes on, the " +
+                "provider may not allow this network (a VPN, or another country)."
+        else ->
+            "The subscription is active. Another device may be using it, or the provider may not allow this " +
+                "network (a VPN, or another country)."
     }
 }
 

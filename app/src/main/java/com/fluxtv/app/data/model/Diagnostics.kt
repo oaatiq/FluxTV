@@ -17,6 +17,10 @@ data class DiagnosticsSnapshot(
     val audioCodec: String? = null,
     val videoDecoder: String? = null,
     val hardwareDecoding: Boolean? = null,
+    /** The sound's decoder; null when there is none, the sound being passed through (see [soundOutput]). */
+    val audioDecoder: String? = null,
+    /** How the sound leaves FluxTV: "PCM, 48 kHz, 2 channels", "AC-3 passed through undecoded…" (SoundOutput). */
+    val soundOutput: String? = null,
     val bufferedMs: Long = 0L,
     val bandwidthBps: Long = 0L,
     val droppedFrames: Int = 0,

@@ -72,7 +72,8 @@ private val Backdrop = Color(0xF00A0F18)
  * knows, and dots that move slowly while FluxTV brings the channel back by itself, with one word
  * under them for those who read (REQ-SEN-013). There is nothing to choose: the picture comes back
  * on its own, OK tries again at once, ▲ ▼ change channel as always. Why it happened is in small
- * print at the bottom, with an icon, for whoever looks after the TV.
+ * print at the bottom, with an icon, for whoever looks after the TV: [problem]'s title and [hint],
+ * its own unless more is known (PlaybackStatus.hint: what the account's sign-in says of a refusal).
  *
  * The moving dots mean "wait, it is coming", and are kept for what waiting does fix: no network, a
  * connection that keeps failing. A channel the provider has said is not there for now
@@ -91,6 +92,7 @@ fun ReconnectingScreen(
     channel: Channel?,
     problem: PlaybackProblem,
     modifier: Modifier = Modifier,
+    hint: String = problem.hint,
     compact: Boolean = false,
     actions: (@Composable () -> Unit)? = null
 ) {
@@ -136,7 +138,7 @@ fun ReconnectingScreen(
                     // In small, the reason in words only where the middle has not said it already.
                     if (compact && waiting) {
                         Spacer(Modifier.height(8.dp))
-                        Reason(problem, compact = true)
+                        Reason(problem, hint, compact = true)
                     }
                     if (actions != null) {
                         Spacer(Modifier.height(if (roomy) 32.dp else 14.dp))
@@ -149,7 +151,7 @@ fun ReconnectingScreen(
                     Modifier.fillMaxWidth().overscan().padding(bottom = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Reason(problem, compact = false)
+                    Reason(problem, hint, compact = false)
                 }
             }
         }
@@ -193,7 +195,7 @@ private fun ChannelMark(channel: Channel, roomy: Boolean) {
 
 /** Why, in small print with its icon: for the family, not something the Viewer has to read. */
 @Composable
-private fun Reason(problem: PlaybackProblem, compact: Boolean) {
+private fun Reason(problem: PlaybackProblem, hint: String, compact: Boolean) {
     Row(
         Modifier
             .widthIn(max = if (compact) 480.dp else 900.dp)
@@ -206,8 +208,8 @@ private fun Reason(problem: PlaybackProblem, compact: Boolean) {
             // An icon with the title in the middle of the screen has said the title already.
             when {
                 compact -> problem.title
-                problem.healing && !problem.notOn -> "${problem.title} ${problem.hint}"
-                else -> problem.hint
+                problem.healing && !problem.notOn -> "${problem.title} $hint"
+                else -> hint
             },
             maxLines = if (compact) 1 else 2,
             overflow = TextOverflow.Ellipsis,
@@ -261,7 +263,8 @@ fun WaitingDots(dotSize: Dp, modifier: Modifier = Modifier, color: Color = FluxA
  * Wi-Fi for a connection that keeps failing (or too slow), a padlock for a provider that refuses the
  * channel, a magnifier for one that does not have it, a TV for a decoder that failed (crossed out
  * when it cannot play the channel at all, with the pause sign on its screen when its picture
- * stopped), a loudspeaker for sound only or a sound output that would not start, a warning sign for
+ * stopped), a loudspeaker for sound only or a sound output that would not start (crossed out for a
+ * picture without its sound), a warning sign for
  * a stream that comes in and does not play, the pause sign for a channel paused, and "i" for the
  * rest. Drawn here, as the icon set FluxTV carries has no Wi-Fi, TV, loudspeaker or pause sign.
  */
@@ -280,7 +283,8 @@ fun ProblemIcon(problem: PlaybackProblem, size: Dp, color: Color) {
             drawTv(color, crossed = false)
             drawPause(color, centerY = 0.45f, height = 0.24f)
         }
-        PlaybackProblem.SOUND_ONLY, PlaybackProblem.SOUND_OUTPUT -> Canvas(modifier) { drawSpeaker(color) }
+        PlaybackProblem.SOUND_ONLY, PlaybackProblem.SOUND_OUTPUT -> Canvas(modifier) { drawSpeaker(color, crossed = false) }
+        PlaybackProblem.NO_SOUND -> Canvas(modifier) { drawSpeaker(color, crossed = true) }
         PlaybackProblem.STREAM -> Image(Icons.Filled.Warning, null, modifier, colorFilter = ColorFilter.tint(color))
         PlaybackProblem.OTHER -> Image(Icons.Filled.Info, null, modifier, colorFilter = ColorFilter.tint(color))
         PlaybackProblem.PAUSED -> Canvas(modifier) { drawPause(color, centerY = 0.5f, height = 0.64f) }
@@ -346,8 +350,8 @@ internal fun DrawScope.drawPause(color: Color, centerY: Float, height: Float) {
     }
 }
 
-/** A loudspeaker with two sound waves: the sound plays, and nothing else does. */
-private fun DrawScope.drawSpeaker(color: Color) {
+/** A loudspeaker with two sound waves: the sound plays, and nothing else does; [crossed] strikes it out. */
+private fun DrawScope.drawSpeaker(color: Color, crossed: Boolean) {
     val w = size.minDimension
     val left = (size.width - w) / 2
     val top = (size.height - w) / 2
@@ -375,6 +379,7 @@ private fun DrawScope.drawSpeaker(color: Color) {
             style = Stroke(w * 0.08f, cap = StrokeCap.Round)
         )
     }
+    if (crossed) drawSlash(color, w * 0.08f)
 }
 
 /** A stroke from top left to bottom right, with a gap cut around it so it reads over the drawing. */

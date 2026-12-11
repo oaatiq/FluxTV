@@ -626,14 +626,18 @@ class AppViewModel(
     private suspend fun reloadPlaylistForRecovery() {
         val settings = container.settingsRepository.settings.first()
         val playlist = settings.activePlaylist ?: return
-        val result = when (val outcome = container.channelRepository.refresh(playlist, settings.effectiveUserAgent)) {
-            is RefreshOutcome.Success -> "Playlist reloaded: ${outcome.count} channels"
+        val outcome = container.channelRepository.refresh(playlist, settings.effectiveUserAgent)
+        val result = when (outcome) {
+            is RefreshOutcome.Success -> "Playlist reloaded: ${outcome.count} channels" +
+                (outcome.account?.let { " (${XtreamClient.describe(it)})" } ?: "")
             is RefreshOutcome.Failed -> "Playlist reload failed" +
                 (outcome.httpCode?.let { " (HTTP $it)" } ?: "") +
                 (outcome.account?.let { " (${XtreamClient.describe(it)})" } ?: "") +
                 if (outcome.keptExisting) ": keeping the channels there are" else ""
         }
-        container.playerController.logPlaylistReload(result)
+        // What the sign-in said of the account tells the refusal screen why, where the channel's own
+        // answer (403, mostly) could not.
+        container.playerController.logPlaylistReload(result, refusalHint(outcome))
     }
 
     // ---------- programme guide ----------
@@ -1306,6 +1310,7 @@ class AppViewModel(
         when (outcome) {
             is RefreshOutcome.Success -> {
                 container.settingsRepository.setActivePlaylist(playlist.id)
+                container.playerController.playlistChanged()
                 log("Now using “${playlist.name}” (${outcome.count} channels)")
                 tuneActivePlaylist()
             }
@@ -1357,6 +1362,7 @@ class AppViewModel(
             val message = when (outcome) {
                 is RefreshOutcome.Success -> {
                     container.settingsRepository.setPlaylistLink(id, newLink, type, outcome.accountNote())
+                    if (inUse) container.playerController.playlistChanged()
                     log("New link for “${playlist.name}” (${outcome.count} channels)")
                     if (isAccountLink(newLink, type)) "Sign-in saved: ${outcome.count} channels."
                     else "Link saved: ${outcome.count} channels."

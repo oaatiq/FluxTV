@@ -346,6 +346,13 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
             AccountProblem.NoLiveChannels -> "no live channels"
         }
 
+        /** How [account] stands, for the history: "Active, 2 of 2 screens in use". */
+        fun describe(account: XtreamAccount): String {
+            val max = account.maxConnections ?: return account.status
+            val active = account.activeConnections
+            return if (active != null) "${account.status}, $active of $max screens in use" else "${account.status}, up to $max screens"
+        }
+
         /**
          * The format channels are asked for in: the one the link names when the account may use it,
          * else MPEG-TS, which FluxTV is tuned for and nearly every account may use, else HLS.

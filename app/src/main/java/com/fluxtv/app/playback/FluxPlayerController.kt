@@ -16,6 +16,7 @@ import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
@@ -107,6 +108,16 @@ class FluxPlayerController(
     private var recoveryCount = 0
     private var droppedFramesTotal = 0
     private var lastVideoDecoder: String? = null
+
+    /** The sound's decoder (null while it is passed through) and output, as last written to the history. */
+    private var lastAudioDecoder: String? = null
+    private var lastSoundOutput: String? = null
+
+    /**
+     * The kinds of sound fault Media3 recovered from on the channel tuned (see onAudioSinkError),
+     * each written to the history once: a stream that loses packets can make one every few seconds.
+     */
+    private val soundFaultsWritten = HashSet<String>()
 
     /** Whether this start of the channel has had its one retry after a decoder error. */
     private var decoderRetried = false
@@ -316,8 +327,9 @@ class FluxPlayerController(
         stallStartedMs = 0L
         // Stalls and the picture belong to the channel they happened on; the network does not.
         recentStalls.clear()
+        soundFaultsWritten.clear()
         slowConnectionJob?.cancel()
-        _status.value = _status.value.copy(slowConnection = false, pictureProblem = null)
+        _status.value = _status.value.copy(slowConnection = false, pictureProblem = null, noSound = false)
         // Choosing a channel is the Viewer asking for it to play, whatever Android paused before.
         _pausedBySystem.value = false
         _pausedByViewer.value = false
@@ -337,6 +349,8 @@ class FluxPlayerController(
             // keep showing it until a new decoder replaces it.
             videoDecoder = lastVideoDecoder,
             hardwareDecoding = lastVideoDecoder?.let { !isSoftwareDecoderName(it) },
+            audioDecoder = lastAudioDecoder,
+            soundOutput = lastSoundOutput,
             // What is typical is of the channels before this one, and stays while it is tuned.
             typicalPictureTimeMs = pictureTimes.typical,
             pictureTimesCounted = pictureTimes.count,
@@ -499,7 +513,8 @@ class FluxPlayerController(
             showRecoveryPrompt = false,
             problem = null,
             slowConnection = false,
-            pictureProblem = null
+            pictureProblem = null,
+            noSound = false
         )
         if (channel != null) logEvent("standby", "The small player was closed: ${channel.name} stopped")
     }
@@ -606,7 +621,8 @@ class FluxPlayerController(
             userMessage = null,
             showRecoveryPrompt = false,
             problem = null,
-            pictureProblem = null
+            pictureProblem = null,
+            noSound = false
         )
     }
 
@@ -958,9 +974,27 @@ class FluxPlayerController(
         _playlistReloadWanted.tryEmit(Unit)
     }
 
-    /** Recorded by the app once the reload [playlistReloadWanted] asked for has finished. */
-    fun logPlaylistReload(result: String) {
+    /**
+     * Recorded by the app once the reload [playlistReloadWanted] asked for has finished. [accountHint]:
+     * what it found about the account that says why the provider refuses channels (the subscription
+     * ended, every screen it allows in use…), for the reconnecting screen ([PlaybackStatus.accountHint]);
+     * null for nothing more than the refusal says. It stands for every channel refused until one
+     * plays: the reload is not done again for half an hour ([PLAYLIST_RELOAD_MIN_GAP_MS]), and what
+     * it found is about the account, not the channel.
+     */
+    fun logPlaylistReload(result: String, accountHint: String? = null) {
         logEvent("recovery", result)
+        _status.value = _status.value.copy(accountHint = accountHint)
+    }
+
+    /**
+     * Another playlist is in use, or the one in use has a new link (another account, say): what the
+     * last reload found about the account no longer holds, and a refusal from the new one has the
+     * playlist reloaded at once rather than up to half an hour later.
+     */
+    fun playlistChanged() {
+        lastPlaylistReloadMs = -PLAYLIST_RELOAD_MIN_GAP_MS
+        if (_status.value.accountHint != null) _status.value = _status.value.copy(accountHint = null)
     }
 
     /**
@@ -1465,6 +1499,8 @@ class FluxPlayerController(
                     }
                     startStabilityTimer()
                     startFrozenPictureWatch()
+                    // The account lets channels play after all: what the last reload found no longer holds.
+                    if (_status.value.accountHint != null) _status.value = _status.value.copy(accountHint = null)
                     updateStatus(PlaybackPhase.PLAYING, message = null, prompt = false)
                 }
 
@@ -1520,6 +1556,21 @@ class FluxPlayerController(
                 setPictureProblem(PlaybackProblem.SOUND_ONLY)
             } else {
                 setPictureProblem(null, only = PlaybackProblem.SOUND_ONLY)
+            }
+            // The mirror of sound only: a picture without its sound, which this TV cannot decode
+            // (FFmpeg decodes most that Android cannot). It looked like the TV's volume turned down;
+            // it is said in a corner, where it does not cover the picture, for as long as it lasts.
+            val noSound = video && !audio && tracks.containsType(C.TRACK_TYPE_AUDIO)
+            if (noSound != _status.value.noSound) {
+                if (noSound) {
+                    val formats = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                        .flatMap { group -> (0 until group.length).map { group.getTrackFormat(it) } }
+                        .mapNotNull { it.codecs ?: it.sampleMimeType }
+                        .distinct()
+                        .joinToString(", ")
+                    logEvent("decoder", "This TV cannot decode the sound of ${currentChannel?.name} ($formats): picture only")
+                }
+                _status.value = _status.value.copy(noSound = noSound)
             }
         }
 
@@ -1672,6 +1723,53 @@ class FluxPlayerController(
             } else {
                 logEvent("decoder", "Video decoder: $decoderName (${if (hardware) "hardware" else "software"})")
             }
+        }
+
+        // The sound's side, which the history said nothing of: which decoder, how the sound leaves
+        // the TV, and what went wrong with either that Media3 got over by itself. Each written when
+        // it changes rather than for every channel, as most channels of a playlist are alike; the
+        // Diagnostics page shows the channel's own.
+
+        override fun onAudioDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+        ) {
+            _diagnostics.value = _diagnostics.value.copy(audioDecoder = decoderName)
+            if (decoderName != lastAudioDecoder) logEvent("decoder", "Sound decoder: $decoderName")
+            lastAudioDecoder = decoderName
+        }
+
+        override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, config: AudioSink.AudioTrackConfig) {
+            val output = SoundOutput.describe(config.encoding, config.sampleRate, config.channelConfig, config.offload, config.tunneling)
+            // Sound passed through has no decoder here: Media3 lets go of the one it had.
+            if (SoundOutput.passedThrough(config.encoding, config.offload)) lastAudioDecoder = null
+            _diagnostics.value = _diagnostics.value.copy(audioDecoder = lastAudioDecoder, soundOutput = output)
+            if (output != lastSoundOutput) logEvent("decoder", "Sound output: $output")
+            lastSoundOutput = output
+        }
+
+        /**
+         * A fault of the sound output Media3 got over: an output that would not open at first, a
+         * write that failed, or sound whose time stamps jumped (packets lost from the stream), which
+         * it puts back in step. None stops the channel, but a channel whose sound breaks up or
+         * drifts from the picture shows here what happened to it.
+         */
+        override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
+            noteSoundFault("Sound output fault, got over", audioSinkError)
+        }
+
+        /** A fault of the sound's decoder Media3 may get over; one it does not ends in onPlayerError. */
+        override fun onAudioCodecError(eventTime: AnalyticsListener.EventTime, audioCodecError: Exception) {
+            noteSoundFault("Sound decoder fault", audioCodecError)
+        }
+
+        private fun noteSoundFault(what: String, error: Exception) {
+            val kind = error.javaClass.simpleName.ifEmpty { error.javaClass.name }
+            if (!soundFaultsWritten.add("$what $kind")) return
+            val message = error.message?.trim().orEmpty()
+            logEvent("decoder", "$what: " + if (message.isEmpty()) kind else "$kind: $message")
         }
     }
 

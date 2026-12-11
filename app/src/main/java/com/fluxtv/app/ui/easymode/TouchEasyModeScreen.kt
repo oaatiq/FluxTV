@@ -597,6 +597,7 @@ fun TouchEasyModeScreen(
                         recovery && !listOpen -> RecoveryCard(
                             channel = state.playback.channel ?: channel,
                             problem = problem,
+                            hint = state.playback.hint(problem),
                             wayOut = wayOut,
                             onWayOut = select,
                             onRetry = vm::retryCurrent,
@@ -2416,6 +2417,7 @@ private fun WayOutButton(wayOut: NotOnWayOut, onWayOut: (Channel) -> Unit) {
 private fun RecoveryCard(
     channel: Channel?,
     problem: PlaybackProblem,
+    hint: String,
     wayOut: NotOnWayOut?,
     onWayOut: (Channel) -> Unit,
     onRetry: () -> Unit,
@@ -2426,6 +2428,7 @@ private fun RecoveryCard(
     ReconnectingScreen(
         channel = channel,
         problem = problem,
+        hint = hint,
         actions = {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (wayOut != null) {

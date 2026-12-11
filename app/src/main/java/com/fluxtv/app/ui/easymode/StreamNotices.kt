@@ -61,17 +61,21 @@ sealed interface StreamNotice {
 /**
  * The connection itself, said in a corner for as long as it lasts, whatever else is on screen:
  * [NO_NETWORK] even while the channel still plays from what it buffered, [SLOW] when the channel
- * keeps stopping to load. Each with the icon the reconnecting screen uses for it.
+ * keeps stopping to load. Each with the icon the reconnecting screen uses for it. [NO_SOUND] is not
+ * the connection's, but is said the same way: a picture that plays without its sound, which this TV
+ * cannot decode, needs its picture left clear; the connection's come first.
  */
 enum class ConnectionNotice(val label: String, val problem: PlaybackProblem) {
     NO_NETWORK("No network connection", PlaybackProblem.NO_NETWORK),
-    SLOW("Slow connection", PlaybackProblem.CONNECTION)
+    SLOW("Slow connection", PlaybackProblem.CONNECTION),
+    NO_SOUND("No sound", PlaybackProblem.NO_SOUND)
 }
 
 /** What [ConnectionNotice] the playback calls for now, if any. */
 fun PlaybackStatus.connectionNotice(): ConnectionNotice? = when {
     networkLost -> ConnectionNotice.NO_NETWORK
     slowConnection -> ConnectionNotice.SLOW
+    noSound && phase == PlaybackPhase.PLAYING -> ConnectionNotice.NO_SOUND
     else -> null
 }
 

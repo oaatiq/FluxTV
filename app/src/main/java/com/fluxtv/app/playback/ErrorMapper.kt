@@ -25,8 +25,9 @@ enum class ErrorKind { NETWORK, SOURCE, DECODER, SOUND_OUTPUT, DRM, NO_NETWORK, 
  * be the provider's fault or this TV's, and an error Media3 does not name is neither known to be.
  * Before them, every such case said the provider was not sending the channel, and marked it not on.
  *
- * The last three are about a channel that does play, but not fully: they are said in the middle of
- * the picture while they last, never on the recovery screen.
+ * The last four are about a channel that does play, but not fully, said while they last and never
+ * on the recovery screen: [FROZEN], [SOUND_ONLY] and [PAUSED] in the middle of the picture, and
+ * [NO_SOUND] in a corner, where it does not cover the picture it is about.
  *
  * Their words call the device by [thisDevice] ("this TV", "this phone"), known before anything plays.
  */
@@ -91,6 +92,11 @@ enum class PlaybackProblem(
     PAUSED(
         "Paused.",
         "Another app took the sound.",
+        healing = false
+    ),
+    NO_SOUND(
+        "No sound.",
+        "This $thisDevice can't play the sound of this channel.",
         healing = false
     )
 }

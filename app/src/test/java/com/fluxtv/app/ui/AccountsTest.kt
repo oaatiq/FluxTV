@@ -1,14 +1,18 @@
 package com.fluxtv.app.ui
 
+import com.fluxtv.app.AppName
 import com.fluxtv.app.data.repository.RefreshOutcome
 import com.fluxtv.app.data.xtream.AccountProblem
 import com.fluxtv.app.data.xtream.XtreamAccount
+import com.fluxtv.app.data.xtream.XtreamClient
+import com.fluxtv.app.playback.PlaybackProblem
+import com.fluxtv.app.playback.PlaybackStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What Settings and the phone page say about an account with a provider. */
+/** What Settings, the phone page and the refusal screen say about an account with a provider. */
 class AccountsTest {
 
     @Test
@@ -82,6 +86,54 @@ class AccountsTest {
         assertTrue(failed(null).contains("could not reach the provider's server"))
         // What the provider said comes first.
         assertTrue(failed(403, AccountProblem.Ended(null)).contains("has ended"))
+    }
+
+    @Test
+    fun aRefusedChannelIsExplainedByWhatTheReloadsSignInSaid() {
+        fun loaded(account: XtreamAccount?) = refusalHint(RefreshOutcome.Success(100, account))
+        fun failed(problem: AccountProblem?, code: Int? = null) =
+            refusalHint(RefreshOutcome.Failed("x", keptExisting = true, httpCode = code, account = problem))
+
+        // Every screen in use: a connection limit, not the network.
+        assertEquals("The subscription allows one screen at a time, and it is in use. $AppName keeps trying.", loaded(account(active = 1, max = 1)))
+        assertEquals("All 2 screens the subscription allows are in use. $AppName keeps trying.", loaded(account(active = 2, max = 2)))
+        assertEquals("All 2 screens the subscription allows are in use. $AppName keeps trying.", loaded(account(active = 3, max = 2)))
+        // A screen free: the network, if it goes on.
+        val free = loaded(account(active = 1, max = 2))!!
+        assertTrue(free, free.startsWith("The subscription is active, with a screen free now.") && free.contains("a VPN, or another country"))
+        // The panel does not count screens: both are said.
+        val unknown = loaded(account(active = null, max = 2))!!
+        assertTrue(unknown, unknown.contains("Another device may be using it") && unknown.contains("a VPN"))
+        assertEquals(unknown, loaded(account(active = 1, max = null)))
+        // A state it does not know, in the provider's word.
+        assertTrue(loaded(account(status = "Pending"))!!.contains("“Pending”"))
+
+        // The sign-in itself refused: what is wrong with the account.
+        assertEquals("The subscription has ended. Renew it with the provider.", failed(AccountProblem.Ended(null)))
+        assertTrue(failed(AccountProblem.Stopped("Banned"))!!.contains("“Banned”"))
+        assertTrue(failed(AccountProblem.WrongLogin)!!.contains("no longer accepts"))
+
+        // Nothing said about the account: the refusal's own hint stays.
+        assertEquals(null, loaded(null))
+        assertEquals(null, failed(null, code = 403))
+        assertEquals(null, failed(AccountProblem.Unreachable))
+        assertEquals(null, failed(AccountProblem.NoLiveChannels))
+    }
+
+    @Test
+    fun theRefusalScreenSaysWhatTheAccountSaysOnlyForARefusal() {
+        val found = "The subscription has ended. Renew it with the provider."
+        val status = PlaybackStatus(accountHint = found)
+        assertEquals(found, status.hint(PlaybackProblem.REFUSED))
+        assertEquals(PlaybackProblem.GONE.hint, status.hint(PlaybackProblem.GONE))
+        assertEquals(PlaybackProblem.REFUSED.hint, PlaybackStatus().hint(PlaybackProblem.REFUSED))
+    }
+
+    @Test
+    fun theHistorySaysHowTheAccountStood() {
+        assertEquals("Active, 2 of 2 screens in use", XtreamClient.describe(account(active = 2, max = 2)))
+        assertEquals("Active, up to 2 screens", XtreamClient.describe(account(active = null, max = 2)))
+        assertEquals("Active", XtreamClient.describe(account(max = null)))
     }
 
     @Test
