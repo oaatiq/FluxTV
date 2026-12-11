@@ -7,18 +7,20 @@ package com.fluxtv.app.playback
  * get every fault (a stream losing packets can make one every few seconds), nor only the first one of
  * a channel, which hid a fault that came back after the sound had recovered.
  *
- * An episode is the faults of one kind ([fault]: where from, and which error), and it ends:
+ * An episode is the faults of one kind ([fault]: where from, and which error). It stays open through
+ * FluxTV's retries, and through the player stopping with the sound's own error ([stoppedByError]:
+ * Media3 did not get over it, and FluxTV tries again), and it ends:
  * - [End.RECOVERED] once the sound has played for [quietMs] with no fault of that kind: Media3 got
- *   over it by itself, or the sound came back after FluxTV restarted the channel ([Ended.restarted]);
- * - [End.FAILED] when the player stopped with an error of the sound's own: Media3 did not get over it;
- * - [End.LEFT] when the channel was changed or stopped before either.
+ *   over it by itself, or the sound came back after FluxTV restarted the channel ([Ended.restarted]),
+ *   which Media3 may have stopped first ([Ended.stoppedByError]);
+ * - [End.LEFT] when another channel was chosen, or the channel stopped, before that.
  * A fault of that kind after it starts a new episode.
  *
  * Times are SystemClock.elapsedRealtime(). Used on the main thread only.
  */
 class SoundFaultEpisodes(private val quietMs: Long = QUIET_MS) {
 
-    enum class End { RECOVERED, FAILED, LEFT }
+    enum class End { RECOVERED, LEFT }
 
     /** An episode over: [faults] faults of [error] from [source], [lastedMs] from the first to the last. */
     data class Ended(
@@ -27,17 +29,21 @@ class SoundFaultEpisodes(private val quietMs: Long = QUIET_MS) {
         val faults: Int,
         val lastedMs: Long,
         val end: End,
-        val restarted: Boolean
+        val restarted: Boolean,
+        val stoppedByError: Boolean = false
     ) {
         /** For the history: "Sound output fault over (UnexpectedDiscontinuityException, 3 faults in 12 s): …". */
         fun describe(appName: String): String {
             val count = if (faults == 1) "1 fault" else "$faults faults in ${seconds(lastedMs)} s"
-            val how = when (end) {
-                End.RECOVERED ->
-                    if (restarted) "the sound plays again since $appName restarted the channel"
-                    else "Media3 recovered by itself, the sound playing on"
-                End.FAILED -> "not recovered: Media3 stopped the channel with an error"
-                End.LEFT -> "not over when the channel was changed or stopped"
+            val how = when {
+                end == End.LEFT && stoppedByError ->
+                    "not over when the channel was changed or stopped (Media3 had stopped it with an error)"
+                end == End.LEFT -> "not over when the channel was changed or stopped"
+                stoppedByError ->
+                    "Media3 did not recover (it stopped the channel with an error); the sound plays again since " +
+                        "$appName restarted it"
+                restarted -> "the sound plays again since $appName restarted the channel"
+                else -> "Media3 recovered by itself, the sound playing on"
             }
             return "$source fault over ($error, $count): $how"
         }
@@ -49,6 +55,7 @@ class SoundFaultEpisodes(private val quietMs: Long = QUIET_MS) {
         var lastMs = startedMs
         var faults = 1
         var restarted = false
+        var stoppedByError = false
     }
 
     /** By source and error, in the order they started. */
@@ -68,6 +75,12 @@ class SoundFaultEpisodes(private val quietMs: Long = QUIET_MS) {
 
     /** FluxTV started the channel again (a retry) while episodes were open: theirs did not end by itself. */
     fun restarted() = open.values.forEach { it.restarted = true }
+
+    /**
+     * The player stopped with an error of the sound's own while episodes were open: Media3 did not get
+     * over them. They stay open, for FluxTV's retry to end them as recovered if the sound comes back.
+     */
+    fun stoppedByError() = open.values.forEach { it.stoppedByError = true }
 
     /**
      * Ends as [End.RECOVERED] the episodes the sound has played on from for [quietMs]: since their
@@ -91,7 +104,10 @@ class SoundFaultEpisodes(private val quietMs: Long = QUIET_MS) {
         while (entries.hasNext()) {
             val (key, episode) = entries.next()
             if (!which(episode)) continue
-            ended += Ended(key.first, key.second, episode.faults, episode.lastMs - episode.startedMs, end, episode.restarted)
+            ended += Ended(
+                key.first, key.second, episode.faults, episode.lastMs - episode.startedMs, end,
+                episode.restarted, episode.stoppedByError
+            )
             entries.remove()
         }
         return ended

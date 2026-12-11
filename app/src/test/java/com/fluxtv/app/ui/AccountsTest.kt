@@ -5,6 +5,7 @@ import com.fluxtv.app.data.repository.RefreshOutcome
 import com.fluxtv.app.data.xtream.AccountProblem
 import com.fluxtv.app.data.xtream.XtreamAccount
 import com.fluxtv.app.data.xtream.XtreamClient
+import com.fluxtv.app.playback.ErrorMapper
 import com.fluxtv.app.playback.PlaybackProblem
 import com.fluxtv.app.playback.PlaybackStatus
 import org.junit.Assert.assertEquals
@@ -94,10 +95,13 @@ class AccountsTest {
         fun failed(problem: AccountProblem?, code: Int? = null) =
             refusalHint(RefreshOutcome.Failed("x", keptExisting = true, httpCode = code, account = problem))
 
-        // Every screen in use: a connection limit, not the network.
-        assertEquals("The subscription allows one screen at a time, and it is in use. $AppName keeps trying.", loaded(account(active = 1, max = 1)))
-        assertEquals("All 2 screens the subscription allows are in use. $AppName keeps trying.", loaded(account(active = 2, max = 2)))
-        assertEquals("All 2 screens the subscription allows are in use. $AppName keeps trying.", loaded(account(active = 3, max = 2)))
+        // Every screen in use, by the provider's own count: said as its report.
+        assertEquals(
+            "The subscription allows one screen at a time, and the provider reports it in use. $AppName keeps trying.",
+            loaded(account(active = 1, max = 1))
+        )
+        assertEquals("The provider reports all 2 screens the subscription allows in use. $AppName keeps trying.", loaded(account(active = 2, max = 2)))
+        assertEquals("The provider reports all 2 screens the subscription allows in use. $AppName keeps trying.", loaded(account(active = 3, max = 2)))
         // A screen free rules out the account, and proves nothing else: every other cause is said as
         // one that may be, none first, the network among them.
         val free = loaded(account(active = 1, max = 2))!!
@@ -138,12 +142,18 @@ class AccountsTest {
     }
 
     @Test
-    fun theRefusalScreenSaysWhatTheAccountSaysOnlyForARefusal() {
+    fun theRefusalScreenSaysWhatTheProviderSaidOnlyForARefusal() {
         val found = "The subscription has ended. Renew it with the provider."
         val status = PlaybackStatus(accountHint = found)
         assertEquals(found, status.hint(PlaybackProblem.REFUSED))
         assertEquals(PlaybackProblem.GONE.hint, status.hint(PlaybackProblem.GONE))
-        assertEquals(PlaybackProblem.REFUSED.hint, PlaybackStatus().hint(PlaybackProblem.REFUSED))
+        // The answer naming its screen limit comes first.
+        assertEquals(ErrorMapper.SCREEN_LIMIT_HINT, status.copy(limitReported = true).hint(PlaybackProblem.REFUSED))
+        assertEquals(PlaybackProblem.GONE.hint, status.copy(limitReported = true).hint(PlaybackProblem.GONE))
+        // Nothing known: the refusal's own, which assumes no cause.
+        val own = PlaybackStatus().hint(PlaybackProblem.REFUSED)
+        assertEquals(PlaybackProblem.REFUSED.hint, own)
+        assertTrue(own, own.startsWith("It did not say why") && !own.contains("screen") && !own.contains("Another"))
     }
 
     @Test

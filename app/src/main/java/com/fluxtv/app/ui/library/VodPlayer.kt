@@ -711,8 +711,12 @@ private fun messageFor(e: PlaybackException): String {
     return when {
         status != null && status in ErrorMapper.GONE_STATUSES ->
             "The provider does not have this right now."
+        // A screen limit only when the provider's answer names it: a refusal alone does not say why.
+        status != null && status in ErrorMapper.REFUSED_STATUSES && ErrorMapper.limitReported(e) ->
+            "The provider says the subscription's screen limit is reached. Try again once another screen has stopped."
         status != null && status in ErrorMapper.REFUSED_STATUSES ->
-            "The provider refused to play it. Another screen may be using this subscription: try again once it has stopped."
+            "The provider refused to play it, without saying why: the subscription, this title or this network may be " +
+                "the cause. Try again in a moment."
         status != null ->
             "The provider's server could not send it (error $status). Try again in a moment."
         e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||

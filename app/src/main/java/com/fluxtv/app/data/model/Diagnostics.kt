@@ -17,8 +17,12 @@ data class DiagnosticsSnapshot(
     val audioCodec: String? = null,
     val videoDecoder: String? = null,
     val hardwareDecoding: Boolean? = null,
+    /** [videoDecoder] was kept from the channel before (Media3 reused it), not started for this one. */
+    val videoDecoderKept: Boolean = false,
     /** The sound's decoder; null when there is none, the sound being passed through (see [soundOutput]). */
     val audioDecoder: String? = null,
+    /** [audioDecoder] was kept from the channel before, as [videoDecoderKept]. */
+    val audioDecoderKept: Boolean = false,
     /** How the sound leaves FluxTV: "PCM, 48 kHz, 2 channels", "AC-3 passed through undecoded…" (SoundOutput). */
     val soundOutput: String? = null,
     /** The sound is passed through undecoded, so it has no decoder here. */

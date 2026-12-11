@@ -11,10 +11,13 @@ enum class PlaybackPhase { IDLE, PREPARING, PLAYING, BUFFERING, RECOVERING, FAIL
  * the reconnecting screen says which ([PlaybackProblem.SOUND_DECODER], [PlaybackProblem.SOUND_OUTPUT]).
  */
 enum class NoSound {
-    /** Media3 found no sound track in the stream (none of a kind it recognises): the provider's. */
+    /**
+     * No sound track was found in the stream. That is what FluxTV found, not proof of what the
+     * provider sent: a stream table or a sound type Media3 does not read looks the same.
+     */
     NO_TRACK,
 
-    /** Its sound is in a format this TV has no decoder for. */
+    /** Its sound is in a format this device has no decoder for. */
     UNSUPPORTED
 }
 
@@ -37,7 +40,9 @@ enum class NoSound {
  *
  * [accountHint]: what the playlist reload a refused channel asked for found about the account (the
  * subscription ended, every screen it allows in use…), said in place of [PlaybackProblem.REFUSED]'s
- * guess ([hint]); null when it found nothing more, and again once a channel plays.
+ * own hint ([hint]); null when it found nothing more, and again once a channel plays.
+ * [limitReported]: the provider's refusal of this channel says its screen limit is reached
+ * (ErrorMapper.limitReported), which comes first.
  */
 data class PlaybackStatus(
     val phase: PlaybackPhase = PlaybackPhase.IDLE,
@@ -51,9 +56,16 @@ data class PlaybackStatus(
     val pictureProblem: PlaybackProblem? = null,
     val noSound: NoSound? = null,
     val notOn: Set<String> = emptySet(),
-    val accountHint: String? = null
+    val accountHint: String? = null,
+    val limitReported: Boolean = false
 ) {
-    /** What the reconnecting screen says of [shown]: its own hint, or for a refusal what the account says. */
-    fun hint(shown: PlaybackProblem): String =
-        accountHint?.takeIf { shown == PlaybackProblem.REFUSED } ?: shown.hint
+    /**
+     * What the reconnecting screen says of [shown]: its own hint, or for a refusal what the provider
+     * said: its answer naming its screen limit, or the account's state.
+     */
+    fun hint(shown: PlaybackProblem): String = when {
+        shown != PlaybackProblem.REFUSED -> shown.hint
+        limitReported -> ErrorMapper.SCREEN_LIMIT_HINT
+        else -> accountHint ?: shown.hint
+    }
 }

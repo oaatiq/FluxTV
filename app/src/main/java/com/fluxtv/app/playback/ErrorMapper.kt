@@ -47,9 +47,13 @@ enum class PlaybackProblem(
         "The connection to this channel keeps failing.",
         "The provider's server is not answering, or the connection is too slow. ${AppName} keeps trying."
     ),
+    // Its hint blames nothing the answer does not name: a 403 is the same for an ended subscription,
+    // a screen limit reached, a channel outside the package and a network the provider does not
+    // serve. More is said only when known: the provider's answer names its screen limit
+    // (ErrorMapper.limitReported), or the account's sign-in says how it stands (PlaybackStatus.hint).
     REFUSED(
         "The provider refused this channel.",
-        "Another TV may be using the same subscription, or the subscription has ended."
+        "It did not say why: the subscription, this channel or this network may be the cause. ${AppName} keeps trying."
     ),
     GONE(
         "The provider does not have this channel.",
@@ -102,7 +106,7 @@ enum class PlaybackProblem(
     ),
     NO_SOUND(
         "No sound.",
-        "The picture plays without sound: its stream has none, or this $thisDevice cannot decode it.",
+        "The picture plays without sound: no sound track was found, or this $thisDevice cannot decode it.",
         healing = false
     )
 }
@@ -255,6 +259,26 @@ object ErrorMapper {
     /** Whether [error] is the sound renderer's: what it was rendering is a sound format. */
     fun fromSound(error: PlaybackException): Boolean =
         MimeTypes.isAudio((error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType)
+
+    /** Said of a refusal whose answer names the provider's screen (connection) limit. */
+    val SCREEN_LIMIT_HINT = "The provider says the subscription's screen limit is reached. ${AppName} keeps trying."
+
+    /**
+     * Whether the provider's answer itself says its screen (connection) limit is reached: its status
+     * line, or the start of what it sent with it, names it ("Max connections reached", "Too many
+     * connections"). Only then is a refusal said to be that: FluxTV sets no limit of its own, and a
+     * refusal alone does not tell it from the rest.
+     */
+    fun limitReported(error: PlaybackException): Boolean {
+        val http = causes(error).filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull() ?: return false
+        val body = http.responseBody.copyOf(minOf(http.responseBody.size, 512)).toString(Charsets.UTF_8)
+        return listOfNotNull(http.responseMessage, body).any { SCREEN_LIMIT_WORDS.containsMatchIn(it) }
+    }
+
+    private val SCREEN_LIMIT_WORDS = Regex(
+        "(?i)max(imum)?[ _-]*(connections?|streams?|screens?|devices?)|too many (connections|streams|screens|devices)|" +
+            "connections? limit|(connection|stream|screen|device)s? (limit )?(reached|exceeded)"
+    )
 
     /** The status a server answered with, when that is what failed. */
     fun httpStatus(error: PlaybackException): Int? =

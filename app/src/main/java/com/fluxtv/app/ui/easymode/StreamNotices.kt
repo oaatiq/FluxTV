@@ -26,6 +26,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fluxtv.app.AppName
 import com.fluxtv.app.playback.NoSound
 import com.fluxtv.app.playback.PlaybackPhase
 import com.fluxtv.app.playback.PlaybackProblem
@@ -65,13 +66,14 @@ sealed interface StreamNotice {
  * keeps stopping to load. Each with the icon the reconnecting screen uses for it.
  *
  * The last two are not the connection's ([isConnection] false), but are said the same way, after
- * it: a picture playing without sound needs the picture left clear. [NO_SOUND_TRACK]: the stream
- * has none (the provider's); [SOUND_UNSUPPORTED]: its format is one this TV cannot decode.
+ * it: a picture playing without sound needs the picture left clear. [NO_SOUND_TRACK]: FluxTV found
+ * none, which says what it found, not what the provider sent (a stream table or sound type Media3
+ * does not read looks the same); [SOUND_UNSUPPORTED]: its format is one this device cannot decode.
  */
 enum class ConnectionNotice(val label: String, val problem: PlaybackProblem, val isConnection: Boolean = true) {
     NO_NETWORK("No network connection", PlaybackProblem.NO_NETWORK),
     SLOW("Slow connection", PlaybackProblem.CONNECTION),
-    NO_SOUND_TRACK("No sound track found", PlaybackProblem.NO_SOUND, isConnection = false),
+    NO_SOUND_TRACK("$AppName found no sound track", PlaybackProblem.NO_SOUND, isConnection = false),
     SOUND_UNSUPPORTED("Sound format not supported", PlaybackProblem.NO_SOUND, isConnection = false)
 }
 

@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import com.fluxtv.app.AppName
+import com.fluxtv.app.thisDevice
 import com.fluxtv.app.BootTrace
 import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.data.cache.DiagnosticsStore
@@ -308,8 +309,10 @@ class FluxPlayerController(
         bufferingWatchdog?.cancel()
         noDataWatch?.cancel()
         slowRetryJob?.cancel()
-        // Written under the channel they happened on, before it changes.
-        endSoundFaults(SoundFaultEpisodes.End.LEFT)
+        // The same channel again (Try again on its screen, back from standby) is a restart, which the
+        // sound's fault episodes stay open through; another channel ends them, written under the
+        // channel they happened on, before it changes.
+        if (channel.stableId == currentChannel?.stableId) soundFaults.restarted() else endSoundFaults(SoundFaultEpisodes.End.LEFT)
         playingSinceMs = 0L
         currentChannel = channel
         onScreen = true
@@ -335,7 +338,7 @@ class FluxPlayerController(
         // Stalls and the picture belong to the channel they happened on; the network does not.
         recentStalls.clear()
         slowConnectionJob?.cancel()
-        _status.value = _status.value.copy(slowConnection = false, pictureProblem = null, noSound = null)
+        _status.value = _status.value.copy(slowConnection = false, pictureProblem = null, noSound = null, limitReported = false)
         // Choosing a channel is the Viewer asking for it to play, whatever Android paused before.
         _pausedBySystem.value = false
         _pausedByViewer.value = false
@@ -688,6 +691,8 @@ class FluxPlayerController(
         old.player.release()
         old.calls.closeAll()
         bundle = null
+        // A released player reports nothing more, not even that it stopped playing.
+        playingSinceMs = 0L
         ensurePlayer()
     }
 
@@ -1548,7 +1553,9 @@ class FluxPlayerController(
                     startStabilityTimer()
                     startFrozenPictureWatch()
                     // The account lets channels play after all: what the last reload found no longer holds.
-                    if (_status.value.accountHint != null) _status.value = _status.value.copy(accountHint = null)
+                    if (_status.value.accountHint != null || _status.value.limitReported) {
+                        _status.value = _status.value.copy(accountHint = null, limitReported = false)
+                    }
                     updateStatus(PlaybackPhase.PLAYING, message = null, prompt = false)
                 }
 
@@ -1580,9 +1587,16 @@ class FluxPlayerController(
             val mapped = ErrorMapper.map(error, hasNetwork)
             // A background round that fails as the last one did is not written again (see failAndKeepTrying).
             if (healRound == 0 || mapped.technical != lastHealFailure) logEvent("error", mapped.technical)
-            // Media3 did not get over a fault of the sound it had reported: it stopped with it.
+            // A refusal is said as the provider's screen limit only when its answer says so.
+            val limit = mapped.problem == PlaybackProblem.REFUSED && ErrorMapper.limitReported(error)
+            if (limit != _status.value.limitReported) {
+                if (limit) logEvent("error", "The provider's answer says its screen limit is reached")
+                _status.value = _status.value.copy(limitReported = limit)
+            }
+            // Media3 did not get over a fault of the sound it had reported: it stopped with it. The
+            // episode stays open: the retry below may bring the sound back, which ends it as recovered.
             if (mapped.kind == ErrorKind.SOUND_OUTPUT || mapped.problem == PlaybackProblem.SOUND_DECODER) {
-                endSoundFaults(SoundFaultEpisodes.End.FAILED)
+                soundFaults.stoppedByError()
             }
             when {
                 mapped.recoverable -> scheduleRetry(mapped.userMessage, mapped.technical, mapped.problem, mapped.answered)
@@ -1603,7 +1617,7 @@ class FluxPlayerController(
             } else if (!video && tracks.containsType(C.TRACK_TYPE_VIDEO)) {
                 // A black screen with sound looks broken: it is said in the middle of the picture.
                 if (_status.value.pictureProblem != PlaybackProblem.SOUND_ONLY) {
-                    logEvent("decoder", "This TV cannot decode the picture of ${currentChannel?.name}: sound only")
+                    logEvent("decoder", "This $thisDevice cannot decode the picture of ${currentChannel?.name}: sound only")
                 }
                 setPictureProblem(PlaybackProblem.SOUND_ONLY)
             } else {
@@ -1611,9 +1625,10 @@ class FluxPlayerController(
             }
             // The mirror of sound only: a picture without sound, which looked like the TV's volume
             // turned down. Said in a corner, where it does not cover the picture, for as long as it
-            // lasts, and why: a stream with no sound track is the provider's, a format this TV cannot
-            // decode (FFmpeg decodes most that Android cannot) the TV's. A sound decoder or output
-            // that fails is neither: it stops the channel, and onPlayerError says so.
+            // lasts, and why: no sound track found (which says what FluxTV found, not what the provider
+            // sent), or a format this device cannot decode (FFmpeg decodes most that Android cannot).
+            // A sound decoder or output that fails is neither: it stops the channel, and
+            // onPlayerError says so.
             val noSound = when {
                 !video -> null // nothing to play, or sound only: said above
                 !tracks.containsType(C.TRACK_TYPE_AUDIO) -> NoSound.NO_TRACK
@@ -1622,15 +1637,18 @@ class FluxPlayerController(
             }
             if (noSound != _status.value.noSound) {
                 when (noSound) {
-                    NoSound.NO_TRACK ->
-                        logEvent("decoder", "${currentChannel?.name} has no sound track (none Media3 recognises): picture only")
+                    NoSound.NO_TRACK -> logEvent(
+                        "decoder",
+                        "Found no sound track in ${currentChannel?.name}: picture only. The stream may have none, or " +
+                            "one Media3 does not recognise (a stream table it does not read, a sound type it does not know)"
+                    )
                     NoSound.UNSUPPORTED -> {
                         val formats = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
                             .flatMap { group -> (0 until group.length).map { group.getTrackFormat(it) } }
                             .mapNotNull { it.codecs ?: it.sampleMimeType }
                             .distinct()
                             .joinToString(", ")
-                        logEvent("decoder", "This TV cannot decode the sound of ${currentChannel?.name} ($formats): picture only")
+                        logEvent("decoder", "This $thisDevice cannot decode the sound of ${currentChannel?.name} ($formats): picture only")
                     }
                     null -> {}
                 }
@@ -1730,7 +1748,8 @@ class FluxPlayerController(
             decoderReuseEvaluation?.takeIf { it.result != DecoderReuseEvaluation.REUSE_RESULT_NO }?.let { kept ->
                 _diagnostics.value = _diagnostics.value.copy(
                     videoDecoder = kept.decoderName,
-                    hardwareDecoding = !isSoftwareDecoderName(kept.decoderName)
+                    hardwareDecoding = !isSoftwareDecoderName(kept.decoderName),
+                    videoDecoderKept = true
                 )
             }
             val fps = if (format.frameRate > 0f) format.frameRate else 0f
@@ -1761,10 +1780,12 @@ class FluxPlayerController(
             decoderReuseEvaluation: DecoderReuseEvaluation?
         ) {
             // As for the picture: a sound decoder kept from the channel before says no "initialized".
+            // The report names the codec Media3 has open (its MediaCodecInfo), not one the format suggests.
             val kept = decoderReuseEvaluation?.takeIf { it.result != DecoderReuseEvaluation.REUSE_RESULT_NO }?.decoderName
             _diagnostics.value = _diagnostics.value.copy(
                 audioCodec = format.codecs ?: format.sampleMimeType,
-                audioDecoder = kept ?: _diagnostics.value.audioDecoder
+                audioDecoder = kept ?: _diagnostics.value.audioDecoder,
+                audioDecoderKept = kept != null || _diagnostics.value.audioDecoderKept
             )
         }
 
@@ -1788,7 +1809,8 @@ class FluxPlayerController(
             lastVideoDecoder = decoderName
             _diagnostics.value = _diagnostics.value.copy(
                 videoDecoder = decoderName,
-                hardwareDecoding = hardware
+                hardwareDecoding = hardware,
+                videoDecoderKept = false
             )
             // Record decoder selection, and flag a hardware -> software fallback explicitly (REQ-HW-006).
             // A channel in another codec that only has a software decoder is not a fallback.
@@ -1812,7 +1834,7 @@ class FluxPlayerController(
             initializedTimestampMs: Long,
             initializationDurationMs: Long
         ) {
-            _diagnostics.value = _diagnostics.value.copy(audioDecoder = decoderName)
+            _diagnostics.value = _diagnostics.value.copy(audioDecoder = decoderName, audioDecoderKept = false)
             if (decoderName != lastAudioDecoder) logEvent("decoder", "Sound decoder: $decoderName")
             lastAudioDecoder = decoderName
         }
@@ -1824,6 +1846,7 @@ class FluxPlayerController(
             if (passedThrough) lastAudioDecoder = null
             _diagnostics.value = _diagnostics.value.copy(
                 audioDecoder = if (passedThrough) null else _diagnostics.value.audioDecoder,
+                audioDecoderKept = !passedThrough && _diagnostics.value.audioDecoderKept,
                 soundOutput = output,
                 soundPassedThrough = passedThrough
             )

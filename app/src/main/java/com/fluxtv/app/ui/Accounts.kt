@@ -96,7 +96,8 @@ fun refusalHint(outcome: RefreshOutcome): String? = when (outcome) {
  * Why a channel is refused, by how [account] stands, signed in to just after.
  *
  * A sign-in that works rules out a subscription that has ended, been stopped or lost its password,
- * and, when the provider counts the screens in use, one with none free. It proves nothing else: a
+ * and, when the provider counts the screens in use, one with none free, which is said as the
+ * provider's report (FluxTV sets no limit of its own). It proves nothing else: a
  * screen free with the channel still refused leaves this channel alone (not in the package, or
  * blocked by itself), an address gone out of date, a fault at the provider and a network it does not
  * serve (a VPN, another country), and no answer to a channel tells them apart. So those are said
@@ -104,7 +105,8 @@ fun refusalHint(outcome: RefreshOutcome): String? = when (outcome) {
  * moment after the refusal, and can include this TV's last channel for a little longer, which
  * FluxTV's next try gets past.
  *
- * Each fits the two lines the screen gives it after the title ([REFUSAL_HINT_MAX]).
+ * Each is kept short ([REFUSAL_HINT_MAX]): the screen gives it as many lines as it needs, and on a
+ * small phone with large text scrolls to them, but small print is read at a glance or not at all.
  */
 internal fun refusalHint(account: XtreamAccount): String {
     if (!account.status.equals("Active", ignoreCase = true)) {
@@ -115,15 +117,15 @@ internal fun refusalHint(account: XtreamAccount): String {
     val others = "this channel alone, an outdated address, a provider fault or this network (VPN, country)"
     return when {
         max != null && active != null && active >= max ->
-            if (max == 1) "The subscription allows one screen at a time, and it is in use. $AppName keeps trying."
-            else "All $max screens the subscription allows are in use. $AppName keeps trying."
+            if (max == 1) "The subscription allows one screen at a time, and the provider reports it in use. $AppName keeps trying."
+            else "The provider reports all $max screens the subscription allows in use. $AppName keeps trying."
         max != null && active != null ->
             "The subscription is active, with a screen free. ${others.replaceFirstChar { it.uppercase() }} may be the cause."
         else -> "The subscription is active. Another device, $others may be the cause."
     }
 }
 
-/** The longest a refusal hint may be: two lines of the reconnecting screen's small print, with the title. */
+/** The longest a refusal hint is let be (see [refusalHint]). */
 internal const val REFUSAL_HINT_MAX = 160
 
 /**

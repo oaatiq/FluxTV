@@ -8,6 +8,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -104,48 +107,61 @@ fun ReconnectingScreen(
             compact -> 17.sp
             else -> 22.sp
         }
-        Column(Modifier.fillMaxSize()) {
-            // The middle takes the room the reason at the bottom leaves, so a large logo never runs
-            // into it.
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(
-                    Modifier.padding(horizontal = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    if (channel != null && !compact) {
-                        ChannelMark(channel, roomy)
-                        Spacer(Modifier.height(if (roomy) 40.dp else 18.dp))
-                    }
-                    val waiting = problem.healing && !problem.notOn
-                    if (waiting) {
-                        WaitingDots(
-                            when {
-                                roomy -> 22.dp
-                                compact -> 12.dp
-                                else -> 16.dp
-                            }
-                        )
-                        Spacer(Modifier.height(if (roomy) 24.dp else 12.dp))
-                        BasicText("Reconnecting…", style = TextStyle(color = FluxOnSurface, fontSize = wordSize))
-                    } else {
-                        ProblemIcon(problem, if (roomy) 72.dp else 40.dp, FluxOnSurface)
-                        Spacer(Modifier.height(if (roomy) 20.dp else 8.dp))
-                        BasicText(
-                            problem.title,
-                            style = TextStyle(color = FluxOnSurface, fontSize = wordSize, textAlign = TextAlign.Center)
-                        )
-                    }
-                    // In small, the reason in words only where the middle has not said it already.
-                    if (compact && waiting) {
-                        Spacer(Modifier.height(8.dp))
-                        Reason(problem, hint, compact = true)
-                    }
-                    if (actions != null) {
-                        Spacer(Modifier.height(if (roomy) 32.dp else 14.dp))
-                        actions()
-                    }
+        // Taller than the screen (a small phone held sideways, with large text), the screen scrolls
+        // rather than cut the reason short: two lines of it held 120 characters on a 320 dp phone,
+        // and some 60 with Android's largest text. Only then: otherwise a drag is left to what is
+        // under it (on a phone, a swipe on the picture changes channel).
+        val scroll = rememberScrollState()
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(scroll, enabled = scroll.maxValue > 0)
+                .heightIn(min = maxHeight),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // The middle, centred in the room the reason at the bottom leaves, so a large logo never
+            // runs into it. The room is shared out by the two spacers (in a column that scrolls, a
+            // weight shares out the screen's height): with none left they take nothing, and the
+            // middle keeps its own height, the screen scrolling instead of the middle being squeezed.
+            Spacer(Modifier.weight(1f))
+            Column(
+                Modifier.padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (channel != null && !compact) {
+                    ChannelMark(channel, roomy)
+                    Spacer(Modifier.height(if (roomy) 40.dp else 18.dp))
+                }
+                val waiting = problem.healing && !problem.notOn
+                if (waiting) {
+                    WaitingDots(
+                        when {
+                            roomy -> 22.dp
+                            compact -> 12.dp
+                            else -> 16.dp
+                        }
+                    )
+                    Spacer(Modifier.height(if (roomy) 24.dp else 12.dp))
+                    BasicText("Reconnecting…", style = TextStyle(color = FluxOnSurface, fontSize = wordSize))
+                } else {
+                    ProblemIcon(problem, if (roomy) 72.dp else 40.dp, FluxOnSurface)
+                    Spacer(Modifier.height(if (roomy) 20.dp else 8.dp))
+                    BasicText(
+                        problem.title,
+                        style = TextStyle(color = FluxOnSurface, fontSize = wordSize, textAlign = TextAlign.Center)
+                    )
+                }
+                // In small, the reason in words only where the middle has not said it already.
+                if (compact && waiting) {
+                    Spacer(Modifier.height(8.dp))
+                    Reason(problem, hint, compact = true)
+                }
+                if (actions != null) {
+                    Spacer(Modifier.height(if (roomy) 32.dp else 14.dp))
+                    actions()
                 }
             }
+            Spacer(Modifier.weight(1f))
             if (!compact) {
                 Box(
                     Modifier.fillMaxWidth().overscan().padding(bottom = 8.dp),
@@ -211,7 +227,8 @@ private fun Reason(problem: PlaybackProblem, hint: String, compact: Boolean) {
                 problem.healing && !problem.notOn -> "${problem.title} $hint"
                 else -> hint
             },
-            maxLines = if (compact) 1 else 2,
+            // In full: what the account's sign-in says of a refusal runs to three lines on a TV.
+            maxLines = if (compact) 1 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = FluxMuted, fontSize = if (compact) 13.sp else 18.sp)
         )

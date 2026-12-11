@@ -57,19 +57,39 @@ class SoundFaultEpisodesTest {
     }
 
     @Test
-    fun aRestartOrAnErrorOrAChannelChangeIsSaid() {
+    fun aRetryKeepsTheEpisodeOpenAndItsRecoveryIsSaid() {
         episodes.fault(output, jump, 1_000)
         episodes.restarted()
         val restarted = episodes.recovered(20_000, playingSinceMs = 5_000).single()
         assertTrue(restarted.restarted)
         assertTrue(restarted.describe("FluxTV"), restarted.describe("FluxTV").endsWith("1 fault): the sound plays again since FluxTV restarted the channel"))
+    }
 
+    @Test
+    fun anErrorTheSoundStoppedWithLeavesItOpenForTheRetry() {
         episodes.fault(output, "InitializationException", 30_000)
-        val failed = episodes.endAll(End.FAILED).single()
-        assertTrue(failed.describe("FluxTV").endsWith("not recovered: Media3 stopped the channel with an error"))
+        // Media3 stops the channel with the sound's error; FluxTV restarts it.
+        episodes.stoppedByError()
+        assertEquals(emptyList<SoundFaultEpisodes.Ended>(), episodes.recovered(31_000, playingSinceMs = 0))
+        episodes.restarted()
+        // The restart plays, and the sound plays on: recovered, said with both.
+        val ended = episodes.recovered(45_000, playingSinceMs = 34_000).single()
+        assertEquals(End.RECOVERED, ended.end)
+        assertTrue(ended.stoppedByError && ended.restarted)
+        assertEquals(
+            "Sound output fault over (InitializationException, 1 fault): Media3 did not recover (it stopped the " +
+                "channel with an error); the sound plays again since FluxTV restarted it",
+            ended.describe("FluxTV")
+        )
+    }
 
+    @Test
+    fun aChannelChangeEndsWhatIsStillOpen() {
         episodes.fault(output, jump, 40_000)
         assertTrue(episodes.endAll(End.LEFT).single().describe("FluxTV").endsWith("not over when the channel was changed or stopped"))
+        episodes.fault(output, jump, 50_000)
+        episodes.stoppedByError()
+        assertTrue(episodes.endAll(End.LEFT).single().describe("FluxTV").endsWith("(Media3 had stopped it with an error)"))
         assertEquals(emptyList<SoundFaultEpisodes.Ended>(), episodes.endAll(End.LEFT))
     }
 }

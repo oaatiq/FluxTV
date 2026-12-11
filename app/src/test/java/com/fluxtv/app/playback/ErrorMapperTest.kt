@@ -4,6 +4,8 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlaybackException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +51,38 @@ class ErrorMapperTest {
         assertEquals(ErrorKind.DECODER, mapped.kind)
         assertEquals(PlaybackProblem.DECODER, mapped.problem)
         assertTrue(mapped.keepTrying)
+    }
+
+    /** No DataSpec: Android's Uri cannot be made in a unit test, and the mapper reads none. */
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> none(): T = null as T
+
+    /** A refusal as Media3 reports it, with the provider's status line and what it sent. */
+    private fun refusal(status: Int, message: String?, body: String = ""): PlaybackException {
+        val http = HttpDataSource.InvalidResponseCodeException(
+            status, message, null, emptyMap(), none<DataSpec>(), body.toByteArray()
+        )
+        return PlaybackException("Source error", http, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+    }
+
+    @Test
+    fun aScreenLimitIsSaidOnlyWhenTheProviderSaysIt() {
+        for ((message, body) in listOf(
+            "Max Connections Reached" to "",
+            "Forbidden" to "max_connections reached",
+            null to "<html>Too many connections for this line</html>",
+            "Connection limit reached" to "",
+            "Forbidden" to "Maximum streams exceeded"
+        )) {
+            assertTrue("$message / $body", ErrorMapper.limitReported(refusal(403, message, body)))
+        }
+        // A refusal that names no limit, whatever its status: none is assumed.
+        for ((status, message) in listOf(403 to "Forbidden", 401 to "Unauthorized", 429 to "Too Many Requests", 458 to null, 509 to null)) {
+            assertFalse("$status $message", ErrorMapper.limitReported(refusal(status, message)))
+            assertEquals(PlaybackProblem.REFUSED, ErrorMapper.map(refusal(status, message), hasNetwork = true).problem)
+        }
+        // No answer at all: nothing said.
+        assertFalse(ErrorMapper.limitReported(PlaybackException("x", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)))
     }
 
     @Test

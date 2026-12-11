@@ -1577,7 +1577,7 @@ private fun DiagnosticsSection(state: UiState, vm: AppViewModel) {
                     InfoRow("Frame rate", frameRateLabel(d))
                     InfoRow("Video codec", d.videoCodec ?: "—")
                     InfoRow("Audio codec", d.audioCodec ?: "—")
-                    InfoRow("Sound decoder", d.audioDecoder ?: if (d.soundPassedThrough) "None: passed through" else "—")
+                    InfoRow("Sound decoder", soundDecoderLabel(d))
                     InfoRow("Sound output", d.soundOutput ?: "—")
                     InfoRow("Video bitrate", if (d.videoBitrate > 0) "${d.videoBitrate / 1000} kbps" else "—")
                     InfoRow("Estimated bandwidth", if (d.bandwidthBps > 0) formatMbps(d.bandwidthBps) else "—")
@@ -1865,15 +1865,27 @@ private fun routeText(route: InstallRoute, device: String): String = when (route
             "needed once."
 }
 
+/**
+ * The picture's decoder: the one Media3 started for this channel, or kept from the channel before
+ * (said so); "Not reported" for a picture with neither, "—" with no picture.
+ */
 private fun decodeLabel(d: DiagnosticsSnapshot): String {
-    val name = d.videoDecoder ?: return "—"
+    val name = d.videoDecoder ?: return if (d.videoWidth > 0) "Not reported" else "—"
     val hw = d.hardwareDecoding
     val kind = when (hw) {
         true -> "Hardware"
         false -> "Software"
         null -> "Unknown"
     }
-    return "$kind ($name)"
+    return "$kind ($name)" + if (d.videoDecoderKept) ", kept from the channel before" else ""
+}
+
+/** The sound's decoder, as [decodeLabel]; none for sound passed through undecoded. */
+private fun soundDecoderLabel(d: DiagnosticsSnapshot): String = when {
+    d.audioDecoder != null -> d.audioDecoder + if (d.audioDecoderKept) ", kept from the channel before" else ""
+    d.soundPassedThrough -> "None: passed through"
+    d.soundOutput != null -> "Not reported"
+    else -> "—"
 }
 
 /** "25 fps", "29.97 fps (measured)": measured when the stream does not say it (plain MPEG-TS). */
