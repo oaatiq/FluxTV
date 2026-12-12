@@ -546,6 +546,9 @@ sections) is met in this implementation.
   themselves take the notice away. A decoder that is still producing frames the player drops for
   arriving too late — a box too busy to keep up, not a stuck decoder — is left to catch up rather
   than restarted, told apart by its climbing dropped-frame count (`MIN_DROPPED_FRAMES_FOR_LATENESS`).
+  A picture counts as frozen 6 s after it stops once 50 frames had come since the channel was
+  loaded, 10 s after when fewer had; frames are counted from the load, so a picture that stops
+  within its first seconds, or just after a stall, is caught too (`PictureStandstill`).
 - **Sound only** — a channel whose picture this TV cannot decode says *Sound only.* (loudspeaker)
   instead of a silent black screen (`onTracksChanged`, `PlaybackProblem.SOUND_ONLY`).
 - **Paused by another app** — on a TV, *Paused.* (pause sign) with **OK Play**; OK plays the channel

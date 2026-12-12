@@ -13,6 +13,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.Util
+import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -196,6 +197,14 @@ class FluxPlayerController(
 
     /** How often this start of the channel has been restarted for a frozen picture. */
     private var frozenRestarts = 0
+
+    /**
+     * The video decoder's counters, and the frames they had put on screen, when the channel was last
+     * handed to the player ([load]): the frozen-picture watch counts the frames shown since
+     * ([framesSinceLoad]). Media3 gives a decoder started again new counters, which count from 0.
+     */
+    private var countersAtLoad: DecoderCounters? = null
+    private var framesAtLoad = 0
 
     /**
      * Background healing once the quick retries are used up (see [scheduleHealRound]): the rounds
@@ -817,6 +826,8 @@ class FluxPlayerController(
         bundle?.received?.let { answersAtLoad = it.opened; bytesAtLoad = it.bytes }
         loadedAtMs = SystemClock.elapsedRealtime()
         loadedAddress = request.address
+        countersAtLoad = p.videoDecoderCounters
+        framesAtLoad = countersAtLoad?.run { ensureUpdated(); renderedOutputBufferCount } ?: 0
         rememberedPlaylists.newLoad()
         if (thisLoad != null) startTimeline?.begin(thisLoad, loadedAtMs)
         p.setMediaItem(
@@ -1353,25 +1364,27 @@ class FluxPlayerController(
     /**
      * Some TV decoders stop putting out pictures while the sound plays on: the picture freezes and
      * nothing reports an error. While a channel plays on screen with its picture, this checks every
-     * few seconds that new frames keep coming. When none has come for [FROZEN_PICTURE_MS] while
-     * playback moved on, the decoder is let go and the channel prepared again, which builds a new
-     * one: straight away the first [MAX_FROZEN_RESTARTS] times per tune. After those, the picture
-     * that stops again is said on screen ([PlaybackProblem.FROZEN]) and restarted once it has stayed
-     * stopped for [HEAL_ROUND_MS], as background healing does, so a decoder that always freezes can
-     * neither loop nor be left frozen for good. Pictures that start coming again by themselves take
-     * the notice away. A picture that was never coming in steadily, such as a radio station's still
-     * image, is left alone.
+     * few seconds that new frames keep coming, and [PictureStandstill] says what a picture standing
+     * still calls for. A frozen one gets its decoder let go and the channel prepared again, which
+     * builds a new one: straight away the first [MAX_FROZEN_RESTARTS] times per tune. After those,
+     * the picture that stops again is said on screen ([PlaybackProblem.FROZEN]) and restarted once it
+     * has stayed stopped for [HEAL_ROUND_MS], as background healing does, so a decoder that always
+     * freezes can neither loop nor be left frozen for good. Pictures that start coming again by
+     * themselves take the notice away.
      *
-     * So is a decoder that is still handing over frames the renderer then drops for arriving too
-     * late to show ([MIN_DROPPED_FRAMES_FOR_LATENESS]): that is a box with no power to spare, not a
-     * stuck decoder, and restarting it would only cost it its progress and add the load of a fresh
-     * start — the stutter's opposite cure.
+     * A decoder that is still handing over frames the renderer then drops for arriving too late to
+     * show is left alone ([PictureStandstill.Verdict.BEHIND]): that is a box with no power to spare,
+     * not a stuck decoder, and restarting it would only cost it its progress and add the load of a
+     * fresh start — the stutter's opposite cure.
+     *
+     * Started again at every STATE_READY, after a stall too; the frames shown count from the load
+     * ([framesSinceLoad]), not from this start, so a picture that stops soon after it begins or
+     * comes back is caught like any other.
      */
     private fun startFrozenPictureWatch() {
         frozenPictureWatch?.cancel()
         frozenPictureWatch = scope.launch {
             var lastFrames = -1
-            var framesSeen = 0
             var lastFrameAtMs = 0L
             var positionAtLastFrame = 0L
             var droppedAtLastFrame = 0
@@ -1390,10 +1403,7 @@ class FluxPlayerController(
                 val frames = counters.renderedOutputBufferCount
                 val now = SystemClock.elapsedRealtime()
                 if (lastFrames < 0 || frames != lastFrames) {
-                    if (lastFrames in 0 until frames) {
-                        framesSeen += frames - lastFrames
-                        setPictureProblem(null, only = PlaybackProblem.FROZEN) // moving again
-                    }
+                    if (lastFrames in 0 until frames) setPictureProblem(null, only = PlaybackProblem.FROZEN) // moving again
                     lastFrames = frames
                     lastFrameAtMs = now
                     positionAtLastFrame = p.currentPosition
@@ -1401,66 +1411,78 @@ class FluxPlayerController(
                     droppingForLatenessLogged = false
                     continue
                 }
-                val frozenFor = now - lastFrameAtMs
-                val playedOn = p.currentPosition - positionAtLastFrame
-                // Sound for a good while and never a single frame: the picture has nowhere to go.
-                if (frames == 0 && framesSeen == 0 && !noPictureReported &&
-                    frozenFor >= NO_PICTURE_MS && playedOn >= NO_PICTURE_MS * 2 / 3
-                ) {
-                    noPictureReported = true
-                    logEvent(
-                        "decoder",
-                        "${currentChannel?.name} plays its sound, but no picture has reached the screen: " +
-                            "rebuilding the video view"
-                    )
-                    _noPictureOnScreen.tryEmit(Unit)
-                    return@launch
-                }
-                if (frozenFor < FROZEN_PICTURE_MS || playedOn < FROZEN_PICTURE_MS * 2 / 3 ||
-                    framesSeen < MIN_FRAMES_BEFORE_FREEZE
-                ) continue
-                // The decoder is alive, only behind: it is still handing the renderer frames, which
-                // are being dropped for arriving too late to show (droppedBufferCount climbs). That is
-                // a box with no power to spare — a Raspberry Pi 5 decoding in software while something
-                // else, such as a screen share, takes the cores — not a decoder that has stuck, and
-                // the two want opposite care. A restart frees a stuck decoder, but throws away a busy
-                // one's progress and adds the load of building a fresh decoder, making the stutter
-                // worse. A stuck TV decoder emits nothing, so it drops nothing: climbing drops tell
-                // the two apart. Leave it to catch up (the dropped-frame count is in Diagnostics), and
-                // measure the next window afresh so a real freeze after this is still caught.
-                val droppedSince = counters.droppedBufferCount - droppedAtLastFrame
-                if (droppedSince >= MIN_DROPPED_FRAMES_FOR_LATENESS) {
-                    if (!droppingForLatenessLogged) {
-                        droppingForLatenessLogged = true
+                val standstill = PictureStandstill(
+                    framesShown = framesSinceLoad(counters),
+                    stillForMs = now - lastFrameAtMs,
+                    playedOnMs = p.currentPosition - positionAtLastFrame,
+                    droppedMeanwhile = counters.droppedBufferCount - droppedAtLastFrame
+                )
+                when (standstill.verdict) {
+                    PictureStandstill.Verdict.WAIT -> continue
+
+                    PictureStandstill.Verdict.NO_PICTURE -> {
+                        if (noPictureReported) continue
+                        noPictureReported = true
                         logEvent(
                             "decoder",
-                            "${currentChannel?.name}: the picture is behind and frames are being dropped " +
-                                "(this box is busy), not frozen — the decoder is left to catch up"
+                            "${currentChannel?.name} plays its sound, but no picture has reached the screen: " +
+                                "rebuilding the video view"
                         )
+                        _noPictureOnScreen.tryEmit(Unit)
+                        return@launch
                     }
-                    setPictureProblem(null, only = PlaybackProblem.FROZEN)
-                    lastFrameAtMs = now
-                    positionAtLastFrame = p.currentPosition
-                    droppedAtLastFrame = counters.droppedBufferCount
-                    continue
-                }
-                if (frozenRestarts < MAX_FROZEN_RESTARTS || frozenFor >= FROZEN_PICTURE_MS + HEAL_ROUND_MS) {
-                    restartFrozenPicture()
-                    return@launch
-                }
-                if (_status.value.pictureProblem != PlaybackProblem.FROZEN) {
-                    if (frozenRestarts == MAX_FROZEN_RESTARTS) {
-                        logEvent(
-                            "decoder",
-                            "The picture of ${currentChannel?.name} keeps freezing on this TV: said on screen, " +
-                                "and restarted every ${HEAL_ROUND_MS / 1000} s while it stays stopped"
-                        )
+
+                    // The decoder is alive, only behind: a Raspberry Pi 5 decoding in software while
+                    // something else, such as a screen share, takes the cores. A restart frees a stuck
+                    // decoder, but throws away a busy one's progress and adds the load of building a
+                    // fresh decoder, making the stutter worse. Leave it to catch up (the dropped-frame
+                    // count is in Diagnostics), and measure the next window afresh so a real freeze
+                    // after this is still caught.
+                    PictureStandstill.Verdict.BEHIND -> {
+                        if (!droppingForLatenessLogged) {
+                            droppingForLatenessLogged = true
+                            logEvent(
+                                "decoder",
+                                "${currentChannel?.name}: the picture is behind and frames are being dropped " +
+                                    "(this box is busy), not frozen — the decoder is left to catch up"
+                            )
+                        }
+                        setPictureProblem(null, only = PlaybackProblem.FROZEN)
+                        lastFrameAtMs = now
+                        positionAtLastFrame = p.currentPosition
+                        droppedAtLastFrame = counters.droppedBufferCount
                     }
-                    setPictureProblem(PlaybackProblem.FROZEN)
+
+                    PictureStandstill.Verdict.FROZEN -> {
+                        if (frozenRestarts < MAX_FROZEN_RESTARTS ||
+                            standstill.stillForMs >= PictureStandstill.FROZEN_PICTURE_MS + HEAL_ROUND_MS
+                        ) {
+                            restartFrozenPicture()
+                            return@launch
+                        }
+                        if (_status.value.pictureProblem != PlaybackProblem.FROZEN) {
+                            if (frozenRestarts == MAX_FROZEN_RESTARTS) {
+                                logEvent(
+                                    "decoder",
+                                    "The picture of ${currentChannel?.name} keeps freezing on this TV: said on screen, " +
+                                        "and restarted every ${HEAL_ROUND_MS / 1000} s while it stays stopped"
+                                )
+                            }
+                            setPictureProblem(PlaybackProblem.FROZEN)
+                        }
+                    }
                 }
             }
         }
     }
+
+    /**
+     * The frames [counters] have put on screen since the channel was last handed to the player
+     * ([load]): all of theirs if the decoder has been started again since, and so counts from 0.
+     */
+    private fun framesSinceLoad(counters: DecoderCounters): Int =
+        if (counters === countersAtLoad) counters.renderedOutputBufferCount - framesAtLoad
+        else counters.renderedOutputBufferCount
 
     private fun restartFrozenPicture() {
         val p = bundle?.player ?: return
@@ -2160,24 +2182,8 @@ class FluxPlayerController(
         /** The pause before the one retry a decoder error gets, for the decoder to be let go. */
         const val DECODER_RETRY_DELAY_MS = 1_500L
 
-        /** How often the frozen-picture watch looks, and how long a picture may stand still. */
+        /** How often the frozen-picture watch looks; how long a picture may stand still is [PictureStandstill]'s. */
         const val FROZEN_CHECK_MS = 2_000L
-        const val FROZEN_PICTURE_MS = 6_000L
-
-        /** Frames that must have come in steadily before a stop counts as a freeze (2 s at 25 fps). */
-        const val MIN_FRAMES_BEFORE_FREEZE = 50
-
-        /**
-         * Frames dropped for lateness within a freeze window that mean the decoder is alive but
-         * behind — a box too busy to keep up — rather than stuck. At or above this, the picture is
-         * left to catch up instead of being restarted; a stuck decoder emits, and so drops, nothing.
-         * Low because a busy decoder drops many frames in a [FROZEN_PICTURE_MS] window while a stuck
-         * one drops essentially none, so the two are far apart.
-         */
-        const val MIN_DROPPED_FRAMES_FOR_LATENESS = 3
-
-        /** How long sound may play without a single frame on screen before the view is rebuilt. */
-        const val NO_PICTURE_MS = 10_000L
 
         /**
          * Restarts for a frozen picture straight away, per tune; after them, one at most every
