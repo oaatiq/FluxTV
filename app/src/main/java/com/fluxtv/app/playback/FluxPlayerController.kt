@@ -156,13 +156,21 @@ class FluxPlayerController(
     private var silentTries = 0
 
     /**
-     * What had come from the provider when the channel was last handed to the player ([load]): its
-     * answers and the bytes after them ([PlayerFactory.ReceivedData]), and when. A load that fails
-     * with more answers and not one byte more was answered with nothing ([nothingInTheAnswer]).
+     * What had come from the provider when the channel was last handed to the player ([load]), or its
+     * next connection lined up ([streamLoadEnded]): its answers and the bytes after them
+     * ([PlayerFactory.ReceivedData]), and when. A load that fails with more answers and not one byte
+     * more was answered with nothing ([nothingInTheAnswer]).
      */
     private var answersAtLoad = 0
     private var bytesAtLoad = 0L
     private var loadedAtMs = 0L
+
+    /**
+     * The next connection of a stream the provider ended, waiting for the picture left to run down
+     * before it is lined up ([streamLoadEnded]); and how many this tune has had, for the history.
+     */
+    private var lineUpJob: Job? = null
+    private var lineUps = 0
 
     /**
      * Channels found not on ([PlaybackProblem.notOn]), by stable id, with when: kept for
@@ -343,6 +351,7 @@ class FluxPlayerController(
         frameRateWatch.stop()
         healRound = 0
         lastHealFailure = null
+        lineUps = 0
         stallStartedMs = 0L
         // Stalls and the picture belong to the channel they happened on; the network does not.
         recentStalls.clear()
@@ -542,6 +551,7 @@ class FluxPlayerController(
         _playingWithScreenOff.value = false
         val p = bundle?.player ?: return false
         retryJob?.cancel()
+        lineUpJob?.cancel()
         bufferingWatchdog?.cancel()
         noDataWatch?.cancel()
         slowRetryJob?.cancel()
@@ -598,6 +608,7 @@ class FluxPlayerController(
         _playingWithScreenOff.value = false
         soundOnly = false
         retryJob?.cancel()
+        lineUpJob?.cancel()
         bufferingWatchdog?.cancel()
         noDataWatch?.cancel()
         slowRetryJob?.cancel()
@@ -780,6 +791,8 @@ class FluxPlayerController(
      * channel change: such a channel is reported as one that cannot be played instead.
      */
     private fun load(p: ExoPlayer, channel: Channel): Boolean = try {
+        // What this load replaces, the player's next item included, needs no next connection.
+        lineUpJob?.cancel()
         // Set on every load, not only on a tune: a refresh can give the channel being retried new ones.
         val request = streamRequestFor(channel, defaultUserAgent)
         bundle?.httpDataSourceFactory?.apply {
@@ -1086,6 +1099,83 @@ class FluxPlayerController(
             return
         }
         failAndKeepTrying(ErrorMapper.CHANNEL_UNAVAILABLE, reason, PlaybackProblem.UNAVAILABLE)
+    }
+
+    /**
+     * A load of the channel completed ([media]). For a live channel read as one plain stream
+     * (MPEG-TS), that is the provider ending the stream, while the player plays on from what it
+     * holds, a few seconds. The player used to notice only once that ran out (STATE_ENDED): measured
+     * on the Galaxy A33, the picture then stopped for over a second under "Connection interrupted",
+     * at every end.
+     *
+     * The same channel is lined up as the player's next item instead, so that it connects again while
+     * the picture plays on, and goes on into the new connection where the old one ends: Media3 loads
+     * the next item once the one playing is wholly loaded and its length known, which the end of the
+     * stream gives it. A connection starts with the last seconds the provider sent, its head start
+     * (about 4 s), so one made at once would show again what is left to play of the old one. Lined up
+     * with [LINE_UP_LEAD_MS] of picture left, it repeats at most that, less the time it takes to
+     * connect, and a quick connection leaves no stop. A provider that restarted the channel sends it
+     * on a new clock, with nothing repeated.
+     *
+     * A stream that ends within [LINE_UP_MIN_PLAY_MS] of its connection is not lined up: STATE_ENDED's
+     * retries, with their pauses, keep a provider that ends every connection at once from being asked
+     * again and again ([streamEnded]). Nor is HLS: a live playlist does not end, and one that does
+     * gets STATE_ENDED.
+     */
+    private fun streamLoadEnded(eventTime: AnalyticsListener.EventTime, media: MediaLoadData) {
+        val plainStream = media.trackFormat == null &&
+            (media.dataType == C.DATA_TYPE_MEDIA || media.dataType == C.DATA_TYPE_MEDIA_PROGRESSIVE_LIVE)
+        val p = bundle?.player ?: return
+        val channel = currentChannel ?: return
+        if (!plainStream || loadAsHls || p.mediaItemCount != 1 || eventTime.windowIndex != p.currentMediaItemIndex ||
+            !p.isCurrentMediaItemLive || SystemClock.elapsedRealtime() - loadedAtMs < LINE_UP_MIN_PLAY_MS
+        ) return
+        lineUpJob?.cancel()
+        lineUpJob = scope.launch {
+            while (p.totalBufferedDuration > LINE_UP_LEAD_MS) delay(LINE_UP_POLL_MS)
+            val item = p.currentMediaItem
+            if (bundle?.player !== p || item == null || p.mediaItemCount != 1 ||
+                p.playbackState == Player.STATE_IDLE || p.playbackState == Player.STATE_ENDED
+            ) return@launch
+            lineUps++
+            // The first few and then every tenth, so that a provider ending every connection does
+            // not push everything else out of the history.
+            if (lineUps <= 3 || lineUps % 10 == 0) {
+                val times = if (lineUps > 1) " (the ${ordinal(lineUps)} time since it was tuned)" else ""
+                logEvent("recovery", "The provider ended the stream of ${channel.name}$times: connecting again while the picture plays on")
+            }
+            // The new connection is a load of its own, for an answer with nothing in it (nothingInTheAnswer).
+            bundle?.received?.let { answersAtLoad = it.opened; bytesAtLoad = it.bytes }
+            loadedAtMs = SystemClock.elapsedRealtime()
+            p.addMediaItem(item)
+        }
+    }
+
+    /**
+     * The stream ended with nothing lined up to go on into ([streamLoadEnded]): one that played too
+     * short a while for that, an HLS stream that ended, or a next connection that failed. The first
+     * end since the channel last played steadily is reconnected at once, under the dots alone
+     * (REQ-BUF-003): the 1 s pause and the "Connection interrupted" it used to get made most of the
+     * picture's stop. One that keeps ending gets the usual retries, with their pauses and message.
+     */
+    private fun streamEnded() {
+        lineUpJob?.cancel()
+        if (recovery.attempt > 0 || healRound > 0) {
+            scheduleRetry(ErrorMapper.CONNECTION_INTERRUPTED, "stream ended", PlaybackProblem.CONNECTION)
+            return
+        }
+        recovery.countImmediate()
+        retryJob?.cancel()
+        updateStatus(PlaybackPhase.RECOVERING, message = null, prompt = false)
+        reprepareCurrent("stream ended")
+    }
+
+    private fun ordinal(n: Int): String = n.toString() + when {
+        n % 100 in 11..13 -> "th"
+        n % 10 == 1 -> "st"
+        n % 10 == 2 -> "nd"
+        n % 10 == 3 -> "rd"
+        else -> "th"
     }
 
     /** Marks [channel] not on, or on again, in what the screen is told ([PlaybackStatus.notOn]). */
@@ -1528,6 +1618,18 @@ class FluxPlayerController(
     }
 
     private val playerListener = object : Player.Listener {
+        /**
+         * The player went on into the connection lined up as the stream ended ([streamLoadEnded]):
+         * the item it finished is taken off, so that the channel is one item again, ready for the
+         * next end.
+         */
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val p = bundle?.player ?: return
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && p.currentMediaItemIndex > 0) {
+                p.removeMediaItems(0, p.currentMediaItemIndex)
+            }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             playingSinceMs = if (isPlaying) SystemClock.elapsedRealtime() else 0L
             scheduleSoundCheck()
@@ -1614,8 +1716,7 @@ class FluxPlayerController(
                     updateStatus(PlaybackPhase.PLAYING, message = null, prompt = false)
                 }
 
-                Player.STATE_ENDED ->
-                    scheduleRetry(ErrorMapper.CONNECTION_INTERRUPTED, "stream ended", PlaybackProblem.CONNECTION)
+                Player.STATE_ENDED -> streamEnded()
 
                 Player.STATE_IDLE -> { }
             }
@@ -1791,6 +1892,7 @@ class FluxPlayerController(
             loadEventInfo: LoadEventInfo,
             mediaLoadData: MediaLoadData
         ) {
+            streamLoadEnded(eventTime, mediaLoadData)
             if (networkLostAtMs == NO_LOSS || networkLossDisproved) return
             if (loadEventInfo.elapsedRealtimeMs - loadEventInfo.loadDurationMs <= networkLostAtMs) return
             networkLossDisproved = true
@@ -2029,6 +2131,15 @@ class FluxPlayerController(
          */
         const val NO_DATA_MS = 6_000L
         const val NO_DATA_AGAIN_MS = 8_000L
+
+        /**
+         * A stream the provider ended gets its next connection lined up when this much of its picture
+         * is left to play, and only when it had played at least [LINE_UP_MIN_PLAY_MS] since its
+         * connection ([streamLoadEnded]); what is left is looked at every [LINE_UP_POLL_MS].
+         */
+        const val LINE_UP_LEAD_MS = 1_500L
+        const val LINE_UP_MIN_PLAY_MS = 10_000L
+        const val LINE_UP_POLL_MS = 200L
 
         /** How long a channel found not on is kept from being offered as the way out of another. */
         const val NOT_ON_MEMORY_MS = 10 * 60_000L

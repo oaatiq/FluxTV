@@ -50,6 +50,16 @@ class RecoveryPolicyTest {
     }
 
     @Test
+    fun anAttemptMadeAtOnceCountsAndTheNextWaitsAsAfterAPause() {
+        val policy = RecoveryPolicy()
+        policy.countImmediate()
+        assertEquals(1, policy.attempt)
+        val rest = ArrayList<Long>()
+        while (policy.canRetry(PlaybackProblem.CONNECTION)) rest.add(policy.nextDelayMs())
+        assertEquals(listOf(2_000L, 4_000L, 8_000L, 15_000L, 15_000L), rest)
+    }
+
+    @Test
     fun retriesSpentOnAnotherProblemCountForAMissingChannel() {
         val policy = RecoveryPolicy()
         repeat(3) { policy.nextDelayMs() }

@@ -41,6 +41,14 @@ class RecoveryPolicy(
         return attempt < if (short) maxAttemptsWhenAnswered else maxAttempts
     }
 
+    /**
+     * Counts an attempt made at once, with no pause (a stream that ended after playing steadily is
+     * connected again straight away): one after it waits as the one after a pause would.
+     */
+    fun countImmediate() {
+        attempt++
+    }
+
     /** Returns the delay to wait before the next attempt and advances the counter. */
     fun nextDelayMs(): Long {
         val shift = attempt.coerceAtMost(4)

@@ -642,6 +642,13 @@ sections) is met in this implementation.
 - **REQ-BUF-005/006/007** — automatic recovery, no Retry needed, bounded by `RecoveryPolicy`.
 - **REQ-BUF-008** — prolonged buffering → "Connection interrupted. Trying again…", with the faint
   Wi-Fi icon.
+- **A stream the provider ends** — a live channel read as one plain stream (MPEG-TS) gets its next
+  connection lined up as the player's next item once 1.5 s of its picture is left
+  (`FluxPlayerController.streamLoadEnded`): the player goes on into it without a stop or a message,
+  repeating at most those 1.5 s less the time it takes to connect (the provider's head start). One
+  that ended within 10 s of its connection, an HLS stream that ends, or a next connection that failed
+  reaches `STATE_ENDED`: the first such end since the channel last played steadily reconnects at
+  once, under the dots alone; one that keeps ending gets the usual retries (REQ-BUF-005/006/007).
 - **REQ-ADP-001..006** — `DefaultTrackSelector` adaptive selection; continuity over quality;
   automatic, no Viewer action.
 - **REQ-ADP-007** — optional admin max-quality cap (`setMaxVideoHeight`).
