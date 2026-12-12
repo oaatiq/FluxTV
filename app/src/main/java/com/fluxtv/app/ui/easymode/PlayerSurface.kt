@@ -48,6 +48,10 @@ fun PlayerSurface(
                 val view = PlayerView(ctx).apply {
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    // Keep the current picture visible while a new live channel is being prepared.
+                    // The channel banner changes immediately, and the next stream replaces this
+                    // frame as soon as its first video frame arrives; avoid an unnecessary black flash.
+                    setKeepContentOnPlayerReset(true)
                     setShutterBackgroundColor(AndroidColor.BLACK)
                     setBackgroundColor(AndroidColor.BLACK)
                     layoutParams = FrameLayout.LayoutParams(
