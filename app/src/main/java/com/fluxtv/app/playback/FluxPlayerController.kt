@@ -207,6 +207,14 @@ class FluxPlayerController(
     private var framesAtLoad = 0
 
     /**
+     * Whether the channel last handed to the player ([load]) has played since (STATE_READY): until
+     * then, Media3 does not ask again by itself for an HLS playlist the provider answered with an
+     * error status (ChannelLoadErrorPolicy). Read on Media3's loading thread.
+     */
+    @Volatile
+    private var channelStarted = false
+
+    /**
      * Background healing once the quick retries are used up (see [scheduleHealRound]): the rounds
      * this start of the channel has had, and the failure last written to the history, so that one
      * repeated every round is written once.
@@ -721,7 +729,9 @@ class FluxPlayerController(
 
     private fun ensurePlayer() {
         if (bundle != null) return
-        val created = PlayerFactory.create(context, maxVideoHeight, pauseOnNoisyAudio, httpClient, rememberedPlaylists, startTimeline) { gapUs ->
+        val created = PlayerFactory.create(
+            context, maxVideoHeight, pauseOnNoisyAudio, httpClient, rememberedPlaylists, startTimeline, { channelStarted }
+        ) { gapUs ->
             scope.launch { logSoundRealigned(gapUs) }
         }
         created.evenVolume.leveler.enabled = evenVolume
@@ -895,6 +905,7 @@ class FluxPlayerController(
         loadedAddress = request.address
         countersAtLoad = p.videoDecoderCounters
         framesAtLoad = countersAtLoad?.run { ensureUpdated(); renderedOutputBufferCount } ?: 0
+        channelStarted = false
         rememberedPlaylists.newLoad()
         if (thisLoad != null) startTimeline?.begin(thisLoad, loadedAtMs)
         p.setMediaItem(
@@ -1852,6 +1863,7 @@ class FluxPlayerController(
                     }
                     // A kept master playlist that got the channel this far worked.
                     rememberedPlaylists.started()
+                    channelStarted = true
                     if (prepareStartMs > 0L) {
                         val startup = SystemClock.elapsedRealtime() - prepareStartMs
                         prepareStartMs = 0L

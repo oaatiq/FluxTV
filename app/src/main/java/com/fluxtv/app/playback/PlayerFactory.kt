@@ -276,7 +276,9 @@ object PlayerFactory {
      * again (see [FollowingReader]). Called on Media3's loading thread.
      * [remembered]: the master playlists of the channels played last, answered from memory when one
      * of them is opened again ([RememberedPlaylists]). [timeline]: told how each request of a start
-     * went, for Diagnostics; null where Diagnostics do not show it.
+     * went, for Diagnostics; null where Diagnostics do not show it. [channelStarted]: whether the
+     * channel last handed to the player has played since ([ChannelLoadErrorPolicy]); asked on
+     * Media3's loading thread.
      */
     fun create(
         context: Context,
@@ -285,6 +287,7 @@ object PlayerFactory {
         httpClient: () -> OkHttpClient,
         remembered: RememberedPlaylists,
         timeline: StartTimeline? = null,
+        channelStarted: () -> Boolean = { true },
         onSoundRealigned: (Long) -> Unit = {}
     ): Bundle {
         val loadControl = DefaultLoadControl.Builder()
@@ -326,12 +329,13 @@ object PlayerFactory {
             .setTransferListener(received)
 
         val dataSourceFactory = DefaultDataSource.Factory(context, RememberingDataSource.Factory(httpDataSourceFactory, remembered))
-        // A plain stream the provider answers with an error is not asked for again at once by Media3:
-        // the controller's retries, with their pauses, are the only ones (ChannelLoadErrorPolicy).
+        // A plain stream the provider answers with an error is not asked for again at once by Media3,
+        // nor an HLS playlist before the channel plays: the controller's retries, with their pauses,
+        // are the only ones (ChannelLoadErrorPolicy).
         // Plain MPEG-TS whose sound is stamped far from its picture is put back in step
         // (LiveExtractorsFactory); HLS and DASH keep Media3's own extractors.
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, LiveExtractorsFactory(onSoundRealigned))
-            .setLoadErrorHandlingPolicy(ChannelLoadErrorPolicy(remembered::copyOnTrial))
+            .setLoadErrorHandlingPolicy(ChannelLoadErrorPolicy(remembered::copyOnTrial, channelStarted))
 
         val channelSwitch = ChannelSwitchSignal()
         val evenVolume = EvenVolumeAudioProcessor()

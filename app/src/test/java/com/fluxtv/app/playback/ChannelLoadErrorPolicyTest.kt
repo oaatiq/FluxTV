@@ -81,7 +81,7 @@ class ChannelLoadErrorPolicyTest {
     @Test
     fun aPlaylistRefusedWhileAKeptCopyIsOnTrialIsReportedAtOnce() {
         var onTrial = true
-        val trial = ChannelLoadErrorPolicy { onTrial }
+        val trial = ChannelLoadErrorPolicy(copyOnTrial = { onTrial })
         val fallback = LoadErrorHandlingPolicy.FallbackOptions(1, 0, 3, 0)
         // The playlist a kept master playlist lists has run out: no retry, no other quality.
         assertEquals(C.TIME_UNSET, trial.getRetryDelayMsFor(failure(403, C.DATA_TYPE_MANIFEST, null)))
@@ -96,11 +96,47 @@ class ChannelLoadErrorPolicyTest {
     }
 
     @Test
+    fun anHlsPlaylistAnsweredWithAnErrorBeforeTheChannelPlaysIsReportedAtOnce() {
+        var started = false
+        val policy = ChannelLoadErrorPolicy(channelStarted = { started })
+        val fallback = LoadErrorHandlingPolicy.FallbackOptions(1, 0, 3, 0)
+        // Refused, gone or not now: the controller's tries, with their pauses, are the only ones.
+        for (status in listOf(401, 403, 404, 429, 458, 503, 509)) {
+            assertEquals("HTTP $status", C.TIME_UNSET, policy.getRetryDelayMsFor(failure(status, C.DATA_TYPE_MANIFEST, null)))
+        }
+        // A refusal is the account's: no other quality is tried. A quality that is missing may be
+        // the only one missing.
+        for (status in listOf(401, 403, 429, 458, 509)) {
+            assertNull("HTTP $status", policy.getFallbackSelectionFor(fallback, failure(status, C.DATA_TYPE_MANIFEST, null)))
+        }
+        assertNotNull(policy.getFallbackSelectionFor(fallback, failure(404, C.DATA_TYPE_MANIFEST, null)))
+        // No answer at all is the network's; a segment can be gone by the time it is asked for.
+        assertNotEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(null, C.DATA_TYPE_MANIFEST, null)))
+        assertNotEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(404, C.DATA_TYPE_MEDIA, segmentFormat)))
+        // Once the channel plays, a playlist update missing for a moment is waited out, as before.
+        started = true
+        assertNotEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(403, C.DATA_TYPE_MANIFEST, null)))
+        assertNotNull(policy.getFallbackSelectionFor(fallback, failure(403, C.DATA_TYPE_MANIFEST, null)))
+    }
+
+    @Test
+    fun aPlainStreamIsTheSameBeforeAndAfterItPlays() {
+        val starting = ChannelLoadErrorPolicy(channelStarted = { false })
+        assertEquals(C.TIME_UNSET, starting.getRetryDelayMsFor(failure(403, C.DATA_TYPE_MEDIA, null)))
+        assertEquals(0L, starting.getRetryDelayMsFor(failure(null, C.DATA_TYPE_MEDIA, null)))
+    }
+
+    @Test
     fun theRuleOnItsOwn() {
         assertFalse(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = false, httpStatus = 404))
         assertTrue(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = true, httpStatus = 404))
         assertTrue(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = false, httpStatus = null))
         assertFalse(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = false, httpStatus = 500))
         assertTrue(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MANIFEST, hasTrackFormat = false, httpStatus = 503))
+        assertFalse(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MANIFEST, hasTrackFormat = false, httpStatus = 503, started = false))
+        assertTrue(ChannelLoadErrorPolicy.asksAgainAtOnce(C.DATA_TYPE_MEDIA, hasTrackFormat = true, httpStatus = 404, started = false))
+        assertFalse(ChannelLoadErrorPolicy.triesAnotherQuality(C.DATA_TYPE_MANIFEST, httpStatus = 403, started = false))
+        assertTrue(ChannelLoadErrorPolicy.triesAnotherQuality(C.DATA_TYPE_MANIFEST, httpStatus = 404, started = false))
+        assertTrue(ChannelLoadErrorPolicy.triesAnotherQuality(C.DATA_TYPE_MANIFEST, httpStatus = 403, started = true))
     }
 }

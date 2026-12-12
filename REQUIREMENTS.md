@@ -770,7 +770,9 @@ sections) is met in this implementation.
   single request: Media3 does not ask again by itself for a plain stream the provider answered
   with an error status (`ChannelLoadErrorPolicy`), which made each quick retry four requests, 24 for
   one missing channel in under a minute, and can get an account blocked by a provider that counts
-  connections. Behind the
+  connections. Nor for an HLS channel's playlist the provider answers with an error status before
+  the channel has played, and a refusal of it tries no other quality the playlist lists; once the
+  channel plays, a playlist update missing for a moment is waited out by Media3 as before. Behind the
   screen FluxTV keeps healing on its own, one try every 30 s for as long as the channel is on
   screen (`scheduleHealRound`): each try builds a new player and opens new connections, whatever
   Android says about the network (an HTTP answer counts as proof the network works); a channel that
