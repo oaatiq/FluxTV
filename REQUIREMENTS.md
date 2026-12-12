@@ -851,6 +851,9 @@ sections) is met in this implementation.
 - **REQ-HW-004** — `setEnableDecoderFallback(true)` permits a controlled software fallback; a decoder
   error gets one retry a moment later, and if all decoders fail the channel shows "Unable to play
   this channel." A software decoder is not carried to the next channel, which tries hardware again.
+  A hardware decoder is kept across a channel change, as ExoPlayer does, a new picture size
+  included; only an MStar decoder (`OMX.MS.…`, the MiTV's) is replaced when the size changes, as it
+  would show a smaller channel zoomed in (`freshDecoderReason`, `PlayerFactory.kt`).
 - **REQ-HW-005** — hardware decode + a single reused player keep CPU/RAM low for responsiveness.
 - **REQ-HW-006** — Diagnostics shows **Hardware/Software (decoder name)** and logs any
   hardware→software fallback (`FluxPlayerController.onVideoDecoderInitialized`).

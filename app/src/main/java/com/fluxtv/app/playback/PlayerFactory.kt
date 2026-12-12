@@ -320,12 +320,45 @@ class ChannelSwitchSignal {
 }
 
 /**
- * ExoPlayer normally keeps the hardware codec when the next channel has a different resolution.
- * The MiTV's MStar decoder (OMX.MS.AVC.Decoder) then keeps its old output scaling, so after zapping
- * from a larger stream to a smaller one the picture comes out zoomed in. Refusing to reuse the codec
- * when a channel switch changes the resolution makes ExoPlayer build a fresh one. Same-resolution zaps
- * still reuse it and stay fast, and resolution changes inside one stream are left alone. A software
- * decoder (the fallback when the hardware one failed to start) is never carried to the next channel.
+ * Why a channel switch has the video renderer build a new decoder in place of [decoderName]: a
+ * [DecoderReuseEvaluation] discard reason, or null to keep it as ExoPlayer would.
+ *
+ * - An MStar decoder ([keepsLastChannelsScaling]) when the new channel's picture has another size:
+ *   kept, it shows the new channel at the last one's scaling, zoomed in when the new one is smaller.
+ *   Same-size zaps keep it.
+ * - A software decoder, whatever the size: usually the fallback after the hardware one failed to
+ *   start (often because it was still busy); kept, it would decode every channel after it on the CPU.
+ *   A new channel builds a fresh one, which tries hardware first. Where a format only has a software
+ *   decoder, that costs one decoder start per zap.
+ */
+internal fun freshDecoderReason(
+    decoderName: String,
+    softwareOnly: Boolean,
+    oldWidth: Int,
+    oldHeight: Int,
+    newWidth: Int,
+    newHeight: Int
+): Int? = when {
+    keepsLastChannelsScaling(decoderName) && (oldWidth != newWidth || oldHeight != newHeight) ->
+        DecoderReuseEvaluation.DISCARD_REASON_VIDEO_RESOLUTION_CHANGED
+    softwareOnly -> DecoderReuseEvaluation.DISCARD_REASON_APP_OVERRIDE
+    else -> null
+}
+
+/**
+ * MStar's TV decoders (`OMX.MS.…`, the MiTV's OMX.MS.AVC.Decoder) keep the output scaling of the
+ * picture size they started with when they are kept for a picture of another size. Every other
+ * decoder is trusted with a new size, as ExoPlayer trusts it when a stream changes quality.
+ */
+internal fun keepsLastChannelsScaling(decoderName: String): Boolean =
+    decoderName.startsWith("OMX.MS.", ignoreCase = true)
+
+/**
+ * A channel switch keeps the video decoder, as ExoPlayer does, a new picture size included; only the
+ * decoders [freshDecoderReason] names are replaced. A new decoder costs time on every zap that has
+ * one, and on some TVs a hardware decoder asked for right after the last one was let go is still
+ * busy, which leaves the channel on a software decoder. Resolution changes inside one stream are left
+ * to ExoPlayer.
  *
  * This replaces the default video renderers, so the one here is the only video renderer and no
  * extension adds one: FFmpeg, which extension renderers are switched on for, only ever decodes sound.
@@ -379,16 +412,14 @@ private class FreshCodecOnChannelSwitchRenderersFactory(
                     if (!channelSwitch.pending || evaluation.result == DecoderReuseEvaluation.REUSE_RESULT_NO) {
                         return evaluation
                     }
-                    val discardReason = when {
-                        oldFormat.width != newFormat.width || oldFormat.height != newFormat.height ->
-                            DecoderReuseEvaluation.DISCARD_REASON_VIDEO_RESOLUTION_CHANGED
-                        // A software decoder usually means the hardware one failed to start (often
-                        // because it was still busy); kept, it would decode every channel after it on
-                        // the CPU. A new channel builds a fresh one, which tries hardware first. Where
-                        // a format only has a software decoder, that costs one decoder start per zap.
-                        codecInfo.softwareOnly -> DecoderReuseEvaluation.DISCARD_REASON_APP_OVERRIDE
-                        else -> return evaluation
-                    }
+                    val discardReason = freshDecoderReason(
+                        codecInfo.name,
+                        codecInfo.softwareOnly,
+                        oldFormat.width,
+                        oldFormat.height,
+                        newFormat.width,
+                        newFormat.height
+                    ) ?: return evaluation
                     return DecoderReuseEvaluation(
                         codecInfo.name,
                         oldFormat,
