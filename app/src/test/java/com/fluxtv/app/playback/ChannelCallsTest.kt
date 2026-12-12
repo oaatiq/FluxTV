@@ -9,6 +9,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,7 +26,8 @@ class ChannelCallsTest {
 
     private lateinit var server: MockWebServer
     private val client = OkHttpClient()
-    private val calls = PlayerFactory.ChannelCalls({ client }, clock = { System.nanoTime() / 1_000_000 })
+    private val clock = { System.nanoTime() / 1_000_000 }
+    private val calls = PlayerFactory.ChannelCalls({ client }, clock = clock)
 
     @Before
     fun start() {
@@ -112,6 +114,46 @@ class ChannelCallsTest {
         call.cancel()
         assertTrue("no longer waited for", waitUntil { calls.unansweredForMs() == null })
         asking.join(3_000)
+    }
+
+    @Test
+    fun aSoundSegmentThatCameInLeavesThePicturesStuckRequestOpen() {
+        calls.nextLoad()
+        // The picture's request, made before Android moved to another network, hangs on the old one.
+        ask("/never.ts")
+        assertTrue(waitUntil { calls.openFromBefore(clock() + 1) })
+        Thread.sleep(20)
+        val moved = clock()
+        // A separate sound track's segment, asked for after the move, comes in whole over the new
+        // network. It used to let go of the move (f0f055d); the picture's request is still from before.
+        ask("/quick.ts").join(3_000)
+        assertTrue("the picture's request from before the move", calls.openFromBefore(moved))
+        // Nothing still open had started a minute before the move.
+        assertFalse(calls.openFromBefore(moved - 60_000))
+    }
+
+    @Test
+    fun requestsMadeSinceAMomentOrEndedAreNotFromBeforeIt() {
+        calls.nextLoad()
+        ask("/quick.ts").join(3_000)
+        // Read to the end: no longer open, however long ago it started.
+        assertTrue(waitUntil { !calls.openFromBefore(clock() + 1) })
+        val moved = clock()
+        Thread.sleep(20)
+        // Asked for after the move, and still open: an HLS channel's segment over the new network.
+        ask("/never.ts")
+        assertTrue(waitUntil { calls.openFromBefore(clock() + 1) })
+        assertFalse(calls.openFromBefore(moved))
+    }
+
+    @Test
+    fun aNewLoadLetsGoOfTheOldOnesOpenRequests() {
+        calls.nextLoad()
+        ask("/never.ts")
+        assertTrue(waitUntil { calls.openFromBefore(clock() + 1) })
+        // Connected again: the old load's requests are closed and no longer count.
+        calls.closeOlder(calls.nextLoad())
+        assertTrue(waitUntil { !calls.openFromBefore(clock() + 1) })
     }
 
     private companion object {

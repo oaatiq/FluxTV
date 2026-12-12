@@ -85,7 +85,8 @@ object PlayerFactory {
      * Closing the request ends the connection at once.
      *
      * It also tells which requests the provider has taken and not answered yet ([unansweredForMs]),
-     * and tells [timeline] how each went (Diagnostics' start steps, MotionTV).
+     * whether one made before a given moment is still open ([openFromBefore]), and tells [timeline]
+     * how each went (Diagnostics' start steps, MotionTV).
      * [clock]: milliseconds, for how long they have waited.
      */
     class ChannelCalls(
@@ -98,6 +99,9 @@ object PlayerFactory {
 
         /** Requests sent to the provider and not answered yet, with when each was sent; under made's lock. */
         private val unanswered = HashMap<Call, Long>()
+
+        /** Requests started and not ended yet, answered or not, with when each started; under made's lock. */
+        private val open = HashMap<Call, Long>()
 
         /** [client]'s client, and the same with [answers] told of every request ([watchedClient]). */
         private var base: OkHttpClient? = null
@@ -115,19 +119,26 @@ object PlayerFactory {
 
             override fun responseHeadersStart(call: Call) = answered(call)
             override fun responseFailed(call: Call, ioe: IOException) = answered(call)
-            override fun callEnd(call: Call) = answered(call)
+
+            override fun callEnd(call: Call) {
+                answered(call)
+                ended(call)
+            }
 
             override fun callFailed(call: Call, ioe: IOException) {
                 answered(call)
+                ended(call)
                 timeline?.failed(call, clock())
             }
 
             override fun canceled(call: Call) {
                 answered(call)
+                ended(call)
                 timeline?.failed(call, clock())
             }
 
             override fun callStart(call: Call) {
+                synchronized(made) { open[call] = clock() }
                 // A channel playing asks for a playlist every few seconds: none of it once its start is told.
                 val t = timeline?.takeUnless { it.told } ?: return
                 val number = synchronized(made) { made.firstOrNull { it.second.get() === call }?.first } ?: return
@@ -164,6 +175,10 @@ object PlayerFactory {
             private fun answered(call: Call) {
                 synchronized(made) { unanswered.remove(call) }
             }
+
+            private fun ended(call: Call) {
+                synchronized(made) { open.remove(call) }
+            }
         }
 
         override fun newCall(request: Request): Call {
@@ -187,6 +202,19 @@ object PlayerFactory {
                 .mapNotNull { (_, call) -> call.get()?.let(unanswered::get) }
                 .minOrNull()
                 ?.let { clock() - it }
+        }
+
+        /**
+         * Whether a request of the newest load that started before [timeMs] ([clock]'s time) is still
+         * open: waiting for its answer, or with its answer not read to the end. A plain stream is one
+         * such request for as long as it plays; an HLS or DASH channel makes one for each segment and
+         * playlist, a separate sound track's beside the picture's. The controller asks after a stop to
+         * load that came soon after Android moved to another network: a request from before the move
+         * is most likely stuck on the network that stopped carrying data
+         * (FluxPlayerController.stalledOnOldNetwork).
+         */
+        fun openFromBefore(timeMs: Long): Boolean = synchronized(made) {
+            made.any { (number, call) -> number == load && call.get()?.let(open::get)?.let { it < timeMs } == true }
         }
 
         /** The client to make requests with: built again only when [client] gives another. */

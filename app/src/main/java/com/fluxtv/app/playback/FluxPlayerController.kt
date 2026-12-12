@@ -233,11 +233,7 @@ class FluxPlayerController(
     private var networkLostAtMs = NO_LOSS
     private var networkLossDisproved = false
 
-    /**
-     * When Android last moved to another network while one was up ([networkSwitched]), until the
-     * channel's data is seen coming over the new one ([analyticsListener]'s onLoadCompleted); 0: none
-     * pending ([stalledOnOldNetwork]).
-     */
+    /** When Android last moved to another network while one was up ([networkSwitched]); 0: not yet. */
     private var networkSwitchedAtMs = 0L
 
     /**
@@ -868,19 +864,24 @@ class FluxPlayerController(
     }
 
     /**
-     * The channel stopped to load on a connection made before Android moved to another network
-     * ([networkSwitched]), soon after the move: that connection is most likely stuck on the network
-     * that stopped carrying data, so a new one is made at once.
+     * The channel stopped to load soon after Android moved to another network ([networkSwitched]),
+     * with a request from before the move still open ([PlayerFactory.ChannelCalls.openFromBefore]):
+     * that request is most likely stuck on the network that stopped carrying data, so the channel is
+     * connected again at once.
      *
-     * Soon: within [HANDOFF_STALL_WINDOW_MS]. A connection that hung at the move leaves the channel
-     * what it had buffered, a minute at most, so its stop comes within that; and an HLS or DASH
-     * channel that has had a segment over the new network since is not stuck on the old one. Either
-     * way a later stop is an ordinary one, waited out as any other: the move used to be held against
-     * the channel until its next tune, so that a stop an hour later threw the channel's start away
-     * and began it again.
+     * Soon: within [HANDOFF_STALL_WINDOW_MS]. A request that hung at the move leaves the channel what
+     * it had buffered, a minute at most, so its stop comes within that. A later stop, or one with
+     * every open request made since the move (an HLS or DASH channel's segments over the new network),
+     * is an ordinary one, waited out as any other. The move used to be held against the channel until
+     * its next tune, so that a stop an hour later threw the channel's start away and began it again;
+     * then, in f0f055d, let go of at the first segment that came in since, which a separate sound
+     * track's could be while the picture's request still hung.
      */
-    private fun stalledOnOldNetwork(): Boolean =
-        networkSwitchedAtMs > loadedAtMs && SystemClock.elapsedRealtime() - networkSwitchedAtMs < HANDOFF_STALL_WINDOW_MS
+    private fun stalledOnOldNetwork(): Boolean {
+        val switchedAt = networkSwitchedAtMs
+        if (switchedAt == 0L || SystemClock.elapsedRealtime() - switchedAt >= HANDOFF_STALL_WINDOW_MS) return false
+        return bundle?.calls?.openFromBefore(switchedAt) == true
+    }
 
     /** [reason] is written to the history; null for a try that has written its own line. */
     private fun reprepareCurrent(reason: String?) {
@@ -2098,11 +2099,6 @@ class FluxPlayerController(
             mediaLoadData: MediaLoadData
         ) {
             streamLoadEnded(eventTime, mediaLoadData)
-            // A segment asked for after Android moved to another network: the channel's data comes
-            // over the new one, and a stop from now on is not the old connection's (stalledOnOldNetwork).
-            if (networkSwitchedAtMs > 0L && mediaLoadData.dataType == C.DATA_TYPE_MEDIA &&
-                loadEventInfo.elapsedRealtimeMs - loadEventInfo.loadDurationMs > networkSwitchedAtMs
-            ) networkSwitchedAtMs = 0L
             if (networkLostAtMs == NO_LOSS || networkLossDisproved) return
             if (loadEventInfo.elapsedRealtimeMs - loadEventInfo.loadDurationMs <= networkLostAtMs) return
             networkLossDisproved = true
@@ -2302,8 +2298,8 @@ class FluxPlayerController(
         const val STALL_TIMEOUT_MS = 8_000L
 
         /**
-         * How long after Android moves to another network a stop on a connection made before it is
-         * taken for that connection stuck on the old network ([stalledOnOldNetwork]): the player
+         * How long after Android moves to another network a stop with a request from before it still
+         * open is taken for that request stuck on the old network ([stalledOnOldNetwork]): the player
          * holds at most a minute ahead (PlayerFactory's maxBufferMs), so one that hung at the move
          * runs dry within it.
          */
