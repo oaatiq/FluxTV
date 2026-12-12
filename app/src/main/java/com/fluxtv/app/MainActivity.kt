@@ -22,6 +22,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.fluxtv.app.data.model.DiagnosticsEvent
 import com.fluxtv.app.playback.FrameRateController
+import com.fluxtv.app.playback.keepsPhoneScreenOn
 import com.fluxtv.app.ui.AppMode
 import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.EasyOverlay
@@ -89,7 +90,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // A TV keeps its screen on while MotionTV is in front; a phone only while a channel plays
+        // (keepsPhoneScreenOn, below).
+        if (!touchUi) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (touchUi) {
             // Upright or sideways, as the phone is held (and as its rotation lock allows).
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
@@ -123,6 +126,24 @@ class MainActivity : ComponentActivity() {
         // once the view has been rebuilt: a new activity, whose window comes with a new one.
         lifecycleScope.launch {
             viewModel.recreateWanted.collect { recreate() }
+        }
+
+        // A phone's screen stays on while a channel plays, and otherwise goes off as the phone's own
+        // timeout says (keepsPhoneScreenOn). A film keeps it on itself (VodPlayer's keepScreenOn).
+        if (touchUi) {
+            lifecycleScope.launch {
+                val controller = viewModel.controller
+                combine(
+                    viewModel.uiState.map { it.playback.phase },
+                    controller.pausedByViewer,
+                    controller.pausedBySystem
+                ) { phase, byViewer, bySystem -> keepsPhoneScreenOn(phase, paused = byViewer || bySystem) }
+                    .distinctUntilChanged()
+                    .collect { on ->
+                        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+            }
         }
 
         // A phone's screen modes are its own business (and a faster one only costs battery), so the

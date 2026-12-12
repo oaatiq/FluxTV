@@ -387,6 +387,11 @@ sections) is met in this implementation.
   that target it and Google Play warns of them; upright it has no full-screen button. The window is
   drawn under the bars with `enableEdgeToEdge` (transparent bars, light icons), not the bar colours
   Android 15 deprecated.
+- **Screen on only while a channel plays** — a phone keeps its screen on while a channel starts,
+  plays, stalls or reconnects and is not paused (`keepsPhoneScreenOn`, applied by `MainActivity`).
+  With nothing tuned, a channel not on or not brought back, or a pause, the phone's own timeout turns
+  the screen off, which stops the channel and its background tries. A film keeps it on itself
+  (`VodPlayer`). A TV keeps its screen on throughout.
 - **Easy channel switching by touch** — `ui/easymode/TouchEasyModeScreen.kt`. Upright: the picture,
   the channel playing with ★ and Settings, and the channel list always on screen (one tap watches a
   channel; picture swipes change channels, with a brief dismissible hint). Sideways: a 3:2 split,

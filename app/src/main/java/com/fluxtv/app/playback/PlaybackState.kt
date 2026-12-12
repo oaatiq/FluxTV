@@ -6,6 +6,20 @@ import com.fluxtv.app.data.model.Channel
 enum class PlaybackPhase { IDLE, PREPARING, PLAYING, BUFFERING, RECOVERING, FAILED }
 
 /**
+ * Whether a phone keeps its screen on: while a channel plays or is on its way to it (starting,
+ * stalled, reconnecting) and is not [paused]. With nothing tuned, a channel not on or not brought
+ * back, or a pause, the phone's own timeout turns the screen off, which stops the channel and its
+ * background tries (FluxPlayerController.onStop). MotionTV used to keep a phone's screen on for as
+ * long as it was open: seen on a Galaxy A33 left with a channel not on, the screen stayed on and
+ * the provider was asked for the channel every 30 s, on an account that allowed one connection.
+ * A TV keeps its screen on throughout (MainActivity).
+ */
+fun keepsPhoneScreenOn(phase: PlaybackPhase, paused: Boolean): Boolean = !paused && when (phase) {
+    PlaybackPhase.PREPARING, PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING, PlaybackPhase.RECOVERING -> true
+    PlaybackPhase.IDLE, PlaybackPhase.FAILED -> false
+}
+
+/**
  * Why a channel's picture plays without sound ([PlaybackStatus.noSound]), said in a corner while it
  * lasts. A sound decoder or sound output that fails is not among them: that stops the channel, and
  * the reconnecting screen says which ([PlaybackProblem.SOUND_DECODER], [PlaybackProblem.SOUND_OUTPUT]).
