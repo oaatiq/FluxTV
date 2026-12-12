@@ -225,6 +225,9 @@ class FluxPlayerController(
     private var networkLostAtMs = NO_LOSS
     private var networkLossDisproved = false
 
+    /** When Android last moved to another network while one was up ([networkSwitched]); 0: not yet. */
+    private var networkSwitchedAtMs = 0L
+
     /**
      * When the stall under way started, 0 when there is none; and when the noticeable stalls of the
      * channel on screen happened lately, for [PlaybackStatus.slowConnection] (see [noteStall]).
@@ -328,6 +331,7 @@ class FluxPlayerController(
 
     init {
         scope.launch { watchNetwork() }
+        scope.launch { watchNetworkSwitches() }
     }
 
     // ---- public control ----
@@ -793,19 +797,68 @@ class FluxPlayerController(
         // Off screen (Settings, another app, standby) nobody is watching, and the way back re-tunes or
         // retries anyway; re-preparing here started the channel's sound over whatever was on screen.
         if (!onScreen) return
-        val phase = _status.value.phase
-        if (currentChannel != null && (phase == PlaybackPhase.RECOVERING || phase == PlaybackPhase.FAILED)) {
-            // The quick retry already waiting goes too: left, it could fire after this try had the
-            // channel playing again, and start it over, through another round of buffering.
-            retryJob?.cancel()
-            slowRetryJob?.cancel()
-            recovery.reset()
-            healRound = 0
-            lastHealFailure = null
-            updateStatus(PlaybackPhase.PREPARING, message = null, prompt = false)
-            reprepareCurrent("network restored")
+        if (currentChannel != null && waitingToPlayAgain()) connectOnNetwork("network restored")
+    }
+
+    /** The channel is waiting for a retry, or failed and is tried again in the background. */
+    private fun waitingToPlayAgain(): Boolean =
+        _status.value.phase == PlaybackPhase.RECOVERING || _status.value.phase == PlaybackPhase.FAILED
+
+    /**
+     * Connects the channel again at once, the network having come back or changed: the failures so far
+     * may have been the old network's, so the retries start over.
+     */
+    private fun connectOnNetwork(reason: String) {
+        // The quick retry already waiting goes too: left, it could fire after this try had the
+        // channel playing again, and start it over, through another round of buffering.
+        retryJob?.cancel()
+        slowRetryJob?.cancel()
+        recovery.reset()
+        healRound = 0
+        lastHealFailure = null
+        updateStatus(PlaybackPhase.PREPARING, message = null, prompt = false)
+        reprepareCurrent(reason)
+    }
+
+    private suspend fun watchNetworkSwitches() {
+        var seen = networkMonitor.switches.value
+        networkMonitor.switches.collect { switches ->
+            if (switches == seen) return@collect
+            seen = switches
+            networkSwitched()
         }
     }
+
+    /**
+     * Android moved to another network while one was up ([NetworkMonitor.switches]): on a phone, a
+     * Wi-Fi that stopped carrying data and mobile data in its place. Android says there is a network
+     * all through, so [watchNetwork] sees nothing. A Wi-Fi that drops out altogether takes its
+     * connections with it, and Media3 connects again by itself; one that stays up and carries nothing
+     * left the channel's connection hanging on it, and the channel played out what it had, then waited
+     * out the stall watchdog ([STALL_TIMEOUT_MS]), or a read's 30 s timeout, before connecting again,
+     * on the new network.
+     *
+     * A channel that is not playing (starting, stopped to load, waiting for a retry, failed) is
+     * connected again at once, on the new network. One that plays is left to play: its connection may
+     * well go on, and a new one would throw away what it has buffered. Should it stop to load on that
+     * connection, it is connected again at once rather than after the watchdog's wait
+     * ([stalledOnOldNetwork]).
+     */
+    private fun networkSwitched() {
+        networkSwitchedAtMs = SystemClock.elapsedRealtime()
+        logEvent("network", "Android moved to another network (Wi-Fi to mobile data, say)")
+        if (!onScreen) return
+        val p = bundle?.player ?: return
+        if (currentChannel == null) return
+        if (waitingToPlayAgain() || p.playbackState == Player.STATE_BUFFERING) connectOnNetwork("another network took over")
+    }
+
+    /**
+     * The channel stopped to load on a connection made before Android moved to another network
+     * ([networkSwitched]): that connection is most likely stuck on the network that stopped carrying
+     * data, so a new one is made at once.
+     */
+    private fun stalledOnOldNetwork(): Boolean = networkSwitchedAtMs > loadedAtMs
 
     /** [reason] is written to the history; null for a try that has written its own line. */
     private fun reprepareCurrent(reason: String?) {
@@ -1757,6 +1810,10 @@ class FluxPlayerController(
                         // the screen shows only the moving dots, once it has lasted a moment.
                         updateStatus(PlaybackPhase.BUFFERING, message = null, prompt = false)
                         if (onScreen) stallStartedMs = SystemClock.elapsedRealtime()
+                        if (onScreen && stalledOnOldNetwork()) {
+                            stallStartedMs = 0L
+                            connectOnNetwork("stopped to load on a connection from before the network changed")
+                        }
                     }
                 }
 

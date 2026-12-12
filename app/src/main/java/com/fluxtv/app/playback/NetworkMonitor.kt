@@ -30,6 +30,14 @@ class NetworkMonitor(context: Context) {
     private val _returns = MutableStateFlow(0)
     val returns: StateFlow<Int> = _returns.asStateFlow()
 
+    /**
+     * Counts only the times another network took over while one was up: a phone's mobile data in
+     * place of a Wi-Fi that stopped carrying data. [status] stays [NetworkStatus.AVAILABLE] all
+     * through, so nothing that follows it sees the change (FluxPlayerController.networkSwitched).
+     */
+    private val _switches = MutableStateFlow(0)
+    val switches: StateFlow<Int> = _switches.asStateFlow()
+
     /** Called on Android's network thread when a network comes back or another takes over. */
     @Volatile
     var onNetworkChanged: (() -> Unit)? = null
@@ -45,9 +53,11 @@ class NetworkMonitor(context: Context) {
             defaultNetwork = network
             _status.value = NetworkStatus.AVAILABLE
             // The first network given on registering is the one FluxTV started with, not a return.
-            if (!wasAvailable || (previous != null && previous != network)) {
+            val switched = wasAvailable && previous != null && previous != network
+            if (!wasAvailable || switched) {
                 onNetworkChanged?.let { runCatching(it) }
                 _returns.update { it + 1 }
+                if (switched) _switches.update { it + 1 }
             }
         }
 
