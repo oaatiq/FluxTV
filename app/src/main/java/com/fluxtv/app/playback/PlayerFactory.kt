@@ -3,6 +3,7 @@ package com.fluxtv.app.playback
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Handler
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -28,8 +29,10 @@ import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
 import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -76,18 +79,79 @@ object PlayerFactory {
      * subscription allowed one connection at a time, the next try at a channel that had gone silent
      * was refused (HTTP 403, 458 or 509), and the channel could not come back for those 30 s.
      * Closing the request ends the connection at once.
+     *
+     * It also tells which requests the provider has taken and not answered yet ([unansweredForMs]).
+     * [clock]: milliseconds, for how long they have waited.
      */
-    class ChannelCalls(private val client: () -> OkHttpClient) : Call.Factory {
+    class ChannelCalls(
+        private val client: () -> OkHttpClient,
+        private val clock: () -> Long = SystemClock::elapsedRealtime
+    ) : Call.Factory {
         private val made = ArrayList<Pair<Int, WeakReference<Call>>>()
         private var load = 0
 
+        /** Requests sent to the provider and not answered yet, with when each was sent; under made's lock. */
+        private val unanswered = HashMap<Call, Long>()
+
+        /** [client]'s client, and the same with [answers] told of every request ([watchedClient]). */
+        private var base: OkHttpClient? = null
+        private var watched: OkHttpClient? = null
+
+        /**
+         * Notes each request from when it has been sent until its answer's headers have come in, or
+         * the request ends without them. A redirect is a second request in the same call, waited
+         * for in its turn.
+         */
+        private val answers = object : EventListener() {
+            override fun requestHeadersEnd(call: Call, request: Request) {
+                synchronized(made) { unanswered[call] = clock() }
+            }
+
+            override fun responseHeadersStart(call: Call) = answered(call)
+            override fun responseFailed(call: Call, ioe: IOException) = answered(call)
+            override fun callFailed(call: Call, ioe: IOException) = answered(call)
+            override fun callEnd(call: Call) = answered(call)
+            override fun canceled(call: Call) = answered(call)
+
+            private fun answered(call: Call) {
+                synchronized(made) { unanswered.remove(call) }
+            }
+        }
+
         override fun newCall(request: Request): Call {
-            val call = client().newCall(request)
+            val call = watchedClient().newCall(request)
             synchronized(made) {
                 made.removeAll { it.second.get() == null }
                 made.add(load to WeakReference(call))
             }
             return call
+        }
+
+        /**
+         * How long the newest load's oldest unanswered request has waited for the provider's answer,
+         * or null when none is waiting. A provider answers within a second or a few; one that holds
+         * a request is starting the channel's source for its first viewer, or about to answer that
+         * it has nothing (FluxPlayerController.startBufferingWatchdog waits for that answer).
+         */
+        fun unansweredForMs(): Long? = synchronized(made) {
+            made.asSequence()
+                .filter { it.first == load }
+                .mapNotNull { (_, call) -> call.get()?.let(unanswered::get) }
+                .minOrNull()
+                ?.let { clock() - it }
+        }
+
+        /** The client to make requests with: built again only when [client] gives another. */
+        private fun watchedClient(): OkHttpClient {
+            val current = client()
+            synchronized(made) {
+                if (current !== base || watched == null) {
+                    base = current
+                    // It shares the connections and threads of the one it is built from.
+                    watched = current.newBuilder().eventListener(answers).build()
+                }
+                return watched!!
+            }
         }
 
         /** The requests made from now on are a new load's; its number, for [closeOlder]. */

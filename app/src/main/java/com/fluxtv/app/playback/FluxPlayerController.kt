@@ -156,6 +156,15 @@ class FluxPlayerController(
     private var silentTries = 0
 
     /**
+     * What had come from the provider when the channel was last handed to the player ([load]): its
+     * answers and the bytes after them ([PlayerFactory.ReceivedData]), and when. A load that fails
+     * with more answers and not one byte more was answered with nothing ([nothingInTheAnswer]).
+     */
+    private var answersAtLoad = 0
+    private var bytesAtLoad = 0L
+    private var loadedAtMs = 0L
+
+    /**
      * Channels found not on ([PlaybackProblem.notOn]), by stable id, with when: kept for
      * [NOT_ON_MEMORY_MS] so that the screen of one never offers another as the way out
      * ([PlaybackStatus.notOn]); a channel that plays is taken off at once.
@@ -779,6 +788,8 @@ class FluxPlayerController(
         }
         val calls = bundle?.calls
         val thisLoad = calls?.nextLoad()
+        bundle?.received?.let { answersAtLoad = it.opened; bytesAtLoad = it.bytes }
+        loadedAtMs = SystemClock.elapsedRealtime()
         p.setMediaItem(
             MediaItem.Builder()
                 .setUri(request.address)
@@ -1022,7 +1033,9 @@ class FluxPlayerController(
      * keeps checking in the background, as for any failure, a round of [NO_DATA_AGAIN_MS] at a time.
      * A provider that sends, if slowly, is waited for as before: the channel is on its way. One that
      * has not answered at all is left to the connection's own timeouts and to the watchdog
-     * ([startBufferingWatchdog]): that is a connection failing, not the provider saying no.
+     * ([startBufferingWatchdog]), which waits for the answer to a request the provider took: some
+     * hold it while they start the channel, others to answer at last with nothing in it
+     * ([nothingInTheAnswer]).
      */
     private fun startNoDataWatch() {
         noDataWatch?.cancel()
@@ -1050,6 +1063,29 @@ class FluxPlayerController(
                 failAndKeepTrying(ErrorMapper.CHANNEL_UNAVAILABLE, reason, PlaybackProblem.UNAVAILABLE)
             }
         }
+    }
+
+    /**
+     * The provider answered the channel's request with nothing in it ([FirstSeconds.answeredWithNothing]):
+     * an IPTV panel saying a channel whose source is down is not on. One seen did it after holding
+     * the request for 20 s, so the channel used to be reconnected for over two minutes under
+     * "Connection interrupted", then tried as HLS, before the screen said it was not on.
+     *
+     * An answer that came as late as [startNoDataWatch] waits for silence in all is said at once: the
+     * channel is not on, and FluxTV keeps checking in the background. A quicker one gets the one more
+     * try on a new connection that silence gets, a panel starting a channel's source being slow at
+     * times; and a background round says it at once, as silence does.
+     */
+    private fun nothingInTheAnswer() {
+        val reason = "the provider answered with nothing in it"
+        val answeredAfterMs = SystemClock.elapsedRealtime() - loadedAtMs
+        if (healRound == 0 && silentTries == 0 && answeredAfterMs < NO_DATA_MS + NO_DATA_AGAIN_MS) {
+            silentTries = 1
+            logEvent("recovery", "${currentChannel?.name}: $reason; trying once more on a new connection")
+            reprepareCurrent(reason = null)
+            return
+        }
+        failAndKeepTrying(ErrorMapper.CHANNEL_UNAVAILABLE, reason, PlaybackProblem.UNAVAILABLE)
     }
 
     /** Marks [channel] not on, or on again, in what the screen is told ([PlaybackStatus.notOn]). */
@@ -1088,13 +1124,15 @@ class FluxPlayerController(
      */
     private fun startBufferingWatchdog(timeoutMs: Long = STALL_TIMEOUT_MS) {
         bufferingWatchdog?.cancel()
-        // A start (or a restart) has no playback to resume yet, and keeps its one deadline.
+        // A start (or a restart) has no playback to resume yet, and keeps its one deadline, unless
+        // the provider is holding its request (below).
         val waitOutRefill = timeoutMs == STALL_TIMEOUT_MS
         bufferingWatchdog = scope.launch {
             var bufferedMs = bundle?.player?.totalBufferedDuration ?: 0L
             val received = bundle?.received
             val bytesAtStart = received?.bytes ?: 0L
             var waitedMs = 0L
+            var answerAwaited = false
             while (true) {
                 delay(timeoutMs)
                 waitedMs += timeoutMs
@@ -1106,6 +1144,24 @@ class FluxPlayerController(
                     nowBufferedMs < PlayerFactory.BUFFER_AFTER_STALL_MS
                 bufferedMs = nowBufferedMs
                 if (waitOutRefill && refilling && waitedMs < STALL_MAX_WAIT_MS) continue
+                // A request the provider took and has not answered is waited for, [ANSWER_WAIT_MS]
+                // more at most: a panel starting the channel's source for its first viewer answers
+                // once it has it, and a new request would start that wait over; one whose source is
+                // down answers at last with nothing in it, which says the channel is not on
+                // (nothingInTheAnswer). Cut short at 15 s, such a channel was asked for again and
+                // again under "Connection interrupted" and never got as far as that answer.
+                val unansweredMs = bundle?.calls?.unansweredForMs()
+                if (unansweredMs != null && waitedMs < timeoutMs + ANSWER_WAIT_MS) {
+                    if (!answerAwaited && healRound == 0) {
+                        logEvent(
+                            "buffering",
+                            "${currentChannel?.name}: the provider has not answered in ${unansweredMs / 1000} s; " +
+                                "waiting for its answer rather than asking again"
+                        )
+                    }
+                    answerAwaited = true
+                    continue
+                }
                 val reading = StallReading(
                     waitedMs = waitedMs,
                     bufferedMs = nowBufferedMs,
@@ -1512,7 +1568,6 @@ class FluxPlayerController(
                     noDataWatch?.cancel()
                     silentTries = 0
                     markNotOn(currentChannel, notOn = false)
-        noDataWatch?.cancel()
                     slowRetryJob?.cancel()
                     // A quick retry still waiting goes too. Only the watchdog's can find the channel
                     // playing (an error stops the player): it gave up on a load that went on loading
@@ -1574,12 +1629,25 @@ class FluxPlayerController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            // A retry on its way, the watchdog's say, would start the channel a second time over
+            // what this error starts now (a try as HLS was started and replaced 3 s later), or
+            // start it under the screen saying it is not on: what follows is this error's to say.
+            retryJob?.cancel()
             bufferingWatchdog?.cancel()
             noDataWatch?.cancel()
-        noDataWatch?.cancel()
             stabilityJob?.cancel()
             stallStartedMs = 0L // an error is not a stall: it is said as itself
             if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && rejoinLive()) return
+            val received = bundle?.received
+            if (received != null && FirstSeconds.answeredWithNothing(
+                    error.errorCode,
+                    answers = received.opened - answersAtLoad,
+                    bytes = received.bytes - bytesAtLoad
+                )
+            ) {
+                nothingInTheAnswer()
+                return
+            }
             if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && tryAsHls()) return
             // Not an HLS playlist after all: the address is opened as it is again, now or by the retries.
             if (isNotHlsPlaylist(error) && tryAsPlain()) return
@@ -1893,17 +1961,24 @@ class FluxPlayerController(
         const val LIVE_REJOIN_MIN_GAP_MS = 10_000L
 
         /**
-         * How long a channel may take from a prepare to its first picture before it is prepared
-         * again. Longer than a stall: a slow server or a TV just out of boot needs a few seconds more
-         * to start, and restarting it then only throws that start away.
-         */
-        /**
          * A pause longer than this plays on from the live picture: providers drop a connection left
          * idle long before, and few keep more than this of a channel to go back in.
          */
         const val LIVE_PAUSE_MAX_MS = 30 * 60_000L
 
+        /**
+         * How long a channel may take from a prepare to its first picture before it is prepared
+         * again. Longer than a stall: a slow server or a TV just out of boot needs a few seconds more
+         * to start, and restarting it then only throws that start away.
+         */
         const val START_TIMEOUT_MS = 15_000L
+
+        /**
+         * How much longer than its window the watchdog waits for a request the provider took and has
+         * not answered ([startBufferingWatchdog]): 30 s in all for a start, as long as the connection
+         * waits for an answer before it gives up (newHttpClient's read timeout).
+         */
+        const val ANSWER_WAIT_MS = 15_000L
 
         /** How long playback that had started may stay buffering before it is prepared again (REQ-BUF-003). */
         const val STALL_TIMEOUT_MS = 8_000L
