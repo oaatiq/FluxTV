@@ -550,7 +550,10 @@ sections) is met in this implementation.
   loaded, 10 s after when fewer had; frames are counted from the load, so a picture that stops
   within its first seconds, or just after a stall, is caught too (`PictureStandstill`).
 - **Sound only** — a channel whose picture this TV cannot decode says *Sound only.* (loudspeaker)
-  instead of a silent black screen (`onTracksChanged`, `PlaybackProblem.SOUND_ONLY`).
+  instead of a silent black screen (`onTracksChanged`, `PlaybackProblem.SOUND_ONLY`). So does a
+  channel that plays its sound with not one frame on screen, once its video view has been rebuilt
+  and it was tuned again for that: once per channel until a frame of it shows
+  (`noPictureViewRebuiltFor`), where the view used to be rebuilt every 15 s or so, cutting the sound.
 - **Paused by another app** — on a TV, *Paused.* (pause sign) with **OK Play**; OK plays the channel
   again (`MainActivity`). The phone layout keeps its Play button.
 - **Phones and tablets** — the same notices, smaller (`StreamNoticeCard(compact = true)`), the

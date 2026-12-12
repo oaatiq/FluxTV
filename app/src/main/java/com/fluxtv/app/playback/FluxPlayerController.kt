@@ -277,7 +277,8 @@ class FluxPlayerController(
      * Emits when the channel plays its sound but not one frame of its picture has reached the
      * screen: the video view has no surface (Android never gave it one back after a standby), so a
      * new decoder alone cannot help. The app rebuilds the video view, and the channel is tuned again
-     * on its new surface. At most once per tune, so a view that cannot be fixed this way never loops.
+     * on its new surface. Once per channel until a frame of it shows ([noPictureViewRebuiltFor]), so
+     * a picture that cannot be fixed this way never loops.
      */
     private val _noPictureOnScreen = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
@@ -285,6 +286,18 @@ class FluxPlayerController(
     )
     val noPictureOnScreen: SharedFlow<Unit> = _noPictureOnScreen.asSharedFlow()
     private var noPictureReported = false
+
+    /**
+     * The channel (stable id) whose video view was rebuilt for playing its sound with no picture
+     * ([noPictureOnScreen]), until a frame of it reaches the screen or another channel is tuned.
+     * Rebuilding the view tunes the channel again, and a tune clears [noPictureReported]: the view
+     * of a channel whose picture never showed on this TV (a format the decoder takes and does not
+     * show, a picture stamped far ahead of its sound) was rebuilt every 15 s or so for as long as it
+     * played, the sound cut and the provider asked again each time. Kept across that tune, it lets
+     * the view be rebuilt once; the next time, the channel is left playing its sound and the screen
+     * says so ([PlaybackProblem.SOUND_ONLY]).
+     */
+    private var noPictureViewRebuiltFor: String? = null
 
     /**
      * Android paused the channel on its own: another app took the sound for good, or, on a phone,
@@ -365,6 +378,7 @@ class FluxPlayerController(
         plainTried = !loadAsHls
         frozenRestarts = 0
         noPictureReported = false
+        if (channel.stableId != noPictureViewRebuiltFor) noPictureViewRebuiltFor = null
         frozenPictureWatch?.cancel()
         tuneNumber++
         frameRateSaid = false
@@ -1404,6 +1418,7 @@ class FluxPlayerController(
                 val now = SystemClock.elapsedRealtime()
                 if (lastFrames < 0 || frames != lastFrames) {
                     if (lastFrames in 0 until frames) setPictureProblem(null, only = PlaybackProblem.FROZEN) // moving again
+                    if (framesSinceLoad(counters) > 0) pictureReachedScreen()
                     lastFrames = frames
                     lastFrameAtMs = now
                     positionAtLastFrame = p.currentPosition
@@ -1423,6 +1438,17 @@ class FluxPlayerController(
                     PictureStandstill.Verdict.NO_PICTURE -> {
                         if (noPictureReported) continue
                         noPictureReported = true
+                        val channel = currentChannel
+                        if (channel != null && channel.stableId == noPictureViewRebuiltFor) {
+                            logEvent(
+                                "decoder",
+                                "${channel.name} still plays its sound with no picture, on a rebuilt video view: " +
+                                    "left playing its sound"
+                            )
+                            setPictureProblem(PlaybackProblem.SOUND_ONLY)
+                            return@launch
+                        }
+                        noPictureViewRebuiltFor = channel?.stableId
                         logEvent(
                             "decoder",
                             "${currentChannel?.name} plays its sound, but no picture has reached the screen: " +
@@ -1474,6 +1500,17 @@ class FluxPlayerController(
                 }
             }
         }
+    }
+
+    /**
+     * A frame of the channel reached the screen: a video view rebuilt for it worked, or the picture
+     * came by itself, and is no longer said to be missing.
+     */
+    private fun pictureReachedScreen() {
+        noPictureViewRebuiltFor = null
+        if (_status.value.pictureProblem == PlaybackProblem.SOUND_ONLY &&
+            bundle?.player?.currentTracks?.isTypeSupported(C.TRACK_TYPE_VIDEO, /* allowExceedsCapabilities = */ true) == true
+        ) setPictureProblem(null)
     }
 
     /**
