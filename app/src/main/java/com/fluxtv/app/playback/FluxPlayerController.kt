@@ -148,6 +148,15 @@ class FluxPlayerController(
      */
     private val streamTypes = StreamTypeStore(context)
 
+    /**
+     * The master playlists of the HLS channels played last: going back to one opens it without
+     * asking the provider for its master playlist again (see [RememberedPlaylists]).
+     */
+    private val rememberedPlaylists = RememberedPlaylists()
+
+    /** The address the player was last handed ([load]). */
+    private var loadedAddress: String? = null
+
     private var retryJob: Job? = null
     private var bufferingWatchdog: Job? = null
     private var noDataWatch: Job? = null
@@ -681,7 +690,7 @@ class FluxPlayerController(
 
     private fun ensurePlayer() {
         if (bundle != null) return
-        val created = PlayerFactory.create(context, maxVideoHeight, pauseOnNoisyAudio, httpClient) { gapUs ->
+        val created = PlayerFactory.create(context, maxVideoHeight, pauseOnNoisyAudio, httpClient, rememberedPlaylists) { gapUs ->
             scope.launch { logSoundRealigned(gapUs) }
         }
         created.evenVolume.leveler.enabled = evenVolume
@@ -803,6 +812,8 @@ class FluxPlayerController(
         val thisLoad = calls?.nextLoad()
         bundle?.received?.let { answersAtLoad = it.opened; bytesAtLoad = it.bytes }
         loadedAtMs = SystemClock.elapsedRealtime()
+        loadedAddress = request.address
+        rememberedPlaylists.newLoad()
         p.setMediaItem(
             MediaItem.Builder()
                 .setUri(request.address)
@@ -1551,8 +1562,14 @@ class FluxPlayerController(
             typicalPictureTimeMs = pictureTimes.typical,
             pictureTimesCounted = pictureTimes.count
         )
-        logEvent("startup", "Picture in $ms ms")
+        logEvent("startup", "Picture in $ms ms" + fromMemoryNote())
     }
+
+    /** Whether the current load's master playlist was answered from memory ([rememberedPlaylists]). */
+    private fun playlistFromMemory(): Boolean = loadedAddress?.let(rememberedPlaylists::servedThisLoad) == true
+
+    /** Said after a start's times in the history when its master playlist came from memory. */
+    private fun fromMemoryNote(): String = if (playlistFromMemory()) " (playlist kept from last time)" else ""
 
     /** Re-reads the live figures (buffer, bandwidth, state); the Diagnostics page calls this once a second. */
     fun refreshDiagnostics() {
@@ -1697,11 +1714,13 @@ class FluxPlayerController(
                         healRound = 0
                         lastHealFailure = null
                     }
+                    // A kept master playlist that got the channel this far worked.
+                    rememberedPlaylists.started()
                     if (prepareStartMs > 0L) {
                         val startup = SystemClock.elapsedRealtime() - prepareStartMs
                         prepareStartMs = 0L
                         _diagnostics.value = _diagnostics.value.copy(startupTimeMs = startup)
-                        logEvent("startup", "Ready in $startup ms")
+                        logEvent("startup", "Ready in $startup ms" + fromMemoryNote())
                     }
                     if (BootTrace.awaitingFirstPlay) {
                         BootTrace.awaitingFirstPlay = false
@@ -1739,6 +1758,19 @@ class FluxPlayerController(
             stabilityJob?.cancel()
             stallStartedMs = 0L // an error is not a stall: it is said as itself
             if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && rejoinLive()) return
+            // The master playlist came from memory and the channel failed before it started: what it
+            // lists may have run out. The provider is asked for it again at once, and it is not kept
+            // again. A fault once the channel plays (prepareStartMs is cleared then) is the network's.
+            if (error.errorCode in LOAD_FAULTS && prepareStartMs > 0L && playlistFromMemory()) {
+                loadedAddress?.let(rememberedPlaylists::refuse)
+                logEvent(
+                    "recovery",
+                    "${currentChannel?.name}: the playlist kept from last time did not work " +
+                        "(${error.errorCodeName}): asking the provider for it again"
+                )
+                reprepareCurrent(null)
+                return
+            }
             val received = bundle?.received
             if (received != null && FirstSeconds.answeredWithNothing(
                     error.errorCode,
@@ -2074,6 +2106,12 @@ class FluxPlayerController(
          * to start, and restarting it then only throws that start away.
          */
         const val START_TIMEOUT_MS = 15_000L
+
+        /**
+         * Errors loading a stream: the network, the provider's answer (2000s) or what it sent (3000s).
+         * One of these after a master playlist answered from memory has it fetched again.
+         */
+        private val LOAD_FAULTS = 2000 until 4000
 
         /**
          * How much longer than its window the watchdog waits for a request the provider took and has

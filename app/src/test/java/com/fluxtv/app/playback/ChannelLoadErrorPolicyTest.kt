@@ -6,10 +6,13 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -73,6 +76,23 @@ class ChannelLoadErrorPolicyTest {
         assertNotEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(404, C.DATA_TYPE_MEDIA, segmentFormat)))
         assertNotEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(404, C.DATA_TYPE_MANIFEST, null)))
         assertNotEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(failure(403, C.DATA_TYPE_MEDIA_INITIALIZATION, segmentFormat)))
+    }
+
+    @Test
+    fun aPlaylistRefusedWhileAKeptCopyIsOnTrialIsReportedAtOnce() {
+        var onTrial = true
+        val trial = ChannelLoadErrorPolicy { onTrial }
+        val fallback = LoadErrorHandlingPolicy.FallbackOptions(1, 0, 3, 0)
+        // The playlist a kept master playlist lists has run out: no retry, no other quality.
+        assertEquals(C.TIME_UNSET, trial.getRetryDelayMsFor(failure(403, C.DATA_TYPE_MANIFEST, null)))
+        assertNull(trial.getFallbackSelectionFor(fallback, failure(403, C.DATA_TYPE_MANIFEST, null)))
+        // No answer at all is the network's, and segments are not the copy's: Media3's own handling.
+        assertNotEquals(C.TIME_UNSET, trial.getRetryDelayMsFor(failure(null, C.DATA_TYPE_MANIFEST, null)))
+        assertNotEquals(C.TIME_UNSET, trial.getRetryDelayMsFor(failure(404, C.DATA_TYPE_MEDIA, segmentFormat)))
+        // Once the channel plays, a playlist missing for a moment is waited out again.
+        onTrial = false
+        assertNotEquals(C.TIME_UNSET, trial.getRetryDelayMsFor(failure(403, C.DATA_TYPE_MANIFEST, null)))
+        assertNotNull(trial.getFallbackSelectionFor(fallback, failure(403, C.DATA_TYPE_MANIFEST, null)))
     }
 
     @Test

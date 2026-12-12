@@ -4,6 +4,8 @@ import androidx.media3.common.C
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.FallbackOptions
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.FallbackSelection
 
 /**
  * Media3's own handling of a load that failed, except that a channel read as one plain stream
@@ -22,16 +24,37 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
  * connection that failed or timed out) is still asked for again by Media3.
  *
  * HLS and DASH keep Media3's handling: there, one segment or playlist update can be missing for a
- * moment while the channel plays on, and Media3 skips it or waits it out.
+ * moment while the channel plays on, and Media3 skips it or waits it out. Except while
+ * [copyOnTrial]: the channel was opened from a master playlist kept from last time and has not
+ * started yet (RememberedPlaylists). A playlist the provider then refuses is most likely one the
+ * copy lists and that has run out; it is reported at once, with no other quality tried, and the
+ * controller asks the provider for the master playlist again. Asked again by Media3 first, as before,
+ * it cost 3 s on a stand-in provider before the controller had its turn.
  */
-internal class ChannelLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
+internal class ChannelLoadErrorPolicy(
+    private val copyOnTrial: () -> Boolean = { false }
+) : DefaultLoadErrorHandlingPolicy() {
 
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val status = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
         val media = loadErrorInfo.mediaLoadData
         if (!asksAgainAtOnce(media.dataType, hasTrackFormat = media.trackFormat != null, status)) return C.TIME_UNSET
+        if (copysFault(media.dataType, status)) return C.TIME_UNSET
         return super.getRetryDelayMsFor(loadErrorInfo)
     }
+
+    override fun getFallbackSelectionFor(
+        fallbackOptions: FallbackOptions,
+        loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo
+    ): FallbackSelection? {
+        val status = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        if (copysFault(loadErrorInfo.mediaLoadData.dataType, status)) return null
+        return super.getFallbackSelectionFor(fallbackOptions, loadErrorInfo)
+    }
+
+    /** A playlist the provider answered with an error status while a kept master playlist is on trial. */
+    private fun copysFault(dataType: Int, httpStatus: Int?): Boolean =
+        httpStatus != null && dataType == C.DATA_TYPE_MANIFEST && copyOnTrial()
 
     companion object {
         /**

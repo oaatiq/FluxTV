@@ -1,0 +1,242 @@
+package com.fluxtv.app.playback
+
+import android.net.Uri
+import android.os.SystemClock
+import androidx.media3.common.C
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import java.io.ByteArrayOutputStream
+import kotlin.math.min
+
+/**
+ * The HLS master playlists of the channels played last, kept as the provider sent them, so that
+ * going back to one of those channels opens it without asking for its master playlist again.
+ *
+ * An HLS channel starts with requests one after another: the master playlist (often through a
+ * redirect, which can itself ask a site for a fresh link), then the playlist of one quality, then
+ * the first piece of video. Makkah Live and Madinah Live go through such a redirect, which took
+ * 0.3 to 0.7 s on the MiniX and an Infinix phone (2026-12-12). Switching between the two, 20 times
+ * each way with and without the copies, the channel played after a median of 554 ms instead of
+ * 1094 ms on the MiniX, and 1090 ms instead of 1358 ms on the phone. What a master playlist says
+ * (the qualities, and where each one's playlist is) stays the same for minutes: Makkah Live's,
+ * signed for about 12 s, still led to its pictures after 10 min. The copy from the last time the
+ * channel played is used for up to [maxAgeMs]. Nothing is fetched in advance and nothing in the background: a copy is only what
+ * the player read anyway, and it is used once the Viewer comes back to the channel.
+ *
+ * Only master playlists are kept (they list qualities and no pieces of video). A playlist of pieces
+ * changes every few seconds and is always fetched; so is everything else. An Xtream panel's HLS
+ * address usually answers with such a playlist straight away, and a plain stream (MPEG-TS) has no
+ * playlist at all: those channels are opened as before. Nothing is ever asked of a provider that it
+ * would not have been asked anyway, so an account allowed one connection at a time is not affected.
+ *
+ * A copy that does not work (a provider whose master playlist carries links that run out) is
+ * forgotten, the channel is opened again the usual way at once ([FluxPlayerController]), and that
+ * address is not kept again while FluxTV runs ([refused]).
+ *
+ * At most [MAX_PLAYLISTS] copies of at most [MAX_BYTES] each are kept: a few kilobytes in practice.
+ * Used on Media3's loading threads and the main thread.
+ */
+class RememberedPlaylists(
+    private val maxAgeMs: Long = MAX_AGE_MS,
+    private val clock: () -> Long = SystemClock::elapsedRealtime
+) {
+    /** A master playlist [bytes] as it came from [finalAddress], the address it was asked for at after redirects. */
+    class Playlist(val finalAddress: String, val bytes: ByteArray, val keptAtMs: Long)
+
+    private val kept = object : LinkedHashMap<String, Playlist>(MAX_PLAYLISTS, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Playlist>) = size > MAX_PLAYLISTS
+    }
+
+    /** Addresses whose copy did not work: never kept again while FluxTV runs. */
+    private val refused = HashSet<String>()
+
+    /** The addresses answered from a copy since [newLoad]. */
+    private val servedThisLoad = HashSet<String>()
+
+    /** A copy was served for the current load, which has not [started] yet: its faults may be the copy's. */
+    @Volatile
+    private var onTrial = false
+
+    /** Keeps [bytes], what [address] answered (from [finalAddress]), if it is a master playlist. */
+    fun keep(address: String, finalAddress: String, bytes: ByteArray) {
+        if (bytes.size > MAX_BYTES || !isMasterPlaylist(bytes)) return
+        synchronized(this) {
+            if (address in refused) return
+            kept[address] = Playlist(finalAddress, bytes, clock())
+        }
+    }
+
+    /** The copy to answer [address] with, if one is kept and young enough; noted as served. */
+    fun serve(address: String): Playlist? = synchronized(this) {
+        val playlist = kept[address] ?: return null
+        if (clock() - playlist.keptAtMs > maxAgeMs) {
+            kept.remove(address)
+            return null
+        }
+        servedThisLoad.add(address)
+        onTrial = true
+        playlist
+    }
+
+    /** A new load is handed to the player: what was served before it is no longer its. */
+    fun newLoad() = synchronized(this) {
+        servedThisLoad.clear()
+        onTrial = false
+    }
+
+    /** The current load plays: a fault from now on is not its copy's. */
+    fun started() {
+        onTrial = false
+    }
+
+    /** Whether the current load was opened from a copy and has not started yet (ChannelLoadErrorPolicy). */
+    fun copyOnTrial(): Boolean = onTrial
+
+    /** Whether the current load was answered from a copy for [address]. */
+    fun servedThisLoad(address: String): Boolean = synchronized(this) { address in servedThisLoad }
+
+    /** [address]'s copy did not work: it goes, and is not kept again. */
+    fun refuse(address: String) = synchronized(this) {
+        kept.remove(address)
+        servedThisLoad.remove(address)
+        refused.add(address)
+        onTrial = false
+    }
+
+    companion object {
+        const val MAX_PLAYLISTS = 8
+        const val MAX_BYTES = 64 * 1024
+
+        /** How long a copy is used. */
+        const val MAX_AGE_MS = 5 * 60_000L
+
+        private val HEADER = "#EXTM3U".toByteArray()
+
+        /** How many first bytes [startsAsPlaylist] needs to tell: room for a byte order mark and a blank line. */
+        internal const val TELLING_BYTES = 16
+
+        /**
+         * Whether the first [length] bytes of [bytes] are, or could still become, the start of an HLS
+         * playlist ("#EXTM3U", after a UTF-8 byte order mark and blank space).
+         */
+        internal fun startsAsPlaylist(bytes: ByteArray, length: Int = bytes.size): Boolean {
+            var i = 0
+            if (length >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) i = 3
+            while (i < length && bytes[i].toInt().toChar() in " \t\r\n") i++
+            val seen = min(length - i, HEADER.size)
+            for (k in 0 until seen) if (bytes[i + k] != HEADER[k]) return false
+            // Nothing but blank space in the first bytes is no playlist.
+            return seen == HEADER.size || length < TELLING_BYTES
+        }
+
+        /** An HLS master playlist: qualities listed, no pieces of video. */
+        internal fun isMasterPlaylist(bytes: ByteArray): Boolean {
+            if (!startsAsPlaylist(bytes)) return false
+            val text = String(bytes, Charsets.UTF_8)
+            return "#EXT-X-STREAM-INF" in text && "#EXTINF" !in text
+        }
+    }
+}
+
+/**
+ * The provider's data source, with the master playlists of [remembered] answered from memory and
+ * those that come from the provider kept there. Every other request goes to [upstream] untouched,
+ * with only the first bytes of an answer looked at to tell whether it is a playlist.
+ */
+class RememberingDataSource(
+    private val upstream: DataSource,
+    private val remembered: RememberedPlaylists
+) : DataSource {
+
+    /** The copy being read, or null when [upstream] is. */
+    private var served: RememberedPlaylists.Playlist? = null
+    private var servedUri: Uri? = null
+    private var readAt = 0
+
+    /** What [upstream] answered so far, while it may still be a master playlist; null once it is not. */
+    private var recording: ByteArrayOutputStream? = null
+    private var recordingFor: String? = null
+    private var ended = false
+
+    override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
+
+    override fun open(dataSpec: DataSpec): Long {
+        val address = dataSpec.uri.toString()
+        val whole = dataSpec.position == 0L && dataSpec.length == C.LENGTH_UNSET.toLong()
+        if (whole) {
+            remembered.serve(address)?.let { copy ->
+                served = copy
+                servedUri = Uri.parse(copy.finalAddress)
+                readAt = 0
+                return copy.bytes.size.toLong()
+            }
+        }
+        val length = upstream.open(dataSpec)
+        ended = false
+        if (whole && (length == C.LENGTH_UNSET.toLong() || length <= RememberedPlaylists.MAX_BYTES)) {
+            recording = ByteArrayOutputStream()
+            recordingFor = address
+        }
+        return length
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        served?.let { copy ->
+            if (length == 0) return 0
+            if (readAt >= copy.bytes.size) return C.RESULT_END_OF_INPUT
+            val n = min(length, copy.bytes.size - readAt)
+            System.arraycopy(copy.bytes, readAt, buffer, offset, n)
+            readAt += n
+            return n
+        }
+        val n = upstream.read(buffer, offset, length)
+        val out = recording ?: return n
+        if (n == C.RESULT_END_OF_INPUT) {
+            ended = true
+        } else if (n > 0) {
+            val before = out.size()
+            out.write(buffer, offset, n)
+            val bytes = out.size()
+            // A piece of video or anything else gives itself away in its first bytes: stop copying it.
+            val notPlaylist = before < RememberedPlaylists.TELLING_BYTES &&
+                !RememberedPlaylists.startsAsPlaylist(out.toByteArray(), min(bytes, RememberedPlaylists.TELLING_BYTES))
+            if (bytes > RememberedPlaylists.MAX_BYTES || notPlaylist) recording = null
+        }
+        return n
+    }
+
+    override fun getUri(): Uri? = servedUri ?: upstream.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        if (served != null) emptyMap() else upstream.responseHeaders
+
+    override fun close() {
+        if (served != null) {
+            served = null
+            servedUri = null
+            return
+        }
+        val out = recording
+        val address = recordingFor
+        val finalAddress = upstream.uri?.toString()
+        recording = null
+        recordingFor = null
+        try {
+            upstream.close()
+        } finally {
+            // Only a playlist read to its end is kept: one cut short would be missing qualities.
+            if (out != null && ended && address != null && finalAddress != null) {
+                remembered.keep(address, finalAddress, out.toByteArray())
+            }
+            ended = false
+        }
+    }
+
+    class Factory(
+        private val upstream: DataSource.Factory,
+        private val remembered: RememberedPlaylists
+    ) : DataSource.Factory {
+        override fun createDataSource(): DataSource = RememberingDataSource(upstream.createDataSource(), remembered)
+    }
+}

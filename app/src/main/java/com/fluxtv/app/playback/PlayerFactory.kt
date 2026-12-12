@@ -226,12 +226,15 @@ object PlayerFactory {
      * [onSoundRealigned]: a plain MPEG-TS channel's sound was stamped this far from its picture
      * (microseconds, negative: behind) and is played in step with it, or 0 once it is stamped in step
      * again (see [FollowingReader]). Called on Media3's loading thread.
+     * [remembered]: the master playlists of the channels played last, answered from memory when one
+     * of them is opened again ([RememberedPlaylists]).
      */
     fun create(
         context: Context,
         maxVideoHeight: Int,
         pauseOnNoisyAudio: Boolean,
         httpClient: () -> OkHttpClient,
+        remembered: RememberedPlaylists,
         onSoundRealigned: (Long) -> Unit = {}
     ): Bundle {
         val loadControl = DefaultLoadControl.Builder()
@@ -272,13 +275,13 @@ object PlayerFactory {
             .setUserAgent(DEFAULT_USER_AGENT)
             .setTransferListener(received)
 
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
+        val dataSourceFactory = DefaultDataSource.Factory(context, RememberingDataSource.Factory(httpDataSourceFactory, remembered))
         // A plain stream the provider answers with an error is not asked for again at once by Media3:
         // the controller's retries, with their pauses, are the only ones (ChannelLoadErrorPolicy).
         // Plain MPEG-TS whose sound is stamped far from its picture is put back in step
         // (LiveExtractorsFactory); HLS and DASH keep Media3's own extractors.
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, LiveExtractorsFactory(onSoundRealigned))
-            .setLoadErrorHandlingPolicy(ChannelLoadErrorPolicy())
+            .setLoadErrorHandlingPolicy(ChannelLoadErrorPolicy(remembered::copyOnTrial))
 
         val channelSwitch = ChannelSwitchSignal()
         val evenVolume = EvenVolumeAudioProcessor()
