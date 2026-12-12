@@ -539,7 +539,9 @@ sections) is met in this implementation.
   Another network taking over while one is up (a phone's mobile data in place of a Wi-Fi that
   stopped carrying data) connects a channel that is not playing again at once, on the new network;
   one still playing is left to play, and connected again at once if it stops to load on its old
-  connection, rather than after the 8 s stall watchdog (`networkSwitched`).
+  connection within a minute of the switch, rather than after the 8 s stall watchdog
+  (`networkSwitched`); a later stop, or one after a segment has come over the new network, is an
+  ordinary stall.
 - **Slow connection** — three stalls of 1 s or more within 2 minutes (`noteStall`) show *Slow
   connection* (faint Wi-Fi) at the top right, until 2 minutes pass without one; adaptive streaming
   lowers the quality by itself meanwhile (REQ-ADP). Counted per channel. A `[buffering]` history line.

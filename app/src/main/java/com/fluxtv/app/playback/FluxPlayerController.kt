@@ -233,7 +233,11 @@ class FluxPlayerController(
     private var networkLostAtMs = NO_LOSS
     private var networkLossDisproved = false
 
-    /** When Android last moved to another network while one was up ([networkSwitched]); 0: not yet. */
+    /**
+     * When Android last moved to another network while one was up ([networkSwitched]), until the
+     * channel's data is seen coming over the new one ([analyticsListener]'s onLoadCompleted); 0: none
+     * pending ([stalledOnOldNetwork]).
+     */
     private var networkSwitchedAtMs = 0L
 
     /**
@@ -865,10 +869,18 @@ class FluxPlayerController(
 
     /**
      * The channel stopped to load on a connection made before Android moved to another network
-     * ([networkSwitched]): that connection is most likely stuck on the network that stopped carrying
-     * data, so a new one is made at once.
+     * ([networkSwitched]), soon after the move: that connection is most likely stuck on the network
+     * that stopped carrying data, so a new one is made at once.
+     *
+     * Soon: within [HANDOFF_STALL_WINDOW_MS]. A connection that hung at the move leaves the channel
+     * what it had buffered, a minute at most, so its stop comes within that; and an HLS or DASH
+     * channel that has had a segment over the new network since is not stuck on the old one. Either
+     * way a later stop is an ordinary one, waited out as any other: the move used to be held against
+     * the channel until its next tune, so that a stop an hour later threw the channel's start away
+     * and began it again.
      */
-    private fun stalledOnOldNetwork(): Boolean = networkSwitchedAtMs > loadedAtMs
+    private fun stalledOnOldNetwork(): Boolean =
+        networkSwitchedAtMs > loadedAtMs && SystemClock.elapsedRealtime() - networkSwitchedAtMs < HANDOFF_STALL_WINDOW_MS
 
     /** [reason] is written to the history; null for a try that has written its own line. */
     private fun reprepareCurrent(reason: String?) {
@@ -2086,6 +2098,11 @@ class FluxPlayerController(
             mediaLoadData: MediaLoadData
         ) {
             streamLoadEnded(eventTime, mediaLoadData)
+            // A segment asked for after Android moved to another network: the channel's data comes
+            // over the new one, and a stop from now on is not the old connection's (stalledOnOldNetwork).
+            if (networkSwitchedAtMs > 0L && mediaLoadData.dataType == C.DATA_TYPE_MEDIA &&
+                loadEventInfo.elapsedRealtimeMs - loadEventInfo.loadDurationMs > networkSwitchedAtMs
+            ) networkSwitchedAtMs = 0L
             if (networkLostAtMs == NO_LOSS || networkLossDisproved) return
             if (loadEventInfo.elapsedRealtimeMs - loadEventInfo.loadDurationMs <= networkLostAtMs) return
             networkLossDisproved = true
@@ -2283,6 +2300,14 @@ class FluxPlayerController(
 
         /** How long playback that had started may stay buffering before it is prepared again (REQ-BUF-003). */
         const val STALL_TIMEOUT_MS = 8_000L
+
+        /**
+         * How long after Android moves to another network a stop on a connection made before it is
+         * taken for that connection stuck on the old network ([stalledOnOldNetwork]): the player
+         * holds at most a minute ahead (PlayerFactory's maxBufferMs), so one that hung at the move
+         * runs dry within it.
+         */
+        const val HANDOFF_STALL_WINDOW_MS = 60_000L
 
         /**
          * A stall whose buffer grew by this much over its last [STALL_TIMEOUT_MS] is filling up again,
