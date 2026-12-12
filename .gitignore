@@ -14,3 +14,6 @@ local.properties
 /app/release/
 # Kotlin 2.x build sessions and compiler logs
 .kotlin/
+# Local short-film HLS segments for trailer capture
+/play/trailer/cache/
+__pycache__/
