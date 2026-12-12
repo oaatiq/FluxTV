@@ -142,7 +142,7 @@ fun ClockText(modifier: Modifier = Modifier) {
 
 /**
  * The channel watched before the one playing ([UiState.previousChannelId]), while the playlist still
- * has it: where ◀ goes on a TV, and MotionTV's Back to … on a phone. Null before any change.
+ * has it: where ◀ goes on a TV. Null before any change.
  */
 @Composable
 internal fun rememberBackChannel(state: UiState): Channel? {

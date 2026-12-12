@@ -119,9 +119,9 @@ android {
         // Previous and Next on phones and tablets name the channel they go to (ChannelSteps.kt).
         // MotionTV's; FluxTV's say Previous and Next alone, as they did.
         buildConfigField("boolean", "NAMED_CHANNEL_BUTTONS", "false")
-        // Back to the channel watched before: a button on the phone's picture, and the TV's channel
-        // banner saying where ◀ goes (AppViewModel.previousChannel). MotionTV's; in FluxTV ◀ and the
-        // remote's last-channel key do it as before, unsaid, and the phone has no button for it.
+        // Back to the channel watched before: the TV's channel banner says where ◀ goes
+        // (AppViewModel.previousChannel). MotionTV's; in FluxTV ◀ and the remote's last-channel key
+        // do it as before, unsaid. No phone has a button for it: the channel list is at hand there.
         buildConfigField("boolean", "BACK_TO_LAST_CHANNEL", "false")
         // Diagnostics times how long each channel takes to show its picture, and says what is typical
         // (FluxPlayerController.onRenderedFirstFrame). MotionTV's; FluxTV's Diagnostics are as they were.

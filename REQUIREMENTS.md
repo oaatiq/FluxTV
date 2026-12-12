@@ -489,11 +489,10 @@ sections) is met in this implementation.
 - **Back to the last channel (MotionTV only)** — `BuildConfig.BACK_TO_LAST_CHANNEL`. The channel is
   `UiState.previousChannelId`, the one ◀ and the last-channel key go back to
   (`AppViewModel.previousChannel`), kept in memory as before: none after a start until the channel
-  changes. Phone: a *Back to …* button (`BackToButton`, at least 44 dp tall, at most 70 % of the
-  picture's width) at the bottom left of the upright picture, and sideways beside the clock; not on
-  the small player or in picture-in-picture. TV: the channel banner (`ChannelInfoBanner`'s `back`,
-  `BackHint`) has, after a divider, *◀ Back to* over the channel's number and name (at most 340 dp,
-  then …), and the channel playing's own name gives up width first.
+  changes. TV: the channel banner (`ChannelInfoBanner`'s `back`, `BackHint`) has, after a divider,
+  *◀ Back to* over the channel's number and name (at most 340 dp, then …), and the channel playing's
+  own name gives up width first. Phone: no button for it, upright or sideways: the channel list is at
+  hand there, and a *Back to …* button on the picture covered the buttons of a channel not on.
 - **Time to picture (MotionTV only)** — `BuildConfig.PICTURE_TIMING`. `FluxPlayerController` times
   from `playChannel` to `Player.Listener.onRenderedFirstFrame`, counted only once the new channel has
   tracks (a frame left from the channel before is not its picture), logs *Picture in N ms* under
@@ -720,7 +719,9 @@ sections) is met in this implementation.
   tries again. A channel found not on in the last 10 min is never offered as a way out
   (`PlaybackStatus.notOn`). ▲ ▼ change channel as always; nothing changes channel by itself. The
   small print says FluxTV keeps checking: one request every 30 s, and the picture comes back on its
-  own. A phone shows the way out as the first button (*Watch* or *Back to*, the channel under it).
+  own. A phone offers no way out: *Try again* alone upright, with *Previous* and *Next* sideways,
+  and *Channels* in full screen (the split has the list beside the picture); its channel list, at
+  hand, is where another channel is chosen.
   An error status gets two quick retries, 1 s and 2 s apart (`RecoveryPolicy`, `answered`), so the
   screen says it about 3 s after the tune, after three requests; it used to take about 80 s and 28
   requests for a 503 (Media3's own four requests per try, now one: `ChannelLoadErrorPolicy`). A

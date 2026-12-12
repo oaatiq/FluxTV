@@ -50,7 +50,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -113,7 +112,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -379,8 +377,6 @@ fun TouchEasyModeScreen(
 
     val channel = state.currentChannel
     val isFavorite = channel != null && channel.stableId in state.favorites
-    // MotionTV: the channel watched before, which a button on the picture goes back to.
-    val backChannel = if (BuildConfig.BACK_TO_LAST_CHANNEL) rememberBackChannel(state) else null
     val recovery = state.playback.showRecoveryPrompt
     // Android's pause gets the Play button below rather than a notice.
     val notice = rememberStreamNotice(state.playback, pausedBySystem = false)
@@ -591,24 +587,23 @@ fun TouchEasyModeScreen(
 
                     val problem = state.playback.problem ?: PlaybackProblem.UNAVAILABLE
                     val listOpen = state.overlay != EasyOverlay.NONE
-                    val wayOut = rememberNotOnWayOut(state)
+                    // A touch screen offers no other channel in place of one that is not on (the TV's
+                    // Watch … and Back to …, NotOnWayOut): its channel list, at hand, is where another
+                    // is chosen.
                     when {
-                        recovery && portrait -> CompactRecovery(problem, wayOut, onWayOut = select, onRetry = vm::retryCurrent)
+                        recovery && portrait -> CompactRecovery(problem, onRetry = vm::retryCurrent)
                         recovery && !listOpen -> RecoveryCard(
                             channel = state.playback.channel ?: channel,
                             problem = problem,
                             hint = state.playback.hint(problem),
-                            wayOut = wayOut,
-                            onWayOut = select,
                             onRetry = vm::retryCurrent,
                             onPrevious = vm::channelDown,
                             onNext = vm::channelUp,
-                            onChannels = {
-                                if (!portrait && fullSideways) {
-                                    leaveFullSideways()
-                                } else if (!landscapeSplit) {
-                                    vm.openChannelList()
-                                }
+                            // Split, the channel list is already beside the picture: no button for it.
+                            onChannels = when {
+                                !portrait && fullSideways -> leaveFullSideways
+                                landscapeSplit -> null
+                                else -> ({ vm.openChannelList() })
                             }
                         )
                         pausedBySystem && channel != null -> RoundButton(
@@ -655,9 +650,7 @@ fun TouchEasyModeScreen(
                                 onMinimize = if (canMinimize) vm::minimizePlayer else null,
                                 // Paused, the Play button in the middle takes its place.
                                 onPause = if (pausedBySystem || channel == null) null else ({ controlsShown = false; vm.togglePause() }),
-                                steps = rememberChannelSteps(state),
-                                back = backChannel,
-                                onBack = { touched(); vm.previousChannel() }
+                                steps = rememberChannelSteps(state)
                             )
                         } else if (state.showInfoBanner && channel != null) {
                             LandscapeBanner(channel, guide, isFavorite)
@@ -701,23 +694,6 @@ fun TouchEasyModeScreen(
                             modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
                             size = 44.dp
                         ) { FullscreenGlyph(leave = false, color = FluxOnSurface, modifier = Modifier.size(20.dp)) }
-                    }
-
-                    // MotionTV, upright: back to the channel watched before, in the corner the others
-                    // leave, short of the full-screen button.
-                    if (portrait && channel != null && backChannel != null) {
-                        BackToButton(
-                            backChannel,
-                            onClick = {
-                                focusManager.clearFocus()
-                                vm.previousChannel()
-                            },
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(8.dp)
-                                .fillMaxWidth(0.7f)
-                                .wrapContentWidth(Alignment.Start)
-                        )
                     }
 
                     if (!portrait && !landscapeSplit && state.overlay == EasyOverlay.CHANNEL_LIST) {
@@ -2256,8 +2232,7 @@ private fun LandscapePlayerStrip(
  * playing at the bottom with its favorite star, and Settings and leaving full screen at the top,
  * after MotionTV's ⌄, which makes the picture small ([onMinimize]; null where there is none).
  * [onPause]: Pause, between Previous and Channels, while the channel plays.
- * MotionTV names under Previous and Next the channel each goes to ([steps]), and offers the channel
- * watched before ([back]) beside the clock.
+ * MotionTV names under Previous and Next the channel each goes to ([steps]).
  * A tap on the picture, or a few seconds untouched, hides them.
  */
 @Composable
@@ -2273,9 +2248,7 @@ private fun LandscapeControls(
     onLeaveFullscreen: () -> Unit,
     onMinimize: (() -> Unit)?,
     onPause: (() -> Unit)? = null,
-    steps: ChannelSteps = ChannelSteps.NONE,
-    back: Channel? = null,
-    onBack: () -> Unit = {}
+    steps: ChannelSteps = ChannelSteps.NONE
 ) {
     val previousName = shownNameOf(steps.previous)
     val nextName = shownNameOf(steps.next)
@@ -2292,10 +2265,6 @@ private fun LandscapeControls(
                 FullscreenGlyph(leave = true, color = FluxOnSurface, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.weight(1f))
-            if (back != null) {
-                BackToButton(back, onClick = onBack, modifier = Modifier.widthIn(max = 280.dp))
-                Spacer(Modifier.width(12.dp))
-            }
             ClockPill()
             Spacer(Modifier.width(12.dp))
             RoundButton("Settings", onClick = onSettings) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
@@ -2369,61 +2338,32 @@ private fun LandscapeControls(
 
 /**
  * Upright, when the channel could not be brought back: the reconnecting screen in small, and Try
- * again. The channel is marked in the list right below, which is also where another is chosen. A
- * channel that is not on offers its way out first ([NotOnWayOut]).
+ * again. The channel is marked in the list right below, which is also where another is chosen.
  */
 @Composable
-private fun CompactRecovery(
-    problem: PlaybackProblem,
-    wayOut: NotOnWayOut?,
-    onWayOut: (Channel) -> Unit,
-    onRetry: () -> Unit
-) {
+private fun CompactRecovery(problem: PlaybackProblem, onRetry: () -> Unit) {
     ReconnectingScreen(
         channel = null,
         problem = problem,
         compact = true,
-        actions = {
-            if (wayOut != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    WayOutButton(wayOut, onWayOut)
-                    PillButton("Try again", Icons.Filled.Refresh, onClick = onRetry)
-                }
-            } else {
-                PillButton("Try again", Icons.Filled.Refresh, primary = true, onClick = onRetry)
-            }
-        }
-    )
-}
-
-/** The way out of a channel that is not on, as a button: "Watch" or "Back to", the channel under it. */
-@Composable
-private fun WayOutButton(wayOut: NotOnWayOut, onWayOut: (Channel) -> Unit) {
-    val name = rememberShownName(wayOut.channel.name, wayOut.channel.group).text
-    PillButton(
-        wayOut.verb,
-        if (wayOut.kind == NotOnWayOut.Kind.BACK) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.Filled.PlayArrow,
-        primary = true,
-        details = listOf("${wayOut.channel.number} · ${isolatedText(name)}", isolatedText(name)),
-        onClick = { onWayOut(wayOut.channel) }
+        actions = { PillButton("Try again", Icons.Filled.Refresh, primary = true, onClick = onRetry) }
     )
 }
 
 /**
  * Sideways, when the channel could not be brought back (REQ-REC-005): the reconnecting screen,
  * with buttons under it, as a touch screen has no remote keys to try again or change channel with.
+ * [onChannels]: null in the split, where the channel list is already beside the picture.
  */
 @Composable
 private fun RecoveryCard(
     channel: Channel?,
     problem: PlaybackProblem,
     hint: String,
-    wayOut: NotOnWayOut?,
-    onWayOut: (Channel) -> Unit,
     onRetry: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onChannels: () -> Unit
+    onChannels: (() -> Unit)?
 ) {
     ReconnectingScreen(
         channel = channel,
@@ -2431,16 +2371,10 @@ private fun RecoveryCard(
         hint = hint,
         actions = {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (wayOut != null) {
-                    // A channel that is not on: its one way out first, and fewer buttons beside it.
-                    WayOutButton(wayOut, onWayOut)
-                    PillButton("Try again", Icons.Filled.Refresh, onClick = onRetry)
-                } else {
-                    PillButton("Try again", Icons.Filled.Refresh, primary = true, onClick = onRetry)
-                    PillButton("Previous", Icons.AutoMirrored.Filled.KeyboardArrowLeft, onClick = onPrevious)
-                    PillButton("Next", Icons.AutoMirrored.Filled.KeyboardArrowRight, iconAtEnd = true, onClick = onNext)
-                }
-                PillButton("Channels", Icons.AutoMirrored.Filled.List, onClick = onChannels)
+                PillButton("Try again", Icons.Filled.Refresh, primary = true, onClick = onRetry)
+                PillButton("Previous", Icons.AutoMirrored.Filled.KeyboardArrowLeft, onClick = onPrevious)
+                PillButton("Next", Icons.AutoMirrored.Filled.KeyboardArrowRight, iconAtEnd = true, onClick = onNext)
+                if (onChannels != null) PillButton("Channels", Icons.AutoMirrored.Filled.List, onClick = onChannels)
             }
         }
     )
@@ -2705,56 +2639,6 @@ private fun Captioned(captions: Boolean, caption: String?, content: @Composable 
             )
         )
     }
-}
-
-/**
- * MotionTV, on the picture: back to the channel watched before ([channel]), as ◀ and the remote's
- * last-channel key do on a TV ([AppViewModel.previousChannel], [BuildConfig.BACK_TO_LAST_CHANNEL]).
- * Once there it offers the channel just left, so that two taps go between two channels.
- */
-@Composable
-private fun BackToButton(channel: Channel, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val name = rememberShownName(channel.name, channel.group)
-    Row(
-        modifier
-            .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(Scrim)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 10.dp, end = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Glyph(BackToGlyph, FluxOnSurface, 22.dp)
-        Spacer(Modifier.width(6.dp))
-        BasicText(
-            "Back to ${isolatedText(name.text)}",
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = FluxOnSurface, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        )
-    }
-}
-
-/**
- * A curved arrow turning back ([BackToButton]): Material's Undo, which the small icon set FluxTV uses
- * lacks. It turns the other way where text runs from right to left, as the arrows of Previous do.
- */
-private val BackToGlyph: ImageVector by lazy {
-    ImageVector.Builder("BackTo", 24.dp, 24.dp, 24f, 24f, autoMirror = true)
-        .path(fill = SolidColor(Color.Black)) {
-            moveTo(12.5f, 8f)
-            curveToRelative(-2.65f, 0f, -5.05f, 0.99f, -6.9f, 2.6f)
-            lineTo(2f, 7f)
-            verticalLineToRelative(9f)
-            horizontalLineToRelative(9f)
-            lineToRelative(-3.62f, -3.62f)
-            curveToRelative(1.39f, -1.16f, 3.16f, -1.88f, 5.12f, -1.88f)
-            curveToRelative(3.54f, 0f, 6.55f, 2.31f, 7.6f, 5.5f)
-            lineToRelative(2.37f, -0.78f)
-            curveTo(21.08f, 11.03f, 17.15f, 8f, 12.5f, 8f)
-            close()
-        }
-        .build()
 }
 
 /**

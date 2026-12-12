@@ -96,9 +96,7 @@ Tick what works, and note what does not (see section 5).
       the search is the **Find** chip before the categories; its **✕**, or Back, closes it.
 - [ ] Phone (new): **Previous**, **Next**, the channels in the list and the category chips are easy
       to hit, and the ★ is beside the channel's name. A small phone still shows channels under them.
-- [ ] Phone (new): **Previous** and **Next** say which channel they go to. After you change channel,
-      **Back to …** on the picture takes you back to the one before (sideways: at the top, beside
-      the clock).
+- [ ] Phone (new): **Previous** and **Next** say which channel they go to.
 - [ ] TV (new): after you change channel, the banner at the bottom says which channel ◀ goes back
       to.
 - [ ] The programme guide: what is on now and next under the channel.
