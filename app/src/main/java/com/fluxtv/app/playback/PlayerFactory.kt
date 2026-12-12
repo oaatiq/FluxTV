@@ -448,7 +448,8 @@ private class FreshCodecOnChannelSwitchRenderersFactory(
         out.add(
             object : MediaCodecVideoRenderer(
                 context,
-                DefaultMediaCodecAdapterFactory(context),
+                // The decoder is emptied on a channel change without holding up the next channel.
+                BackgroundFlushAdapter.Factory(DefaultMediaCodecAdapterFactory(context)),
                 mediaCodecSelector,
                 allowedVideoJoiningTimeMs,
                 enableDecoderFallback,
