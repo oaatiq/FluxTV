@@ -157,6 +157,9 @@ class FluxPlayerController(
     /** The address the player was last handed ([load]). */
     private var loadedAddress: String? = null
 
+    /** Each start, step by step, for Diagnostics: MotionTV's ([BuildConfig.START_STEPS]). */
+    private val startTimeline: StartTimeline? = if (BuildConfig.START_STEPS) StartTimeline() else null
+
     private var retryJob: Job? = null
     private var bufferingWatchdog: Job? = null
     private var noDataWatch: Job? = null
@@ -375,6 +378,7 @@ class FluxPlayerController(
         prepareStartMs = SystemClock.elapsedRealtime()
         // A channel left before its picture showed is not counted: only the waits seen to their end.
         if (BuildConfig.PICTURE_TIMING) pictureAskedAtMs = prepareStartMs
+        startTimeline?.tune(prepareStartMs)
 
         // Reported before the player is handed the channel, so that a channel it cannot open at all
         // ends on the failure that load() reports rather than on "preparing".
@@ -690,7 +694,7 @@ class FluxPlayerController(
 
     private fun ensurePlayer() {
         if (bundle != null) return
-        val created = PlayerFactory.create(context, maxVideoHeight, pauseOnNoisyAudio, httpClient, rememberedPlaylists) { gapUs ->
+        val created = PlayerFactory.create(context, maxVideoHeight, pauseOnNoisyAudio, httpClient, rememberedPlaylists, startTimeline) { gapUs ->
             scope.launch { logSoundRealigned(gapUs) }
         }
         created.evenVolume.leveler.enabled = evenVolume
@@ -814,6 +818,7 @@ class FluxPlayerController(
         loadedAtMs = SystemClock.elapsedRealtime()
         loadedAddress = request.address
         rememberedPlaylists.newLoad()
+        if (thisLoad != null) startTimeline?.begin(thisLoad, loadedAtMs)
         p.setMediaItem(
             MediaItem.Builder()
                 .setUri(request.address)
@@ -1565,6 +1570,21 @@ class FluxPlayerController(
         logEvent("startup", "Picture in $ms ms" + fromMemoryNote())
     }
 
+    /**
+     * The last start, step by step, on the Diagnostics page once the channel plays, and in the history
+     * once its picture is in too (at once for a channel with no picture). Once per load.
+     */
+    private fun tellStartSteps() {
+        val timeline = startTimeline ?: return
+        if (timeline.told) return
+        val steps = timeline.steps(playlistFromMemory()) ?: return
+        _diagnostics.value = _diagnostics.value.copy(startSteps = steps.rows())
+        val video = bundle?.player?.currentTracks?.isTypeSelected(C.TRACK_TYPE_VIDEO) == true
+        if (steps.pictureMs == null && video) return
+        timeline.markTold()
+        logEvent("startup", steps.historyLine())
+    }
+
     /** Whether the current load's master playlist was answered from memory ([rememberedPlaylists]). */
     private fun playlistFromMemory(): Boolean = loadedAddress?.let(rememberedPlaylists::servedThisLoad) == true
 
@@ -1721,6 +1741,8 @@ class FluxPlayerController(
                         prepareStartMs = 0L
                         _diagnostics.value = _diagnostics.value.copy(startupTimeMs = startup)
                         logEvent("startup", "Ready in $startup ms" + fromMemoryNote())
+                        startTimeline?.playing(SystemClock.elapsedRealtime())
+                        tellStartSteps()
                     }
                     if (BootTrace.awaitingFirstPlay) {
                         BootTrace.awaitingFirstPlay = false
@@ -1745,7 +1767,12 @@ class FluxPlayerController(
         override fun onRenderedFirstFrame() {
             // A last picture of the channel left, drawn just as this one was asked for, comes while
             // none of this one's tracks are known yet: it is not this channel's.
-            if (pictureAskedAtMs > 0L && bundle?.player?.currentTracks?.isEmpty == false) notePictureShown()
+            if (bundle?.player?.currentTracks?.isEmpty != false) return
+            if (pictureAskedAtMs > 0L) notePictureShown()
+            startTimeline?.let {
+                it.picture(SystemClock.elapsedRealtime())
+                tellStartSteps()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {

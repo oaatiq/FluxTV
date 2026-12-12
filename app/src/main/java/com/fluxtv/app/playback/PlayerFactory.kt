@@ -31,8 +31,12 @@ import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
 import okhttp3.Call
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -80,12 +84,14 @@ object PlayerFactory {
      * was refused (HTTP 403, 458 or 509), and the channel could not come back for those 30 s.
      * Closing the request ends the connection at once.
      *
-     * It also tells which requests the provider has taken and not answered yet ([unansweredForMs]).
+     * It also tells which requests the provider has taken and not answered yet ([unansweredForMs]),
+     * and tells [timeline] how each went (Diagnostics' start steps, MotionTV).
      * [clock]: milliseconds, for how long they have waited.
      */
     class ChannelCalls(
         private val client: () -> OkHttpClient,
-        private val clock: () -> Long = SystemClock::elapsedRealtime
+        private val clock: () -> Long = SystemClock::elapsedRealtime,
+        private val timeline: StartTimeline? = null
     ) : Call.Factory {
         private val made = ArrayList<Pair<Int, WeakReference<Call>>>()
         private var load = 0
@@ -109,9 +115,51 @@ object PlayerFactory {
 
             override fun responseHeadersStart(call: Call) = answered(call)
             override fun responseFailed(call: Call, ioe: IOException) = answered(call)
-            override fun callFailed(call: Call, ioe: IOException) = answered(call)
             override fun callEnd(call: Call) = answered(call)
-            override fun canceled(call: Call) = answered(call)
+
+            override fun callFailed(call: Call, ioe: IOException) {
+                answered(call)
+                timeline?.failed(call, clock())
+            }
+
+            override fun canceled(call: Call) {
+                answered(call)
+                timeline?.failed(call, clock())
+            }
+
+            override fun callStart(call: Call) {
+                // A channel playing asks for a playlist every few seconds: none of it once its start is told.
+                val t = timeline?.takeUnless { it.told } ?: return
+                val number = synchronized(made) { made.firstOrNull { it.second.get() === call }?.first } ?: return
+                t.requestStarted(number, call, call.request().url.host, clock())
+            }
+
+            override fun dnsStart(call: Call, domainName: String) {
+                timeline?.connecting(call, clock())
+            }
+
+            override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+                timeline?.connecting(call, clock())
+            }
+
+            override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) {
+                timeline?.connected(call, clock())
+            }
+
+            override fun connectFailed(
+                call: Call,
+                inetSocketAddress: InetSocketAddress,
+                proxy: Proxy,
+                protocol: Protocol?,
+                ioe: IOException
+            ) {
+                timeline?.connected(call, clock())
+            }
+
+            override fun responseHeadersEnd(call: Call, response: Response) {
+                val url = response.request.url
+                timeline?.answered(call, clock(), response.code, url.host, response.header("Content-Type"), url.encodedPath)
+            }
 
             private fun answered(call: Call) {
                 synchronized(made) { unanswered.remove(call) }
@@ -227,7 +275,8 @@ object PlayerFactory {
      * (microseconds, negative: behind) and is played in step with it, or 0 once it is stamped in step
      * again (see [FollowingReader]). Called on Media3's loading thread.
      * [remembered]: the master playlists of the channels played last, answered from memory when one
-     * of them is opened again ([RememberedPlaylists]).
+     * of them is opened again ([RememberedPlaylists]). [timeline]: told how each request of a start
+     * went, for Diagnostics; null where Diagnostics do not show it.
      */
     fun create(
         context: Context,
@@ -235,6 +284,7 @@ object PlayerFactory {
         pauseOnNoisyAudio: Boolean,
         httpClient: () -> OkHttpClient,
         remembered: RememberedPlaylists,
+        timeline: StartTimeline? = null,
         onSoundRealigned: (Long) -> Unit = {}
     ): Bundle {
         val loadControl = DefaultLoadControl.Builder()
@@ -270,7 +320,7 @@ object PlayerFactory {
         // https are followed, as before. The client is asked for at the first request, which Media3
         // makes on its loading thread, so a first tune does not build it on the main thread.
         val received = ReceivedData()
-        val calls = ChannelCalls(httpClient)
+        val calls = ChannelCalls(httpClient, timeline = timeline)
         val httpDataSourceFactory = OkHttpDataSource.Factory(calls)
             .setUserAgent(DEFAULT_USER_AGENT)
             .setTransferListener(received)

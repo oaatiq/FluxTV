@@ -42,6 +42,11 @@ data class DiagnosticsSnapshot(
     /** What is typical of the last channels tuned ([pictureTimesCounted] of them): see PictureTimes. */
     val typicalPictureTimeMs: Long = 0L,
     val pictureTimesCounted: Int = 0,
+    /**
+     * The last start, step by step (MotionTV): each request to the provider until it answered with
+     * video, then the first picture and playing, as lines of what and how long (StartSteps.rows).
+     */
+    val startSteps: List<Pair<String, String>> = emptyList(),
     /** What Preferences → Even out the volume is doing to the channel playing: "Off", or its gain. */
     val volumeLevelling: String = "—",
     val playbackState: String = "IDLE"

@@ -1587,6 +1587,10 @@ private fun DiagnosticsSection(state: UiState, vm: AppViewModel) {
                     InfoRow("Recoveries", d.recoveryCount.toString())
                     InfoRow("Channel startup time", if (d.startupTimeMs > 0) "${d.startupTimeMs} ms" else "—")
                     if (BuildConfig.PICTURE_TIMING) InfoRow("Time to picture", pictureTimeLabel(d))
+                    if (BuildConfig.START_STEPS) {
+                        InfoRow("Last start, step by step", if (d.startSteps.isEmpty()) "—" else "")
+                        d.startSteps.forEach { (what, howLong) -> InfoRow("      $what", howLong) }
+                    }
                     InfoRow("Volume levelling", d.volumeLevelling)
                     InfoRow("Playback state", d.playbackState)
                 }
