@@ -1510,7 +1510,11 @@ class FluxPlayerController(
                                     "left playing its sound"
                             )
                             setPictureProblem(PlaybackProblem.SOUND_ONLY)
-                            return@launch
+                            // The watch goes on: a picture that comes after all (one stamped far ahead
+                            // of its sound, say) takes the notice away as its first frame shows
+                            // (pictureReachedScreen), and is watched for a freeze like any other. It
+                            // used to stop here, leaving "Sound only." over the picture.
+                            continue
                         }
                         noPictureViewRebuiltFor = channel?.stableId
                         logEvent(
@@ -1519,7 +1523,9 @@ class FluxPlayerController(
                                 "rebuilding the video view"
                         )
                         _noPictureOnScreen.tryEmit(Unit)
-                        return@launch
+                        // On too: the tune that follows the rebuild starts a new watch, and should the
+                        // app not rebuild the view (FluxTV not on its Easy screen), this one goes on.
+                        continue
                     }
 
                     // The decoder is alive, only behind: a Raspberry Pi 5 decoding in software while
