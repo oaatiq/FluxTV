@@ -548,7 +548,7 @@ fun ChannelListOverlay(
             BasicText(
                 when (pane) {
                     BrowsePane.CHANNELS -> when {
-                        showMore -> "OK: watch  •  Hold OK: favorite  •  ▲ ▼: other channels  •  ◀ / Back: close"
+                        showMore -> "OK: watch  •  Hold OK: favorite  •  ▲ ▼: browse channels  •  ◀ / Back: close"
                         shownKey == SEARCH_KEY ->
                             if (moreGuide != null) "OK: watch  •  Hold OK: favorite  •  ▶: more  •  ◀: search  •  Back: clear search"
                             else "OK: watch  •  Hold OK: favorite  •  ◀: search  •  Back: clear search"

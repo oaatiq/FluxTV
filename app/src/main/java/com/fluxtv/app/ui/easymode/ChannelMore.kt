@@ -84,34 +84,42 @@ internal fun ChannelMorePanel(channel: Channel, guide: Guide, readiness: GuideRe
     }
     val name = rememberShownName(channel.name, channel.group)
     Column(modifier.fillMaxHeight()) {
+        // Number, logo and name in a row, in the channel banner's order: the number on a line of its
+        // own above the name left the programme's titles less room, and a gap under a short name.
         Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText(
+                channel.number.toString(),
+                maxLines = 1,
+                softWrap = false,
+                style = TextStyle(color = FluxAccent, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            )
+            Spacer(Modifier.width(12.dp))
             val logoUrl = channel.logoUrl
             if (!logoUrl.isNullOrBlank()) {
-                NetworkImage(model = logoUrl, modifier = Modifier.size(72.dp))
-                Spacer(Modifier.width(14.dp))
+                NetworkImage(model = logoUrl, modifier = Modifier.size(64.dp))
+                Spacer(Modifier.width(12.dp))
             }
-            Column(Modifier.weight(1f)) {
-                BasicText(channel.number.toString(), style = TextStyle(color = FluxAccent, fontSize = 20.sp, fontWeight = FontWeight.Bold))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (name.badge != null) {
-                        TagBadge(name.badge, fontSize = 16.sp)
-                        Spacer(Modifier.width(10.dp))
-                    }
-                    InTextDirection(name.text, Modifier.weight(1f, fill = false)) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                if (name.badge != null) {
+                    TagBadge(name.badge, fontSize = 16.sp)
+                    Spacer(Modifier.width(10.dp))
+                }
+                InTextDirection(name.text, Modifier.weight(1f, fill = false)) {
+                    // Two lines' place, a name of one in the middle of it, beside the logo.
+                    Box(Modifier.height(lines(2, 35.sp)), contentAlignment = Alignment.CenterStart) {
                         BasicText(
                             name.text,
-                            // Lines a little taller than the letters: two lines of 28 sp did not fit in
-                            // 2 × 32 sp, and a long name was cut after the first.
-                            modifier = Modifier.height(lines(2, 35.sp)),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                            // Lines a little taller than the letters: two lines of 28 sp did not fit
+                            // in 2 × 32 sp, and a long name was cut after the first.
                             style = TextStyle(color = FluxOnSurface, fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 35.sp)
                         )
                     }
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             when (more) {
                 is MoreGuide.Showing -> NowAndNext(more.now, more.next, now)
@@ -139,14 +147,15 @@ private fun NowAndNext(now: Programme, next: Programme?, nowMs: Long) {
             BasicText("Now", style = TextStyle(color = FluxAccent, fontSize = 18.sp, fontWeight = FontWeight.Bold))
         }
         Spacer(Modifier.height(4.dp))
+        // Three lines: what the channel row has no room for is what More is for.
         BasicText(
             isolatedText(now.title),
-            modifier = Modifier.height(lines(2, 31.sp)),
-            maxLines = 2,
+            modifier = Modifier.height(lines(3, 31.sp)),
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = FluxOnSurface, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 31.sp)
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(FluxSurfaceVariant)) {
             Box(Modifier.fillMaxWidth(programmeProgress(now, nowMs)).fillMaxHeight().background(FluxAccent))
         }
@@ -158,32 +167,39 @@ private fun NowAndNext(now: Programme, next: Programme?, nowMs: Long) {
             Spacer(Modifier.weight(1f))
             BasicText(timeFormat.format(Date(now.endMs)), style = TextStyle(color = FluxMuted, fontSize = 18.sp))
         }
-        Spacer(Modifier.height(18.dp))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Divider))
         Spacer(Modifier.height(14.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Divider))
+        Spacer(Modifier.height(10.dp))
         NextLine(next)
     }
 }
 
-/** "Next  10:30 PM  Late news", or its place kept empty when the guide has nothing after. */
+/**
+ * "Next  10:30 PM  Late news", the title on up to two lines beside the label and the time; its place,
+ * two lines, kept empty when the guide has nothing after.
+ */
 @Composable
 private fun NextLine(next: Programme?) {
     val timeFormat = rememberTimeFormat()
-    Row(Modifier.height(lines(1, 26.sp)), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(lines(2, NextLineHeight)), verticalAlignment = Alignment.Top) {
         if (next != null) {
-            BasicText("Next", style = TextStyle(color = FluxMuted, fontSize = 18.sp, fontWeight = FontWeight.Bold))
+            val style = TextStyle(color = FluxOnSurface, fontSize = 18.sp, lineHeight = NextLineHeight)
+            BasicText("Next", maxLines = 1, softWrap = false, style = style.copy(color = FluxMuted, fontWeight = FontWeight.Bold))
             Spacer(Modifier.width(10.dp))
-            BasicText(timeFormat.format(Date(next.startMs)), style = TextStyle(color = FluxOnSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold))
+            BasicText(timeFormat.format(Date(next.startMs)), maxLines = 1, softWrap = false, style = style.copy(fontWeight = FontWeight.Bold))
             Spacer(Modifier.width(10.dp))
             BasicText(
                 isolatedText(next.title),
-                maxLines = 1,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = FluxOnSurface, fontSize = 18.sp)
+                style = style
             )
         }
     }
 }
+
+private val NextLineHeight = 23.sp
 
 /** No programme on now: the reason's sign, the heading, the line on why, and Next if any. */
 @Composable

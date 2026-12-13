@@ -629,7 +629,8 @@ fun ChannelRow(
     val touch = LocalTouchUi.current
     val holdMillis = LocalViewConfiguration.current.longPressTimeoutMillis
     val textColor = if (focused) OnAccent else FluxOnSurface
-    val secondColor = if (focused) OnAccent.copy(alpha = 0.7f) else FluxMuted
+    // On the focused row's cyan, the second line as dark as the first: told apart by size alone.
+    val secondColor = if (focused) OnAccent else FluxMuted
     val label = remember(name, programme, focused, twoLines) {
         buildAnnotatedString {
             // Each set apart in its own direction: an Arabic name before an English programme, or
@@ -722,9 +723,12 @@ fun ChannelRow(
             TagBadge(badge, fontSize = 16.sp, onAccent = focused)
             Spacer(Modifier.width(10.dp))
         }
-        InTextDirection(name, Modifier.weight(1f)) {
-            if (twoLines) {
-                Column {
+        if (twoLines) {
+            // Each line in the direction of what it says (an Arabic name or programme at the right,
+            // sliding from there), the second line's time left in the app's: at the end of every
+            // row, "25 min left" whatever the programme is written in.
+            Column(Modifier.weight(1f)) {
+                InTextDirection(name, Modifier.fillMaxWidth()) {
                     BasicText(
                         label,
                         modifier = Modifier.slidesWhenCut(focused),
@@ -732,12 +736,14 @@ fun ChannelRow(
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(color = textColor, fontSize = 22.sp, lineHeight = TwoLineName)
                     )
-                    if (!programme.isNullOrBlank()) {
-                        Spacer(Modifier.height(TwoLineGap))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                }
+                if (!programme.isNullOrBlank()) {
+                    Spacer(Modifier.height(TwoLineGap))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        InTextDirection(programme, Modifier.weight(1f)) {
                             // In a box of the line's width rather than made that wide itself: a text
                             // held to a width slid ([slidesWhenCut]) from the left even when Arabic.
-                            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                                 BasicText(
                                     isolatedText(programme),
                                     modifier = Modifier.slidesWhenCut(focused),
@@ -746,20 +752,22 @@ fun ChannelRow(
                                     style = TextStyle(color = secondColor, fontSize = 18.sp, lineHeight = TwoLineProgramme)
                                 )
                             }
-                            if (programmeLeft != null) {
-                                Spacer(Modifier.width(10.dp))
-                                BasicText(
-                                    // Set apart: beside an Arabic programme it still reads "25 min left".
-                                    isolatedText(programmeLeft),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    style = TextStyle(color = secondColor, fontSize = 18.sp, lineHeight = TwoLineProgramme)
-                                )
-                            }
+                        }
+                        if (programmeLeft != null) {
+                            Spacer(Modifier.width(10.dp))
+                            BasicText(
+                                // Set apart: beside an Arabic programme it still reads "25 min left".
+                                isolatedText(programmeLeft),
+                                maxLines = 1,
+                                softWrap = false,
+                                style = TextStyle(color = secondColor, fontSize = 18.sp, lineHeight = TwoLineProgramme)
+                            )
                         }
                     }
                 }
-            } else {
+            }
+        } else {
+            InTextDirection(name, Modifier.weight(1f)) {
                 BasicText(
                     label,
                     modifier = Modifier.slidesWhenCut(focused),
