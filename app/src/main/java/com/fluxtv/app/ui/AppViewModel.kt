@@ -159,8 +159,8 @@ data class UiState(
     val favoritesOnly: Boolean = false,
     val currentChannel: Channel? = null,
     /**
-     * The channel watched before [currentChannel], where ◀ and the remote's last-channel key go
-     * ([AppViewModel.previousChannel]); null until a channel has been changed. Possibly gone from
+     * The channel watched before [currentChannel], where the remote's last-channel key (and in
+     * FluxTV ◀) go ([AppViewModel.previousChannel]); null until a channel has been changed. Possibly gone from
      * [channels] since, after a refresh or another playlist put in use: look it up there.
      */
     val previousChannelId: String? = null,
@@ -787,7 +787,7 @@ class AppViewModel(
 
     /**
      * The banner of the channel on screen, without hiding it if it shows already: ◀ on the picture
-     * while there is no channel to go back to, so that the key is still seen to answer.
+     * (in FluxTV while there is no channel to go back to), so that the key is still seen to answer.
      */
     fun showChannelInfo() {
         val st = _state.value
@@ -852,7 +852,7 @@ class AppViewModel(
     fun channelStepHeld(upward: Boolean) = step(if (upward) 1 else -1, held = true)
 
     /**
-     * The remote's last-channel key, and ◀ on the picture: back to the channel watched before, and
+     * The remote's last-channel key, and in FluxTV ◀ on the picture: back to the channel watched before, and
      * pressed again, back to the one left. False when there is none to go back to (nothing has been
      * changed yet, or that channel is gone from the playlist).
      */

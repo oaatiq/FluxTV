@@ -419,7 +419,7 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             // Remotes that have it: back to the channel watched before (the banner while there is
-            // none), as ◀ on the picture does.
+            // none), as ◀ on the picture does in FluxTV.
             KeyEvent.KEYCODE_LAST_CHANNEL -> {
                 if (firstDown && !viewModel.previousChannel()) viewModel.showChannelInfo()
                 return true
@@ -448,10 +448,13 @@ class MainActivity : ComponentActivity() {
             }
             // ◀ ▶ on the picture do what the last-channel and Info keys do, which most remotes lack.
             // ◀: back to the channel watched before; while there is none, the banner, so that the
-            // key is never seen to do nothing.
+            // key is never seen to do nothing. In MotionTV only the banner: ◀ is pressed by the way
+            // (it closes More and steps out of the list), so it never changes the channel.
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (state.overlay == EasyOverlay.NONE) {
-                    if (firstDown && !viewModel.previousChannel()) viewModel.showChannelInfo()
+                    if (firstDown && !(BuildConfig.LEFT_TO_LAST_CHANNEL && viewModel.previousChannel())) {
+                        viewModel.showChannelInfo()
+                    }
                     return true
                 }
                 return false

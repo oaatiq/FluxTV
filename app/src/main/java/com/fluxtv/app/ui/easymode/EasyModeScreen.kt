@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fluxtv.app.AppName
-import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.data.remote.LoadStep
 import com.fluxtv.app.playback.PlaybackProblem
 import com.fluxtv.app.ui.AppViewModel
@@ -98,8 +97,7 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
         val connection = state.playback.connectionNotice()
             ?.takeUnless { watching && (showRecovery || notice is StreamNotice.Retrying) }
 
-        // MotionTV says in it where ◀ goes back to.
-        if (showBanner) ChannelInfoBanner(channel, guide, back = if (BuildConfig.BACK_TO_LAST_CHANNEL) rememberBackChannel(state) else null)
+        if (showBanner) ChannelInfoBanner(channel, guide)
         // The channel list says it in its own header, the top right being under its panel.
         val cornerConnection = connection.takeIf { state.overlay != EasyOverlay.CHANNEL_LIST }
         if (showBanner || cornerConnection != null) TopRightOverlay(clock = showBanner, connection = cornerConnection)

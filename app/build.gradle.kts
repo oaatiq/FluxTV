@@ -119,10 +119,10 @@ android {
         // Previous and Next on phones and tablets name the channel they go to (ChannelSteps.kt).
         // MotionTV's; FluxTV's say Previous and Next alone, as they did.
         buildConfigField("boolean", "NAMED_CHANNEL_BUTTONS", "false")
-        // Back to the channel watched before: the TV's channel banner says where ◀ goes
-        // (AppViewModel.previousChannel). MotionTV's; in FluxTV ◀ and the remote's last-channel key
-        // do it as before, unsaid. No phone has a button for it: the channel list is at hand there.
-        buildConfigField("boolean", "BACK_TO_LAST_CHANNEL", "false")
+        // ◀ on the TV picture goes back to the channel watched before (AppViewModel.previousChannel),
+        // unsaid. FluxTV's, as it was; in MotionTV ◀ there only shows the channel's banner, so that
+        // ◀ never changes the channel. A remote's own last-channel key goes back in both.
+        buildConfigField("boolean", "LEFT_TO_LAST_CHANNEL", "true")
         // Diagnostics times how long each channel takes to show its picture, and says what is typical
         // (FluxPlayerController.onRenderedFirstFrame). MotionTV's; FluxTV's Diagnostics are as they were.
         buildConfigField("boolean", "PICTURE_TIMING", "false")
@@ -207,7 +207,7 @@ android {
             buildConfigField("boolean", "CLOSE_SETTINGS_ON_STANDBY", "true")
             buildConfigField("boolean", "LARGE_TOUCH_CONTROLS", "true")
             buildConfigField("boolean", "NAMED_CHANNEL_BUTTONS", "true")
-            buildConfigField("boolean", "BACK_TO_LAST_CHANNEL", "true")
+            buildConfigField("boolean", "LEFT_TO_LAST_CHANNEL", "false")
             buildConfigField("boolean", "PICTURE_TIMING", "true")
             buildConfigField("boolean", "START_STEPS", "true")
             buildConfigField("boolean", "QUICK_SETUP", "true")
