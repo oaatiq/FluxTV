@@ -291,6 +291,15 @@ class AppViewModel(
      */
     private val onScreen = MutableStateFlow(false)
 
+    /**
+     * The live channel FluxTV shows: on screen (its picture-in-picture window included), in Easy Mode,
+     * and not stopped with the small player's ×. Null in Settings, Movies and Series, and off screen.
+     * Where ⏭ ⏮ from outside the screen change the channel (ChannelKeySession).
+     */
+    val liveChannelOnScreen: Flow<Channel?> = combine(_state, onScreen) { st, on ->
+        if (on && st.mode == AppMode.EASY && !st.playerClosed) st.currentChannel else null
+    }.distinctUntilChanged()
+
     /** Movies and Series (AppMode.LIBRARY). */
     val library = LibraryModel(
         container.xtreamLibrary,

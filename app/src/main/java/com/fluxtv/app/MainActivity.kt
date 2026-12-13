@@ -81,6 +81,12 @@ class MainActivity : ComponentActivity() {
     private val inPictureInPicture: Boolean
         get() = pictureInPicture != null && isInPictureInPictureMode
 
+    /**
+     * ⏭ ⏮ that reach a phone, a tablet or a car's Android computer through Android's media buttons
+     * rather than as a key press on the screen (a car's steering wheel, headphones); none on a TV.
+     */
+    private var channelKeys: ChannelKeySession? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Drawn under the system bars, which are see-through with light icons over the black of the
@@ -144,6 +150,18 @@ class MainActivity : ComponentActivity() {
                         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
+            }
+
+            // ⏭ ⏮ from outside the screen, handled as the same keys pressed on it, while a live
+            // channel is on screen (ChannelKeySession). A TV has no need of it: its remote's keys
+            // come to the screen.
+            val store = (application as FluxTvApplication).container.diagnosticsStore
+            val keys = ChannelKeySession(applicationContext, ::handleRemoteKey) { message ->
+                store.append(DiagnosticsEvent(System.currentTimeMillis(), null, "remote", message))
+            }
+            channelKeys = keys
+            lifecycleScope.launch {
+                viewModel.liveChannelOnScreen.collect { channel -> keys.show(channel?.name) }
             }
         }
 
@@ -339,6 +357,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        channelKeys?.close()
+        channelKeys = null
         pictureInPicture?.release()
         pictureInPicture = null
         orientationRelease?.disable()
@@ -409,11 +429,16 @@ class MainActivity : ComponentActivity() {
         if (touchUi && code !in TOUCH_KEYS) return false
 
         when (code) {
-            KeyEvent.KEYCODE_CHANNEL_UP -> {
+            // ⏭ ⏮ (next and previous track) are CH+ and CH−: a car's steering wheel sends them, as do
+            // headphones and the remotes that have them. Films keep their own (FilmControls, Movies
+            // and Series not being Easy Mode).
+            KeyEvent.KEYCODE_CHANNEL_UP,
+            KeyEvent.KEYCODE_MEDIA_NEXT -> {
                 zap(event, true)
                 return true
             }
-            KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+            KeyEvent.KEYCODE_CHANNEL_DOWN,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
                 zap(event, false)
                 return true
             }
@@ -554,10 +579,15 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_A
         )
 
-        /** The keys still handled here on a phone, from a remote paired with it: none of them types text. */
+        /**
+         * The keys still handled here on a phone, from a remote paired with it, from headphones, or from
+         * a car's steering wheel on the Android computer in the car: none of them types text.
+         */
         val TOUCH_KEYS = setOf(
             KeyEvent.KEYCODE_CHANNEL_UP,
             KeyEvent.KEYCODE_CHANNEL_DOWN,
+            KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,
             KeyEvent.KEYCODE_LAST_CHANNEL,
             KeyEvent.KEYCODE_INFO,
             KeyEvent.KEYCODE_GUIDE

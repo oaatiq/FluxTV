@@ -104,6 +104,17 @@ sections) is met in this implementation.
   the last-channel key now does too; ▶ shows or hides the banner (`toggleChannelInfo`). Only on the
   picture: in the channel list, ◀ ▶ move between its columns as before. Not on a phone, whose remote
   is its screen (`TOUCH_KEYS`).
+- **⏭ ⏮ are CH+ and CH−** — the media keys next and previous track change the channel in Easy Mode,
+  held and in quick runs as CH+/CH− do (`MainActivity.handleRemoteKey`, in `TOUCH_KEYS` too): a car's
+  steering wheel sends them, on the Android computer in the car (a CarPlay box, a car stereo), as do
+  headphones and the remotes that have them. Many of those never reach the screen: Android hands them
+  to the media session of the app that played sound last. So on a phone, tablet or car computer (not a
+  TV, whose remote's keys reach the screen), a media session is there while a live channel is on screen
+  (`ChannelKeySession`, `AppViewModel.liveChannelOnScreen`), offering next and previous only, and
+  passes what it gets to the same handler; it is released in Settings, Movies and Series and off
+  screen, and is never the activity's media controller (which would take the volume keys, REQ-REM-004).
+  Films keep their own ⏭ ⏮ (`FilmControls`). Each ⏭ ⏮ that comes through the session is written to
+  Diagnostics' history ("remote", also in logcat), for checking a car that does not respond.
 - **Holding OK is seen to do something** — `AppViewModel.okHeldSince`, set by `MainActivity` while OK is
   down on the picture and cleared when it is let go anywhere, when the window loses the focus and on
   `onStop`, so the ring cannot stay waiting for a release that will not come. After 0.4 s
