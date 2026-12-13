@@ -18,9 +18,12 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +70,11 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
     // Moves on every frame while OK is held: only whether it shows is read here.
     val hold = rememberHoldProgress(okHeldSince)
     val holding by remember(hold) { derivedStateOf { hold.value != null } }
+    // More, beside the TV channel list: kept here so that Back closes it before it leaves the app.
+    var listMore by remember { mutableStateOf(false) }
+    LaunchedEffect(state.overlay) {
+        if (state.overlay != EasyOverlay.CHANNEL_LIST) listMore = false
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         PlayerSurface(
@@ -121,6 +129,18 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
         }
 
         if (state.overlay == EasyOverlay.CHANNEL_LIST) {
+            // Where the guide stands, as Settings says it: only read while the list is open.
+            val guideLoading by vm.guideLoading.collectAsStateWithLifecycle()
+            val guideProblem by vm.guideProblem.collectAsStateWithLifecycle()
+            val namedGuides by vm.playlistGuideUrls.collectAsStateWithLifecycle()
+            val playlist = state.settings.activePlaylist
+            val readiness = guideReadiness(
+                guide = guide,
+                playlistId = playlist?.id,
+                loading = guideLoading,
+                problem = guideProblem,
+                hasSource = playlist?.guideUrl?.isNotBlank() == true || namedGuides.isNotEmpty()
+            )
             InstantScroll {
                 ChannelListOverlay(
                     allChannels = state.channels,
@@ -139,7 +159,12 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
                     // Only the connection's: it is why channels picked now may not start.
                     connection = connection?.takeIf { it.isConnection },
                     onOpenLibrary = if (state.libraryAvailable) vm::openLibrary else null,
-                    onOpenPlaylists = if (state.switchablePlaylists.isNotEmpty()) vm::openPlaylists else null
+                    onOpenPlaylists = if (state.switchablePlaylists.isNotEmpty()) vm::openPlaylists else null,
+                    // The guide there is, whether or not the rows show it: More only reads it.
+                    moreGuide = guide,
+                    guideReadiness = readiness,
+                    moreOpen = listMore,
+                    onMoreOpenChange = { listMore = it }
                 )
             }
         }
@@ -168,6 +193,8 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
 
     BackHandler(enabled = true) {
         when {
+            // More beside the channels closes first, the focus staying on the same channel.
+            state.overlay == EasyOverlay.CHANNEL_LIST && listMore -> listMore = false
             // The channel list, whichever of its columns has focus, is the last stop: Back leaves the
             // app. (◀ is what steps from the channels to the categories and Settings.)
             state.overlay == EasyOverlay.CHANNEL_LIST -> onExit()

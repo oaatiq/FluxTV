@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +66,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fluxtv.app.R
@@ -144,8 +146,9 @@ private const val PREVIEW_DELAY_MS = 140L
  * Viewer choose another playlist, and for a playlist that is an account with a provider, Movies and
  * Series ([onOpenLibrary]): its films and series. ▲ ▼ go from one rail button to another.
  *
- * [guide]: when given, each channel that has it shows what is on now after its name (EPG-06); null
- * when Preferences turns that off. Only the rows on screen look it up, once a minute.
+ * [guide]: when given, each row has two lines: the channel's name, then what is on now with the time
+ * left ("15 min left"), and a bar under its logo for how much has gone (EPG-06); null when Preferences
+ * turns that off, and the rows have one line. Only the rows on screen look it up, once a minute.
  *
  * **Find a channel**, above the categories (▲ from the first one), searches all the channels by name
  * (case and accents ignored) or number, as on a phone; the channels column lists what it finds as
@@ -154,6 +157,13 @@ private const val PREVIEW_DELAY_MS = 140L
  *
  * [connection]: a lost or slow connection, said under the title while it lasts: it is why channels
  * picked now may not start, and the panel covers the corner of the screen where it is said otherwise.
+ *
+ * **More** ([moreGuide], when given): ▶ on a channel opens, where the rail and the categories were,
+ * what is on it now and next ([ChannelMorePanel]); the channels keep their place and their width.
+ * Browsing is not watching: ▲ ▼ go on through the channels and More follows the one in focus, while
+ * the one playing goes on playing; OK watches the one in focus, as without More. ◀ or Back closes it
+ * ([moreOpen] is kept by the caller, whose Back handler closes it first), with the focus where it was.
+ * [guideReadiness]: where the guide stands, for what More says when a channel has no programme now.
  */
 @Composable
 fun ChannelListOverlay(
@@ -171,7 +181,11 @@ fun ChannelListOverlay(
     guide: Guide? = null,
     connection: ConnectionNotice? = null,
     onOpenLibrary: ((LibraryKind) -> Unit)? = null,
-    onOpenPlaylists: (() -> Unit)? = null
+    onOpenPlaylists: (() -> Unit)? = null,
+    moreGuide: Guide? = null,
+    guideReadiness: GuideReadiness = GuideReadiness.LOADING,
+    moreOpen: Boolean = false,
+    onMoreOpenChange: (Boolean) -> Unit = {}
 ) {
     // byGroup: the real categories in first-appearance order, grouped by the view model when the
     // playlist changes rather than here, on the main thread, every time the list opens.
@@ -290,13 +304,24 @@ fun ChannelListOverlay(
         }
     }
 
+    // The channel in focus, for More: read only inside it, so ▲ ▼ redraw More and not the whole list.
+    val focusedChannel = remember { mutableStateOf<Channel?>(null) }
+    // The press of ◀ that closed More: held on, it does not run on into the categories.
+    var moreClosedBy by remember { mutableStateOf(-1L) }
+    val showMore = moreOpen && moreGuide != null && pane == BrowsePane.CHANNELS && channels.isNotEmpty()
+    // Out of the channels (a typed letter starts a search), or none left to describe: More closes.
+    LaunchedEffect(moreOpen, showMore) {
+        if (moreOpen && !showMore) onMoreOpenChange(false)
+    }
+
     val openCategory = { key: String ->
         shownKey = key
         onPaneChange(BrowsePane.CHANNELS)
     }
 
-    // Back clears a search first, and leaves the focus on the field to type another.
-    BackHandler(enabled = query.isNotEmpty() && (shownKey == SEARCH_KEY || searchFocused)) {
+    // Back clears a search first, and leaves the focus on the field to type another; with More open,
+    // it closes More first (the caller's Back does).
+    BackHandler(enabled = !moreOpen && query.isNotEmpty() && (shownKey == SEARCH_KEY || searchFocused)) {
         query = ""
         onPaneChange(BrowsePane.CATEGORIES)
         runCatching { searchFocus.requestFocus() }
@@ -326,8 +351,15 @@ fun ChannelListOverlay(
                     if (event.type == KeyEventType.KeyDown) {
                         when (event.key) {
                             Key.DirectionLeft -> {
+                                val press = event.nativeKeyEvent.downTime
                                 when (pane) {
-                                    BrowsePane.CHANNELS -> onPaneChange(BrowsePane.CATEGORIES)
+                                    BrowsePane.CHANNELS -> when {
+                                        showMore -> {
+                                            moreClosedBy = press
+                                            onMoreOpenChange(false)
+                                        }
+                                        press != moreClosedBy -> onPaneChange(BrowsePane.CATEGORIES)
+                                    }
                                     // A fresh press only: a ◀ held down to reach the categories does
                                     // not run on into Settings.
                                     BrowsePane.CATEGORIES ->
@@ -341,7 +373,14 @@ fun ChannelListOverlay(
                                     BrowsePane.SETTINGS -> onPaneChange(BrowsePane.CATEGORIES)
                                     BrowsePane.CATEGORIES ->
                                         if (!(searchFocused && query.isBlank())) openCategory(focusedKey)
-                                    BrowsePane.CHANNELS -> Unit
+                                    // More about the channel in focus; nothing changes what plays. A fresh
+                                    // press only: a ▶ held to open a category does not run on into More.
+                                    BrowsePane.CHANNELS ->
+                                        if (moreGuide != null && !moreOpen && channels.isNotEmpty() && focusedChannel.value != null &&
+                                            event.nativeKeyEvent.repeatCount == 0
+                                        ) {
+                                            onMoreOpenChange(true)
+                                        }
                                 }
                                 true
                             }
@@ -359,6 +398,7 @@ fun ChannelListOverlay(
                             else -> {
                                 val typed = event.nativeKeyEvent.unicodeChar
                                 if (searchFocused || typed <= 0 || !Character.isLetter(typed)) return@onPreviewKeyEvent false
+                                if (moreOpen) onMoreOpenChange(false)
                                 query = (query + String(Character.toChars(typed))).take(SEARCH_MAX)
                                 if (pane != BrowsePane.CATEGORIES) onPaneChange(BrowsePane.CATEGORIES)
                                 runCatching { searchFocus.requestFocus() }
@@ -399,49 +439,53 @@ fun ChannelListOverlay(
             }
             Spacer(Modifier.height(16.dp))
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                Column(Modifier.width(railWidth), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    rail.forEachIndexed { index, entry ->
-                        RailButton(
-                            painter = entry.painter,
-                            label = entry.label,
-                            focusRequester = railFocus[index],
-                            onFocused = { railIndex = index },
-                            onClick = entry.onClick
-                        )
-                    }
-                }
-                Spacer(Modifier.width(RAIL_GAP))
-                Column(Modifier.width(categoryWidth).fillMaxHeight()) {
-                    ChannelSearchField(
-                        query = query,
-                        onQueryChange = { query = it.take(SEARCH_MAX) },
-                        focusRequester = searchFocus,
-                        onFocusChange = { focused ->
-                            searchFocused = focused
-                            TvTextEntry.focused = focused
-                            if (focused && query.isNotBlank()) focusedKey = SEARCH_KEY
-                        },
-                        onSubmit = { if (query.isNotBlank()) openCategory(SEARCH_KEY) }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    LazyColumn(state = categoryState, modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        itemsIndexed(entries, key = { _, entry -> entry.key }) { _, entry ->
-                            val shown = remember(entry.name, categoryShower) { categoryShower.show(entry.name) }
-                            CategoryRow(
-                                name = shown.text,
-                                badge = shown.badge,
-                                count = entry.count,
-                                selected = entry.key == shownKey,
-                                modifier = (if (entry.key == shownKey) Modifier.focusRequester(categoryFocus) else Modifier)
-                                    .onFocusChanged { if (it.isFocused) focusedKey = entry.key },
-                                onClick = { openCategory(entry.key) }
+                // Before the channels and apart from them, so that the channels' column stays the same
+                // one, with its focus and its scroll, as More opens and closes.
+                if (!showMore) {
+                    Column(Modifier.width(railWidth), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        rail.forEachIndexed { index, entry ->
+                            RailButton(
+                                painter = entry.painter,
+                                label = entry.label,
+                                focusRequester = railFocus[index],
+                                onFocused = { railIndex = index },
+                                onClick = entry.onClick
                             )
                         }
                     }
+                    Spacer(Modifier.width(RAIL_GAP))
+                    Column(Modifier.width(categoryWidth).fillMaxHeight()) {
+                        ChannelSearchField(
+                            query = query,
+                            onQueryChange = { query = it.take(SEARCH_MAX) },
+                            focusRequester = searchFocus,
+                            onFocusChange = { focused ->
+                                searchFocused = focused
+                                TvTextEntry.focused = focused
+                                if (focused && query.isNotBlank()) focusedKey = SEARCH_KEY
+                            },
+                            onSubmit = { if (query.isNotBlank()) openCategory(SEARCH_KEY) }
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        LazyColumn(state = categoryState, modifier = Modifier.fillMaxWidth().weight(1f)) {
+                            itemsIndexed(entries, key = { _, entry -> entry.key }) { _, entry ->
+                                val shown = remember(entry.name, categoryShower) { categoryShower.show(entry.name) }
+                                CategoryRow(
+                                    name = shown.text,
+                                    badge = shown.badge,
+                                    count = entry.count,
+                                    selected = entry.key == shownKey,
+                                    modifier = (if (entry.key == shownKey) Modifier.focusRequester(categoryFocus) else Modifier)
+                                        .onFocusChanged { if (it.isFocused) focusedKey = entry.key },
+                                    onClick = { openCategory(entry.key) }
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(2.dp).fillMaxHeight().background(Color(0x1AFFFFFF)))
+                    Spacer(Modifier.width(14.dp))
                 }
-                Spacer(Modifier.width(14.dp))
-                Spacer(Modifier.width(2.dp).fillMaxHeight().background(Color(0x1AFFFFFF)))
-                Spacer(Modifier.width(14.dp))
                 if (channels.isEmpty()) {
                     BasicText(
                         when (shownKey) {
@@ -457,7 +501,7 @@ fun ChannelListOverlay(
                     LazyColumn(state = channelState, modifier = Modifier.weight(1f).fillMaxHeight()) {
                         itemsIndexed(channels, key = { _, channel -> channel.stableId }) { index, channel ->
                             val programme = remember(guide, channel, now) {
-                                if (now == 0L) null else guide?.nowAndNext(channel, now)?.now?.title
+                                if (now == 0L) null else guide?.nowAndNext(channel, now)?.now
                             }
                             val name = names.getOrElse(index) { channel.name }
                             val shown = remember(name, shower) { shower.show(name) }
@@ -468,22 +512,49 @@ fun ChannelListOverlay(
                                 logoUrl = channel.logoUrl,
                                 isCurrent = channel.stableId == currentId,
                                 isFavorite = channel.stableId in favorites,
-                                modifier = if (channel.stableId == focusChannelId) Modifier.focusRequester(channelFocus) else Modifier,
+                                modifier = (if (channel.stableId == focusChannelId) Modifier.focusRequester(channelFocus) else Modifier)
+                                    .onFocusChanged { if (it.isFocused) focusedChannel.value = channel },
                                 onClick = { onSelect(channel) },
                                 onLongClick = { onToggleFavorite(channel) },
                                 numberWidth = 58.dp * textScale,
-                                programme = programme
+                                programme = programme?.title,
+                                // With the guide's programmes in the list (Preferences), the TV's rows
+                                // have two lines: the name, then what is on and the time left.
+                                twoLines = guide != null,
+                                programmeLeft = programme?.let { timeLeftText(it.endMs, now) },
+                                progress = programme?.let { programmeProgress(it, now) },
+                                moreHint = moreGuide != null && !showMore
                             )
                         }
                     }
                 }
+                if (showMore) {
+                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(2.dp).fillMaxHeight().background(Color(0x1AFFFFFF)))
+                    Spacer(Modifier.width(14.dp))
+                    // Where the rail and the categories were, as wide: the channels do not move.
+                    FocusedChannelMore(
+                        channel = focusedChannel,
+                        guide = moreGuide,
+                        readiness = guideReadiness,
+                        modifier = Modifier.width(railWidth + RAIL_GAP + categoryWidth).fillMaxHeight()
+                    )
+                }
             }
-            Spacer(Modifier.height(10.dp))
+            // The keys, on a strip of their own under the lists: a list's last row never goes under it.
+            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1AFFFFFF)))
+            Spacer(Modifier.height(8.dp))
             BasicText(
                 when (pane) {
-                    BrowsePane.CHANNELS ->
-                        if (shownKey == SEARCH_KEY) "OK: watch  •  Hold OK: favorite  •  ◀: search  •  Back: clear search"
-                        else "OK: watch  •  Hold OK: favorite  •  ◀: categories  •  Back: exit"
+                    BrowsePane.CHANNELS -> when {
+                        showMore -> "OK: watch  •  Hold OK: favorite  •  ▲ ▼: other channels  •  ◀ / Back: close"
+                        shownKey == SEARCH_KEY ->
+                            if (moreGuide != null) "OK: watch  •  Hold OK: favorite  •  ▶: more  •  ◀: search  •  Back: clear search"
+                            else "OK: watch  •  Hold OK: favorite  •  ◀: search  •  Back: clear search"
+                        moreGuide != null -> "OK: watch  •  Hold OK: favorite  •  ▶: more  •  ◀: categories  •  Back: exit"
+                        else -> "OK: watch  •  Hold OK: favorite  •  ◀: categories  •  Back: exit"
+                    }
                     BrowsePane.CATEGORIES ->
                         if (searchFocused) {
                             if (query.isBlank()) "OK: type a name or number  •  ▼: categories  •  Back: exit"
@@ -496,10 +567,19 @@ fun ChannelListOverlay(
                         if (rail.size > 1) "OK: open  •  ▲ ▼: move  •  ▶: categories  •  Back: exit"
                         else "OK: open Settings  •  ▶: categories  •  Back: exit"
                 },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = TextStyle(color = FluxMuted, fontSize = 20.sp)
             )
         }
     }
+}
+
+/** More, for the channel [channel] holds: read here, so a move of the focus redraws only More. */
+@Composable
+private fun FocusedChannelMore(channel: State<Channel?>, guide: Guide, readiness: GuideReadiness, modifier: Modifier) {
+    val shown = channel.value ?: return
+    ChannelMorePanel(shown, guide, readiness, modifier)
 }
 
 /** The longest search kept: longer than any channel name worth typing. */

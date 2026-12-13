@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -595,6 +597,12 @@ private val SLIDE_SPEED = 40.dp
  * label the provider put before the name ("MA" of "|MA| 2M"), on a small badge before it, where it
  * takes less room than in the name and reads as what it is. [checked]: the one chosen, in a list to
  * choose a channel from (Preferences → When MotionTV opens), marked ✓ at the end.
+ *
+ * [twoLines]: the TV channel list's rows. The name has the first line to itself, and the programme
+ * the second, with what is left of it at its end ([programmeLeft], "15 min left") and a thin bar under
+ * the logo for how much of it has gone ([progress]). A long name no longer pushes the programme out of
+ * sight. Every row is as tall as one with a programme, so ▲ ▼ move through them evenly. [moreHint]:
+ * the row in focus says that ▶ shows more about the channel.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -610,26 +618,34 @@ fun ChannelRow(
     numberWidth: Dp = 64.dp,
     programme: String? = null,
     badge: String? = null,
-    checked: Boolean = false
+    checked: Boolean = false,
+    twoLines: Boolean = false,
+    programmeLeft: String? = null,
+    progress: Float? = null,
+    moreHint: Boolean = false
 ) {
     var focused by remember { mutableStateOf(false) }
     val remoteOk = remember { RemoteOk() }
     val touch = LocalTouchUi.current
     val holdMillis = LocalViewConfiguration.current.longPressTimeoutMillis
     val textColor = if (focused) OnAccent else FluxOnSurface
-    val label = remember(name, programme, focused) {
+    val secondColor = if (focused) OnAccent.copy(alpha = 0.7f) else FluxMuted
+    val label = remember(name, programme, focused, twoLines) {
         buildAnnotatedString {
             // Each set apart in its own direction: an Arabic name before an English programme, or
             // the other way round, keeps its words and its digits in their places.
             append(isolatedText(name))
-            if (!programme.isNullOrBlank()) {
-                withStyle(SpanStyle(color = if (focused) OnAccent.copy(alpha = 0.7f) else FluxMuted, fontSize = 18.sp)) {
+            if (!twoLines && !programme.isNullOrBlank()) {
+                withStyle(SpanStyle(color = secondColor, fontSize = 18.sp)) {
                     append("   ")
                     append(isolatedText(programme))
                 }
             }
         }
     }
+    // Two lines of text, or the logo with its bar under it, whichever is taller, and the padding.
+    val twoLineHeight = with(LocalDensity.current) { TwoLineName.toDp() + TwoLineProgramme.toDp() } + TwoLineGap
+    val rowMinHeight = maxOf(twoLineHeight, LogoSize + LogoBarGap + LogoBarHeight) + TwoLinePadding * 2
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -659,7 +675,18 @@ fun ChannelRow(
                     else -> Color.Transparent
                 }
             )
-            .padding(start = 4.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            // The TV list's row in focus has the white border of every focused control (REQ-SEN-015),
+            // so it is never taken for the one playing, marked ▶.
+            .then(
+                if (twoLines) {
+                    Modifier
+                        .then(if (focused) Modifier.border(3.dp, FluxFocus, RoundedCornerShape(10.dp)) else Modifier)
+                        .heightIn(min = rowMinHeight)
+                        .padding(start = 4.dp, end = 16.dp, top = TwoLinePadding, bottom = TwoLinePadding)
+                } else {
+                    Modifier.padding(start = 4.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+                }
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Every row keeps the slot, so the numbers line up. U+FE0E: the plain sign, never an emoji.
@@ -679,7 +706,16 @@ fun ChannelRow(
             style = TextStyle(color = textColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         )
         if (!logoUrl.isNullOrBlank()) {
-            NetworkImage(model = logoUrl, modifier = Modifier.size(44.dp))
+            if (twoLines) {
+                // The bar's place is kept when there is no programme, so every logo sits at one height.
+                Column(Modifier.width(LogoSize)) {
+                    NetworkImage(model = logoUrl, modifier = Modifier.size(LogoSize))
+                    Spacer(Modifier.height(LogoBarGap))
+                    if (progress != null) ProgrammeBar(progress, focused) else Spacer(Modifier.height(LogoBarHeight))
+                }
+            } else {
+                NetworkImage(model = logoUrl, modifier = Modifier.size(LogoSize))
+            }
             Spacer(Modifier.width(12.dp))
         }
         if (badge != null) {
@@ -687,13 +723,55 @@ fun ChannelRow(
             Spacer(Modifier.width(10.dp))
         }
         InTextDirection(name, Modifier.weight(1f)) {
-            BasicText(
-                label,
-                modifier = Modifier.slidesWhenCut(focused),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = textColor, fontSize = 22.sp)
-            )
+            if (twoLines) {
+                Column {
+                    BasicText(
+                        label,
+                        modifier = Modifier.slidesWhenCut(focused),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = textColor, fontSize = 22.sp, lineHeight = TwoLineName)
+                    )
+                    if (!programme.isNullOrBlank()) {
+                        Spacer(Modifier.height(TwoLineGap))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // In a box of the line's width rather than made that wide itself: a text
+                            // held to a width slid ([slidesWhenCut]) from the left even when Arabic.
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                BasicText(
+                                    isolatedText(programme),
+                                    modifier = Modifier.slidesWhenCut(focused),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(color = secondColor, fontSize = 18.sp, lineHeight = TwoLineProgramme)
+                                )
+                            }
+                            if (programmeLeft != null) {
+                                Spacer(Modifier.width(10.dp))
+                                BasicText(
+                                    // Set apart: beside an Arabic programme it still reads "25 min left".
+                                    isolatedText(programmeLeft),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = TextStyle(color = secondColor, fontSize = 18.sp, lineHeight = TwoLineProgramme)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                BasicText(
+                    label,
+                    modifier = Modifier.slidesWhenCut(focused),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = textColor, fontSize = 22.sp)
+                )
+            }
+        }
+        if (moreHint && focused) {
+            Spacer(Modifier.width(10.dp))
+            MoreKeyHint()
         }
         if (isFavorite) {
             Spacer(Modifier.width(12.dp))
@@ -708,6 +786,55 @@ fun ChannelRow(
                 colorFilter = ColorFilter.tint(if (focused) OnAccent else FluxAccent)
             )
         }
+    }
+}
+
+/** The TV list's two-line rows: the heights of their lines, and the logo with its programme bar. */
+private val TwoLineName = 27.sp
+private val TwoLineProgramme = 23.sp
+private val TwoLineGap = 2.dp
+private val LogoSize = 44.dp
+private val LogoBarGap = 5.dp
+private val LogoBarHeight = 4.dp
+private val TwoLinePadding = 9.dp
+
+/** How much of the programme on now has gone: a thin bar as wide as the logo above it. */
+@Composable
+private fun ProgrammeBar(progress: Float, focused: Boolean) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(LogoBarHeight)
+            .clip(RoundedCornerShape(2.dp))
+            .background(if (focused) OnAccent.copy(alpha = 0.25f) else Color(0x2EFFFFFF))
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                .fillMaxHeight()
+                .background(if (focused) OnAccent else FluxAccent)
+        )
+    }
+}
+
+/** On the TV list's row in focus: ▶ and an "i", the key that shows more about the channel. */
+@Composable
+private fun MoreKeyHint() {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(OnAccent)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BasicText("\u25B6\uFE0E", style = TextStyle(color = FluxOnSurface, fontSize = 12.sp))
+        Spacer(Modifier.width(5.dp))
+        Image(
+            Icons.Filled.Info,
+            contentDescription = "More",
+            modifier = Modifier.size(18.dp),
+            colorFilter = ColorFilter.tint(FluxOnSurface)
+        )
     }
 }
 
