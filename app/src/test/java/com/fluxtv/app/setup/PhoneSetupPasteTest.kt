@@ -13,8 +13,8 @@ import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * MotionTV's quick setup on the phone page: one box for whatever the provider sent, read for a link or
- * a sign-in, with nothing to choose first.
+ * MotionTV's quick setup on the phone page: under the user name and password and the link, one box for
+ * whatever the provider sent, read for a link or a sign-in.
  */
 class PhoneSetupPasteTest {
 
@@ -30,7 +30,7 @@ class PhoneSetupPasteTest {
             true
         },
         signInProblem = { _, _, _ -> "Enter the user name and password your provider gave you." },
-        pasteFirst = true
+        offerPaste = true
     )
     private val http = OkHttpClient.Builder().followRedirects(false).build()
     private var port = 0
@@ -46,18 +46,26 @@ class PhoneSetupPasteTest {
     }
 
     @Test
-    fun thePageOpensOnOneBoxWithTheFormsATapAway() {
+    fun thePageOffersPastingTheWholeMessageUnderTheTwo() {
         val html = get("/${server.token}").use { it.body!!.string() }
-        assertTrue(html.contains("action=\"/${server.token}/paste\""))
-        assertTrue(html.contains("name=\"message\""))
-        assertTrue(html.contains("href=\"/${server.token}/signin\""))
-        assertTrue(html.contains("href=\"/${server.token}/link\""))
-        // No name to choose before the first channel: Settings renames it later.
-        assertFalse(html.contains("name=\"name\""))
+        val signIn = html.indexOf("href=\"/${server.token}/signin\"")
+        val link = html.indexOf("href=\"/${server.token}/link\"")
+        val paste = html.indexOf("href=\"/${server.token}/paste\"")
+        assertTrue(signIn in 0 until link)
+        assertTrue(link < paste)
+        assertTrue(html.contains("Not sure which?"))
+        assertEquals(3, Regex("<span class=\"tile\"><svg").findAll(html).count())
 
-        val link = get("/${server.token}/link").use { it.body!!.string() }
-        assertTrue(link.contains("name=\"link\""))
-        assertTrue(link.contains("href=\"/${server.token}\""))
+        val box = get("/${server.token}/paste").use { it.body!!.string() }
+        assertTrue(box.contains("action=\"/${server.token}/paste\""))
+        assertTrue(box.contains("name=\"message\""))
+        assertTrue(box.contains("<a href=\"/${server.token}\">Change</a>"))
+        // No name to choose before the first channel: Settings renames it later.
+        assertFalse(box.contains("name=\"name\""))
+
+        val linkPage = get("/${server.token}/link").use { it.body!!.string() }
+        assertTrue(linkPage.contains("name=\"link\""))
+        assertTrue(linkPage.contains("href=\"/${server.token}\""))
     }
 
     @Test
@@ -122,7 +130,7 @@ class PhoneSetupPasteTest {
     }
 
     @Test
-    fun withoutQuickSetupThePageIsAsBefore() {
+    fun withoutQuickSetupThereIsNoPasting() {
         val before = PhoneSetupServer(
             tvName = "TV",
             status = { null },
@@ -132,8 +140,10 @@ class PhoneSetupPasteTest {
         val beforePort = before.start()!!
         try {
             val home = get("/${before.token}", beforePort).use { it.body!!.string() }
-            assertTrue(home.contains("action=\"/${before.token}/send\""))
-            assertFalse(home.contains("name=\"message\""))
+            assertTrue(home.contains("href=\"/${before.token}/signin\""))
+            assertTrue(home.contains("href=\"/${before.token}/link\""))
+            assertFalse(home.contains("/${before.token}/paste"))
+            get("/${before.token}/paste", beforePort).use { assertEquals(303, it.code) }
             paste("http://p.example/list.m3u", before.token, beforePort).use { assertEquals(303, it.code) }
             assertTrue(sent.isEmpty())
         } finally {

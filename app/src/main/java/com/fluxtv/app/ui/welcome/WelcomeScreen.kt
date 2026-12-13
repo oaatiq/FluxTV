@@ -122,9 +122,10 @@ import java.text.NumberFormat
  * Three steps, counted at the top: add the TV service, its channels load, and TV starts.
  *
  * - On a TV, the phone's QR code is there at once, the phone being the quick way, so a phone needs
- *   nothing pressed on the TV at all; its page takes the provider's whole message (PhoneSetupServer's
- *   pasteFirst). *Use the remote instead* leads to the two things a provider sends, a user name and
- *   password or a link, to type with the remote.
+ *   nothing pressed on the TV at all; its page asks for the same two things as the TV, with the same
+ *   icons, and also takes the provider's whole message (PhoneSetupServer's offerPaste). *Use the remote
+ *   instead* leads to the two things a provider sends, a user name and password or a link, to type
+ *   with the remote.
  * - On a phone or tablet, *Paste what your provider sent* reads whatever was copied for a link or a
  *   sign-in ([Pasted]), and one tap more adds it. Typing either, another phone and the demo are under it.
  * - Once the channels have loaded, *All set* says what came with them, and TV starts by itself after a

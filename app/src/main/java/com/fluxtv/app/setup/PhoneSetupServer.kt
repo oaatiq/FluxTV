@@ -40,14 +40,15 @@ import kotlin.concurrent.thread
  * token's page. After [MAX_WRONG_CODES] wrong codes no code is taken any more, the right one neither,
  * and [onTooManyCodes] ends the session, so that no one else on the network can find the code by trying.
  *
- * A provider's account can be sent instead of a link: the server address, user name and password the
- * provider gave (see [XtreamLogin]), on a page of its own, which is easier to fill in on a phone than
- * a long link is to find. It goes to the TV as the account's playlist link.
+ * The page opens on what the provider sent, asked as the TV asks it and with the TV's icons: a user
+ * name and password (an Xtream login: server address, user name and password, see [XtreamLogin]), or
+ * a playlist link (M3U), side by side as equals. Each opens its own form, which says which was chosen
+ * and leads back to the choice. A sign-in goes to the TV as the account's playlist link.
  *
- * [pasteFirst] (MotionTV's quick setup): the page opens on a single box for whatever the provider
- * sent, their whole message or the link alone, rather than asking first whether it is a link or a
- * sign-in. What was pasted is read for either ([Pasted]); a sign-in that is not complete comes back as
- * the sign-in form, filled in with what was found. The link and sign-in forms are still a tap away.
+ * [offerPaste] (MotionTV's quick setup): under the two, a third way for someone not sure which they
+ * have: one box for whatever the provider sent, their whole message or the link alone. What was
+ * pasted is read for either ([Pasted]); a sign-in that is not complete comes back as the sign-in form,
+ * filled in with what was found.
  *
  * [submit] is called on a server thread with the link and name the phone sent; false means the TV is
  * still busy with the last one. [status] is what the phone is shown afterwards. [signInProblem] says,
@@ -60,7 +61,7 @@ class PhoneSetupServer(
     private val status: () -> AddStatus?,
     private val submit: (link: String, name: String) -> Boolean,
     private val signInProblem: (server: String, username: String, password: String) -> String,
-    private val pasteFirst: Boolean = false,
+    private val offerPaste: Boolean = false,
     /** Called once, on a server thread, after the phone has been told: this session should end. */
     private val onTooManyCodes: (PhoneSetupServer) -> Unit = {}
 ) {
@@ -219,11 +220,15 @@ class PhoneSetupServer(
         if (!sameToken(segments[0])) return Response(404, page(null, expired(), showTv = false))
         val home = "/$token"
         return when (segments.getOrNull(1).orEmpty()) {
-            "" -> Response(200, page(null, if (pasteFirst) pasteForm() else form()))
+            "" -> Response(200, page(null, chooser()))
             "send" -> if (request.method == "POST") send(request.body) else Response(303, location = home)
             "signin" -> if (request.method == "POST") signIn(request.body) else Response(200, page(null, signInForm()))
-            "paste" -> if (request.method == "POST" && pasteFirst) paste(request.body) else Response(303, location = home)
-            "link" -> if (pasteFirst) Response(200, page(null, form())) else Response(303, location = home)
+            "link" -> Response(200, page(null, form()))
+            "paste" -> when {
+                !offerPaste -> Response(303, location = home)
+                request.method == "POST" -> paste(request.body)
+                else -> Response(200, page(null, pasteForm()))
+            }
             "status" -> statusPage()
             else -> Response(303, location = home)
         }
@@ -425,36 +430,65 @@ class PhoneSetupServer(
     private fun tvBlock() = "<p class=\"tv\">Sending to <strong>${esc(tvName)}</strong><br>" +
         "${device.replaceFirstChar { it.uppercase() }} code <strong>$tvCode</strong>: the $device's screen shows the same code.</p>"
 
+    /**
+     * The page's first screen: what the provider sent, as the TV asks it, with the same icons and in
+     * the same order. With [offerPaste], pasting their whole message is offered under the two, for
+     * someone who is not sure which they have.
+     */
+    private fun chooser(): String = buildString {
+        append("<h2 class=\"ask\">What did your provider send you?</h2>")
+        append(choice("/$token/signin", KEY_ICON, SIGN_IN_TITLE, "XTREAM", "Live TV, films and series", "server · user · pass"))
+        append(choice("/$token/link", LINK_ICON, LINK_TITLE, "M3U", "Live TV", "http://…/list.m3u"))
+        if (offerPaste) {
+            append("<p class=\"or\">Not sure which?</p>")
+            append(choice("/$token/paste", PASTE_ICON, PASTE_TITLE, null, "The $device finds the link, or the user name and password, in it.", null))
+        }
+    }
+
+    /** One way to send, as a card: its icon, its name and the word providers use, what it brings, and what it looks like. */
+    private fun choice(href: String, icon: String, title: String, tag: String?, gives: String, sample: String?) =
+        "<a class=\"choice\" href=\"$href\"><span class=\"tile\">$icon</span><span class=\"what\">" +
+            (tag?.let { "<span class=\"tag\">$it</span>" } ?: "") +
+            "<span class=\"title\">$title</span><span class=\"gives\">${esc(gives)}</span>" +
+            (sample?.let { "<span class=\"sample\">${esc(it)}</span>" } ?: "") + "</span></a>"
+
+    /** Above a form: the way that was chosen, and the way back to the others. */
+    private fun chosen(icon: String, title: String, tag: String?) =
+        "<div class=\"chosen\"><span class=\"tile\">$icon</span><h2>$title${wordTag(tag)}</h2>" +
+            "<a href=\"/$token\">Change</a></div>"
+
+    /** The word providers use for a way to send ("XTREAM", "M3U"), beside its name. */
+    private fun wordTag(word: String?) = if (word == null) "" else " <span class=\"tag\">$word</span>"
+
     private fun form(link: String = "", name: String = ""): String = """
+        ${chosen(LINK_ICON, LINK_TITLE, "M3U")}
         <form method="post" action="/$token/send" accept-charset="utf-8">
         <label for="link">Playlist link</label>
         <textarea id="link" name="link" inputmode="url" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" required placeholder="https://…">${esc(link)}</textarea>
-        <p class="hint">Paste the M3U link from your TV provider.</p>
+        <p class="hint">Paste the link your provider sent. It often ends in .m3u, or has get.php in it.</p>
         <label for="name">Name <span class="opt">(optional)</span></label>
         <input id="name" name="name" maxlength="$MAX_NAME_LENGTH" autocomplete="off" placeholder="For example: Sports package" value="${esc(name)}">
         <p class="hint">Shown only in the ${device}'s Settings, to tell playlists apart.</p>
         <button type="submit">Send to ${device.replaceFirstChar { it.uppercase() }}</button>
         </form>
-        <p class="switch">Did your provider give you a server address, user name and password instead?
-        <a href="/$token/signin">Sign in with them</a></p>
-        ${if (pasteFirst) "<p class=\"switch\"><a href=\"/$token\">Paste your provider's whole message instead</a></p>" else ""}
     """.trimIndent()
 
     /**
-     * The one box of the quick setup: whatever the provider sent, pasted whole. No name to choose: the
-     * provider's address names it, and Settings can rename it later.
+     * The quick setup's third way ([offerPaste]): whatever the provider sent, pasted whole. No name to
+     * choose: the provider's address names it, and Settings can rename it later.
      */
     private fun pasteForm(text: String = ""): String = """
+        ${chosen(PASTE_ICON, PASTE_TITLE, null)}
         <form method="post" action="/$token/paste" accept-charset="utf-8">
         <label for="message">What your provider sent you</label>
         <textarea id="message" name="message" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" required placeholder="Paste their whole message, or just the link">${esc(text)}</textarea>
         <p class="hint">Copy the e-mail or message your provider sent, then paste it here. The $device finds the link, or the server address, user name and password, in it.</p>
         <button type="submit">Send to ${device.replaceFirstChar { it.uppercase() }}</button>
         </form>
-        <p class="switch">Rather type them? <a href="/$token/signin">Server, user name and password</a> or <a href="/$token/link">a playlist link</a></p>
     """.trimIndent()
 
     private fun signInForm(sent: SignInForm? = null): String = """
+        ${chosen(KEY_ICON, SIGN_IN_TITLE, "XTREAM")}
         <form method="post" action="/$token/signin" accept-charset="utf-8">
         <label for="server">Server address</label>
         <input id="server" name="server" inputmode="url" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" required placeholder="http://provider.example:8080" value="${esc(sent?.server.orEmpty())}">
@@ -468,8 +502,6 @@ class PhoneSetupServer(
         <p class="hint">Shown only in the ${device}'s Settings, to tell playlists apart.</p>
         <button type="submit">Send to ${device.replaceFirstChar { it.uppercase() }}</button>
         </form>
-        <p class="hint">These are the details a provider gives for apps, sometimes called an Xtream Codes login. The $device loads the live channels and their programme guide.</p>
-        <p class="switch">Got a playlist link instead? <a href="/$token">Paste the link</a></p>
     """.trimIndent()
 
     private fun codeForm(): String = """
@@ -490,7 +522,7 @@ class PhoneSetupServer(
     )
 
     private fun expired() = "<div class=\"status bad\"><h2>This link no longer works</h2>" +
-        (if (pasteFirst) {
+        (if (offerPaste) {
             "<p>Phone setup ends when the $device leaves its screen, and after 15 minutes. Scan the code the $device " +
                 "shows now. If it shows none, choose <strong>Show a new code</strong> there, or " +
                 "<strong>${if (device == "TV") "Use your phone" else "Send it from another phone"}</strong> in Settings → Playlists.</p></div>"
@@ -532,11 +564,22 @@ class PhoneSetupServer(
 
         const val ANOTHER = "<p><a href=\"./\">Add another playlist</a></p>"
 
+        // The ways to send, named as the TV names them.
+        const val SIGN_IN_TITLE = "A user name and password"
+        const val LINK_TITLE = "A playlist link"
+        const val PASTE_TITLE = "Paste their whole message"
+
+        // The TV's own icons (res/drawable ic_key, ic_link, ic_paste: Material Icons, Apache License 2.0).
+        const val KEY_ICON = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12.65,10C11.83,7.67 9.61,6 7,6c-3.31,0 -6,2.69 -6,6s2.69,6 6,6c2.61,0 4.83,-1.67 5.65,-4H17v4h4v-4h2v-4H12.65zM7,14c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2z\"/></svg>"
+        const val LINK_ICON = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3.9,12c0,-1.71 1.39,-3.1 3.1,-3.1h4V7H7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5h4v-1.9H7c-1.71,0 -3.1,-1.39 -3.1,-3.1zM8,13h8v-2H8v2zM17,7h-4v1.9h4c1.71,0 3.1,1.39 3.1,3.1s-1.39,3.1 -3.1,3.1h-4V17h4c2.76,0 5,-2.24 5,-5s-2.24,-5 -5,-5z\"/></svg>"
+        const val PASTE_ICON = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M19,2h-4.18C14.4,0.84 13.3,0 12,0c-1.3,0 -2.4,0.84 -2.82,2H5c-1.1,0 -2,0.9 -2,2v16c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2zM12,2c0.55,0 1,0.45 1,1s-0.45,1 -1,1 -1,-0.45 -1,-1 0.45,-1 1,-1zM19,20H5V4h2v3h10V4h2v16z\"/></svg>"
+
         const val CSS =
             ":root{color-scheme:light dark;--bg:#f3f5f8;--card:#fff;--text:#14181f;--muted:#4d5866;" +
-                "--accent:#0a6fae;--on-accent:#fff;--ok:#16723a;--bad:#b3261e;--border:#c6cfda}" +
+                "--accent:#0a6fae;--on-accent:#fff;--ok:#16723a;--bad:#b3261e;--border:#c6cfda;--faint:rgba(10,111,174,.12)}" +
                 "@media (prefers-color-scheme:dark){:root{--bg:#0b0f16;--card:#151c27;--text:#f2f4f7;" +
-                "--muted:#b0bac6;--accent:#2ec4f3;--on-accent:#00131c;--ok:#62d38f;--bad:#ff8a80;--border:#2e3a4b}}" +
+                "--muted:#b0bac6;--accent:#2ec4f3;--on-accent:#00131c;--ok:#62d38f;--bad:#ff8a80;--border:#2e3a4b;" +
+                "--faint:rgba(46,196,243,.16)}}" +
                 "*{box-sizing:border-box}" +
                 "body{margin:0;background:var(--bg);color:var(--text);" +
                 "font:18px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
@@ -557,7 +600,27 @@ class PhoneSetupServer(
                 ".status h2{font-size:1.25rem;margin:0 0 6px}.status p{margin:0}" +
                 ".ok{border-color:var(--ok)}.ok h2{color:var(--ok)}" +
                 ".bad{border-color:var(--bad)}.bad h2{color:var(--bad)}" +
-                "a{color:var(--accent);font-weight:600}"
+                "a{color:var(--accent);font-weight:600}" +
+                ".ask{font-size:1.25rem;margin:0 0 12px}" +
+                ".choice{display:flex;gap:14px;align-items:flex-start;padding:16px;margin:0 0 12px;" +
+                "border:2px solid var(--border);border-radius:16px;background:var(--card);color:var(--text);" +
+                "font-weight:400;text-decoration:none}" +
+                ".choice:hover,.choice:focus,.choice:active{border-color:var(--accent);outline:none}" +
+                ".tile{flex:none;display:flex;align-items:center;justify-content:center;width:48px;height:48px;" +
+                "border-radius:13px;background:var(--faint);color:var(--accent)}" +
+                ".tile svg{width:28px;height:28px;fill:currentColor}" +
+                ".what{flex:1;min-width:0}" +
+                ".title{display:block;font-size:1.1rem;font-weight:700}" +
+                ".tag{display:inline-block;font-size:.72rem;font-weight:700;letter-spacing:.08em;color:var(--accent);" +
+                "vertical-align:middle}" +
+                ".choice .tag{display:block;margin:0 0 2px}" +
+                ".gives{display:block;color:var(--muted);font-size:.95rem}" +
+                ".sample{display:block;margin-top:8px;padding:5px 9px;border-radius:8px;background:var(--bg);" +
+                "color:var(--muted);font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;overflow:hidden;" +
+                "text-overflow:ellipsis;white-space:nowrap}" +
+                ".or{margin:22px 0 8px;color:var(--muted);font-weight:600}" +
+                ".chosen{display:flex;align-items:center;gap:12px;margin:0 0 4px}" +
+                ".chosen h2{flex:1;font-size:1.2rem;margin:0}"
 
         private const val TOKEN_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 

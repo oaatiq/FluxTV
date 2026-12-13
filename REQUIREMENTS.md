@@ -160,17 +160,22 @@ sections) is met in this implementation.
 - **Add or replace a playlist from a phone, never typing the link on the TV** — Settings →
   Playlists → *Use your phone* (`ui/admin/AdminScreen.kt`, `PhoneSetupSection`) shows
   a QR code ("Scan with your phone to add channels.") for a page served by the TV itself
-  (`setup/PhoneSetupServer.kt`): *Playlist link*, optional *Name*, *Send to TV*, and the TV's name
-  and a four-digit TV code that the TV screen also shows.
+  (`setup/PhoneSetupServer.kt`), with the TV's name and a four-digit TV code that the TV screen
+  also shows.
+- **Both ways to send, as equals, as the TV shows them** — the page opens on *What did your provider
+  send you?* (`PhoneSetupServer.chooser`): *A user name and password* (`/<code>/signin`, *XTREAM*) and
+  *A playlist link* (`/<code>/link`, *M3U*), in the TV's order and with the TV's icons (`ic_key`,
+  `ic_link`, drawn as inline SVG: the page has no script and no files), each with what it brings and
+  what it looks like. Neither form shows until one is chosen; each names the way chosen and has
+  *Change* back to the choice (`PhoneSetupServer.chosen`). Tests: `PhoneSetupServerTest`.
 - **Checked, with success or a plain-language error on both devices** — `AppViewModel.addPlaylist`
   downloads and reads the playlist (`ChannelRepository.check`) before saving it; the outcome
   (`setup/AddStatus.kt`) is shown in Settings and on the phone, worded by `describeProblem`. On
   success the playlist's channels and categories are available (at once for the first playlist,
   through *Use this playlist* for any other).
 - **No app on the phone** — plain HTML in any browser, no script.
-- **A provider's sign-in instead of a link** — *Sign in with them*, under the link form, opens
-  `/<code>/signin` (`PhoneSetupServer.signInForm`): server address, user name, password, optional
-  name. The TV gets the account's playlist link (`XtreamLogin.link`); one that is not complete comes
+- **A provider's sign-in** — *A user name and password* opens `/<code>/signin`
+  (`PhoneSetupServer.signInForm`): server address, user name, password, optional name. The TV gets the account's playlist link (`XtreamLogin.link`); one that is not complete comes
   back filled in, with what is missing (`AppViewModel.signInFormProblem`).
 - **An invalid or inaccessible playlist does not replace the working list** — nothing is saved or
   changed unless it loaded; the phone gets the link back in the form to correct it.
@@ -195,13 +200,14 @@ sections) is met in this implementation.
   nor *This link no longer works* shows the 12-character code, the TV's name or its TV code. A
   browser that tries `https://` first on the typed address has its connection closed at once, so it
   goes on to `http://`. Tests: `PhoneSetupServerTest`.
-- **Paste the whole message (MotionTV)** — with `pasteFirst` (`BuildConfig.QUICK_SETUP`) the page
-  opens on one box, *What your provider sent you*, posted to `/<code>/paste` and read by
+- **Paste the whole message (MotionTV)** — with `offerPaste` (`BuildConfig.QUICK_SETUP`) a third
+  card under the two, *Not sure which? Paste their whole message* (`ic_paste`), opens one box,
+  *What your provider sent you*, posted to `/<code>/paste` and read by
   `setup/Pasted.kt` (`Pasted.read`): the first account link as written, else a complete sign-in
   (`ProviderMessage.signIn`, sent as `XtreamLogin.link`), else the first playlist link, else part of
   a sign-in, which comes back as the sign-in form filled in, with what is left to type
-  (`FoundSignIn.said`). The link form (`/<code>/link`) and the sign-in form are a tap away; no name is
-  asked. Tests: `PastedTest`, `PhoneSetupPasteTest`.
+  (`FoundSignIn.said`). No name is asked. Without `offerPaste`, `/<code>/paste` leads back to the
+  choice. Tests: `PastedTest`, `PhoneSetupPasteTest`.
 - **Playlist links never shown in Easy Mode** — they appear only in Settings; the diagnostics history
   records playlist names, never links.
 - **No phone needed afterwards** — the playlist is saved on the TV and refreshed by the TV.

@@ -1089,7 +1089,7 @@ private fun PhoneSetupSection(state: UiState, vm: AppViewModel, onDone: () -> Un
                 )
                 BasicText(
                     "1. Point the phone's camera at the code and open the page it finds.\n" +
-                        "2. Paste the playlist link, or sign in with your provider's server, user name and password, " +
+                        "2. Choose what your provider sent, a user name and password or a playlist link, fill it in " +
                         "and press Send to ${device.replaceFirstChar { it.uppercase() }}.",
                     style = TextStyle(color = FluxOnSurface, fontSize = 20.sp)
                 )

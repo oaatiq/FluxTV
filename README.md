@@ -933,19 +933,23 @@ the screen says to type only the TV's address and port, such as `192.168.1.20:87
 for the TV's four-digit code, which the screen shows beside the TV's name, and leads on to the same
 page as the QR code. The page
 names the TV and shows a four-digit TV code that the TV screen also shows, so it is clear which TV
-the link goes to. It has a **Playlist link** field, an optional **Name**, and **Send to TV**. The TV
-then checks the link and both screens say how it went; on the phone, a link that did not work comes
-back in the form to be corrected. **Sign in with them**, under the form, opens a second page for a
-provider's server address, user name and password, which the TV gets as the account's playlist link
-(see [Signing in to a provider](#signing-in-to-a-provider)).
+the link goes to. It then asks **What did your provider send you?**, as the TV does and with the
+TV's icons, as two cards of equal size: **A user name and password** (the key, *XTREAM*: live TV,
+films and series) and **A playlist link** (the chain link, *M3U*: live TV), each with what it looks
+like in a provider's message. A card opens its form, which names the way chosen beside its icon and
+has **Change** to go back: the server address, user name and password, which the TV gets as the
+account's playlist link (see [Signing in to a provider](#signing-in-to-a-provider)), or the
+**Playlist link**; each with an optional **Name**, and **Send to TV**. The TV then checks it and
+both screens say how it went; on the phone, what did not work comes back in its form to be
+corrected.
 
-On MotionTV ([Quick setup](#quick-setup-motiontv)) the page opens instead on one box, **What your
-provider sent you**, for the whole message as it came (an e-mail, WhatsApp or text): **Send to TV**
-sends the account's link when the message has one, a sign-in when it holds a server address, user
-name and password, or else the playlist link in it. A message that holds only part of a sign-in
-comes back as the sign-in form with what was found filled in (*Found the user name and password.
-Type the server address.*). The link form and the sign-in form are a tap away, and there is no name
-to choose (it can be given in Settings later).
+On MotionTV ([Quick setup](#quick-setup-motiontv)) a third card is under the two, **Not sure
+which? Paste their whole message**, for the message as it came (an e-mail, WhatsApp or text):
+**Send to TV** sends the account's link when the message has one, a sign-in when it holds a server
+address, user name and password, or else the playlist link in it. A message that holds only part of
+a sign-in comes back as the sign-in form with what was found filled in (*Found the user name and
+password. Type the server address.*). There is no name to choose there (it can be given in Settings
+later).
 
 The phone page is a setup session, not a service that is always on:
 

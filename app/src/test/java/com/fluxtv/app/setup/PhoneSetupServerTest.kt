@@ -47,9 +47,30 @@ class PhoneSetupServerTest {
     }
 
     @Test
-    fun theLinkPageLeadsToTheSignInPage() {
+    fun thePageAsksWhichTheProviderSentWithBothAsEquals() {
         val html = get("/${server.token}").use { it.body!!.string() }
-        assertTrue(html.contains("href=\"/${server.token}/signin\""))
+        assertTrue(html.contains("What did your provider send you?"))
+        val signIn = html.indexOf("<a class=\"choice\" href=\"/${server.token}/signin\">")
+        val link = html.indexOf("<a class=\"choice\" href=\"/${server.token}/link\">")
+        // As on the TV: the user name and password first, then the link.
+        assertTrue(signIn in 0 until link)
+        assertTrue(html.contains("<span class=\"tag\">XTREAM</span><span class=\"title\">A user name and password</span>"))
+        assertTrue(html.contains("<span class=\"tag\">M3U</span><span class=\"title\">A playlist link</span>"))
+        // Each with the TV's icon, and no form until one is chosen.
+        assertEquals(2, Regex("<span class=\"tile\"><svg").findAll(html).count())
+        assertFalse(html.contains("<form"))
+        // Pasting the whole message is MotionTV's.
+        assertFalse(html.contains("/${server.token}/paste"))
+        get("/${server.token}/paste").use { assertEquals(303, it.code) }
+    }
+
+    @Test
+    fun theLinkPageSaysItWasChosenAndLeadsBack() {
+        val html = get("/${server.token}/link").use { it.body!!.string() }
+        assertTrue(html.contains("<h2>A playlist link <span class=\"tag\">M3U</span></h2>"))
+        assertTrue(html.contains("<a href=\"/${server.token}\">Change</a>"))
+        assertTrue(html.contains("action=\"/${server.token}/send\""))
+        assertTrue(html.contains("name=\"link\""))
     }
 
     @Test
@@ -58,7 +79,8 @@ class PhoneSetupServerTest {
         assertTrue(html.contains("name=\"server\""))
         assertTrue(html.contains("name=\"username\""))
         assertTrue(html.contains("name=\"password\" type=\"password\""))
-        assertTrue(html.contains("href=\"/${server.token}\""))
+        assertTrue(html.contains("<h2>A user name and password <span class=\"tag\">XTREAM</span></h2>"))
+        assertTrue(html.contains("<a href=\"/${server.token}\">Change</a>"))
     }
 
     @Test

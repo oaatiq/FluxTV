@@ -1503,8 +1503,8 @@ class AppViewModel(
             status = { _state.value.addStatus },
             submit = { link, name -> startAdd(link, name, "url", fromPhone = true) },
             signInProblem = { server, username, password -> signInFormProblem(server, username, password) },
-            // MotionTV's phone page opens on one box for whatever the provider sent.
-            pasteFirst = BuildConfig.QUICK_SETUP,
+            // MotionTV's phone page also offers one box for whatever the provider sent.
+            offerPaste = BuildConfig.QUICK_SETUP,
             // Someone on the network trying codes: this session ends, and the TV says so.
             onTooManyCodes = { ended -> viewModelScope.launch { if (phoneServer === ended) endPhoneSetup() } }
         )
