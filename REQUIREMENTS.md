@@ -295,7 +295,8 @@ sections) is met in this implementation.
 - **Lenient reading** — numbers as text or as numbers, null and missing values, a byte order mark,
   categories as an object rather than a list (`XtreamClient`).
 - **Credentials** — `XtreamLogin.toString` leaves the password out, and failure reasons kept in the
-  history never quote the panel's answer.
+  history never quote the panel's answer. The history's "Preparing" lines hold the full stream
+  address, login included, on purpose (REQ-SEC).
 - **Tests** — `XtreamLoginTest`, `XtreamClientTest` (MockWebServer), `AccountsTest`,
   `PhoneSetupServerTest`, and `MockPanelTest` against `tools/mock_xtream_server.py` (README →
   Acceptance testing → *An Xtream account*).
@@ -840,9 +841,13 @@ sections) is met in this implementation.
   config needed for daily use.
 - **REQ-UPD-001..003** — DataStore + JSON cache survive updates; stable IDs absorb playlist changes.
   FluxTV now also updates itself: see *Automatic updates* above.
-- **REQ-SEC-001..005** — credentials never shown to the Viewer, nor written to the diagnostics
-  history; the phone setup page answers only during a setup session and only under its random code;
-  minimal permissions (INTERNET,
+- **REQ-SEC-001..005** — credentials never shown to the Viewer. The diagnostics history keeps them
+  in one place on purpose: each "Preparing" line holds the channel's full stream address, which
+  for a login is `/live/user/password/id.ts`. This lets the channel be tried from a PC without
+  anyone typing the login. Don't mask it. The history is under Settings (behind the optional PIN),
+  is not sent off the device, and does not copy those lines to logcat (`DiagnosticsStore`); every
+  other line leaves the credentials out. The phone setup page answers only during a setup
+  session and only under its random code; minimal permissions (INTERNET,
   ACCESS_NETWORK_STATE, WAKE_LOCK, RECEIVE_BOOT_COMPLETED, and SYSTEM_ALERT_WINDOW purely as the
   platform's exemption for opening itself when the TV turns on — never used to draw an overlay, and
   off until an administrator grants it; REQUEST_INSTALL_PACKAGES and
