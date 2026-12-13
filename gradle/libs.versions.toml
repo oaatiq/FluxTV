@@ -1,6 +1,10 @@
 [versions]
-agp = "8.7.2"
-kotlin = "2.0.21"
+# Android Gradle plugin 9 compiles Kotlin itself (no org.jetbrains.kotlin.android plugin) and brings
+# a newer R8, which Google Play's release dashboard asked for. It needs Gradle 9.6 or newer (the
+# wrapper) and Kotlin 2.2.10 or newer; the Compose and serialization compiler plugins below set the
+# Kotlin version used.
+agp = "9.5.3"
+kotlin = "2.2.21"
 coreKtx = "1.13.1"
 lifecycle = "2.8.6"
 activityCompose = "1.9.3"
@@ -61,6 +65,5 @@ robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

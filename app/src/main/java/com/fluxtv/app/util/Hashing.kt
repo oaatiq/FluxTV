@@ -21,7 +21,8 @@ private val sha1 = object : ThreadLocal<MessageDigest>() {
  * JVM that way, against tens of milliseconds with the table, and a TV's CPU is several times slower.
  */
 fun sha1Hex(input: String): String {
-    val bytes = sha1.get().digest(input.toByteArray(Charsets.UTF_8))
+    // Never null: initialValue makes the digest (Android's ThreadLocal.get is marked nullable).
+    val bytes = sha1.get()!!.digest(input.toByteArray(Charsets.UTF_8))
     val out = CharArray(bytes.size * 2)
     for (i in bytes.indices) {
         val v = bytes[i].toInt() and 0xff

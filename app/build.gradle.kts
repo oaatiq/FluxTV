@@ -1,6 +1,6 @@
 plugins {
+    // Kotlin is compiled by the Android plugin itself (built-in Kotlin, Android Gradle plugin 9).
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -220,11 +220,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += listOf("-opt-in=androidx.media3.common.util.UnstableApi")
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -237,10 +232,20 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        // Bytecode for Java 17, as compileOptions above (the default; said here to keep it so).
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        optIn.add("androidx.media3.common.util.UnstableApi")
+    }
+}
+
 androidComponents {
     // The Google Play edition's own package and target API level (a build type cannot set either).
     beforeVariants(selector().withBuildType("play")) { variant ->
-        variant.targetSdk = playTargetSdk
+        // Since Android Gradle plugin 9 an app's target API level is GeneratesApkBuilder's; the
+        // VariantBuilder one is hidden and hides it.
+        (variant as com.android.build.api.variant.GeneratesApkBuilder).targetSdk = playTargetSdk
     }
     onVariants(selector().withBuildType("play")) { variant ->
         variant.applicationId.set(playApplicationId + playApplicationIdSuffix)

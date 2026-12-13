@@ -25,3 +25,6 @@
 # as they always have. Shrinking and optimization, where the speed comes from, still run.
 -dontobfuscate
 -keepattributes SourceFile,LineNumberTable
+# Stack traces say "SourceFile:42", as they did before Android Gradle plugin 9, whose R8 otherwise
+# writes "r8-map-id-<64 hex digits>" there.
+-renamesourcefileattribute SourceFile
