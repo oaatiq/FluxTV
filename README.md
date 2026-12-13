@@ -928,7 +928,10 @@ playlist that is an account (signed in, or a `get.php` link) has them.
 
 **Use your phone** (on a phone or tablet, **Send it from another phone**) shows a QR code. While that
 screen is open, FluxTV answers on the home network at `http://<tv-address>:8790/<code>` (another port
-if 8790 is taken), and that address is what the QR code holds; the screen also shows it in text for a phone without a camera. The page
+if 8790 is taken), and that address is what the QR code holds. Without a camera, or from a computer,
+the screen says to type only the TV's address and port, such as `192.168.1.20:8790`: that page asks
+for the TV's four-digit code, which the screen shows beside the TV's name, and leads on to the same
+page as the QR code. The page
 names the TV and shows a four-digit TV code that the TV screen also shows, so it is clear which TV
 the link goes to. It has a **Playlist link** field, an optional **Name**, and **Send to TV**. The TV
 then checks the link and both screens say how it went; on the phone, a link that did not work comes
@@ -952,6 +955,9 @@ The phone page is a setup session, not a service that is always on:
   A new session has a new address.
 - Every address it answers starts with a random 12-character code that only the QR code carries, so
   a device on the network that has not scanned the TV's screen gets nothing.
+- The TV's address alone asks for the four-digit code on the TV's screen and shows nothing else.
+  Five wrong codes end the session (the TV then offers a new code), so no one on the network can
+  find the code by trying.
 - The link travels over the home network as plain HTTP, the way most IPTV playlists are fetched
   anyway. The page is not cached, and FluxTV logs playlist names, never links.
 

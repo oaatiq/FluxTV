@@ -35,6 +35,11 @@ import kotlin.concurrent.thread
  * so only a phone that scanned the TV's screen can send it anything, and a new session has a new one.
  * The phone gets plain HTML (no script), which every browser shows the same way.
  *
+ * Without a camera (or on a computer), the TV's address alone is typed, `192.168.1.20:8790`: that page
+ * asks for the four-digit [tvCode] the TV shows beside its name, and the right one leads on to the
+ * token's page. After [MAX_WRONG_CODES] wrong codes no code is taken any more, the right one neither,
+ * and [onTooManyCodes] ends the session, so that no one else on the network can find the code by trying.
+ *
  * A provider's account can be sent instead of a link: the server address, user name and password the
  * provider gave (see [XtreamLogin]), on a page of its own, which is easier to fill in on a phone than
  * a long link is to find. It goes to the TV as the account's playlist link.
@@ -55,11 +60,16 @@ class PhoneSetupServer(
     private val status: () -> AddStatus?,
     private val submit: (link: String, name: String) -> Boolean,
     private val signInProblem: (server: String, username: String, password: String) -> String,
-    private val pasteFirst: Boolean = false
+    private val pasteFirst: Boolean = false,
+    /** Called once, on a server thread, after the phone has been told: this session should end. */
+    private val onTooManyCodes: (PhoneSetupServer) -> Unit = {}
 ) {
     val token: String = randomToken()
 
-    /** Four digits shown on the TV and on the phone page, so the administrator can tell TVs apart. */
+    /**
+     * Four digits shown on the TV and on the phone page, so the administrator can tell TVs apart, and
+     * typed on the page at the TV's bare address to get in without the QR code.
+     */
     val tvCode: String = (SecureRandom().nextInt(9000) + 1000).toString()
 
     private var serverSocket: ServerSocket? = null
@@ -70,6 +80,10 @@ class PhoneSetupServer(
     @Volatile private var lastLink = ""
     @Volatile private var lastName = ""
     @Volatile private var lastSignIn: SignInForm? = null
+
+    // Wrong codes typed at the bare address in this session, counted for every phone together.
+    private val codeLock = Any()
+    private var wrongCodes = 0
 
     /** A sign-in as the phone sent it. */
     private class SignInForm(val server: String, val username: String, val password: String, val name: String)
@@ -128,17 +142,29 @@ class PhoneSetupServer(
 
     private class Request(val method: String, val path: String, val body: String)
 
-    private class Response(val code: Int, val html: String = "", val location: String? = null)
+    /** [endsSession]: once the phone has this answer, the session is over ([onTooManyCodes]). */
+    private class Response(
+        val code: Int,
+        val html: String = "",
+        val location: String? = null,
+        val endsSession: Boolean = false
+    )
 
     private fun handle(client: Socket) {
         try {
             client.soTimeout = READ_TIMEOUT_MS
             val input = client.getInputStream().buffered()
+            // A browser that tries https:// first, as some do with an address typed without http://, is
+            // turned away at once: it then goes on to http:// rather than wait out the read timeout.
+            input.mark(1)
+            if (input.read() == TLS_HANDSHAKE) return
+            input.reset()
             val response = when (val request = read(input)) {
                 null -> Response(400, page(null, "<p>The $device did not understand the phone's request.</p>"))
                 else -> route(request)
             }
             write(client.getOutputStream(), response)
+            if (response.endsSession) onTooManyCodes(this)
         } catch (_: Exception) {
             // A phone that went away mid-request, or a read timeout: nothing to answer.
         } finally {
@@ -188,8 +214,8 @@ class PhoneSetupServer(
 
     private fun route(request: Request): Response {
         val segments = request.path.trim('/').split('/')
-        // The address typed without its code is not one that stopped working: it is missing a part.
-        if (segments[0].isEmpty()) return Response(404, page(null, incomplete(), showTv = false))
+        // The TV's address alone, as typed from its screen: the way in is the code the TV shows.
+        if (segments[0].isEmpty()) return codeEntry(request)
         if (!sameToken(segments[0])) return Response(404, page(null, expired(), showTv = false))
         val home = "/$token"
         return when (segments.getOrNull(1).orEmpty()) {
@@ -200,6 +226,35 @@ class PhoneSetupServer(
             "link" -> if (pasteFirst) Response(200, page(null, form())) else Response(303, location = home)
             "status" -> statusPage()
             else -> Response(303, location = home)
+        }
+    }
+
+    /**
+     * The page at the TV's bare address: the four-digit [tvCode] leads on to the token's page. Only a
+     * code of four digits counts as a try; nothing of the session is shown before it is right, not
+     * even the TV's name, since anyone on the network can open this address.
+     */
+    private fun codeEntry(request: Request): Response {
+        val typed = if (request.method == "POST") {
+            val form = parseForm(request.body) ?: return Response(400, page(null, codeForm(), showTv = false))
+            // Arabic-Indic digits, as some phone keyboards type them, are the same digits.
+            form["code"].orEmpty().filter { it.isDigit() }.map { it.digitToInt() }.joinToString("")
+        } else {
+            null
+        }
+        fun codePage(status: String?) = Response(200, page(status, codeForm(), showTv = false))
+        synchronized(codeLock) {
+            if (wrongCodes >= MAX_WRONG_CODES) return Response(200, page(null, tooManyCodes(), showTv = false))
+            if (typed == null) return codePage(null)
+            if (typed.length != tvCode.length) {
+                return codePage(box("Type the four digits", "The code is the four digits the $device shows beside its name.", "bad"))
+            }
+            if (MessageDigest.isEqual(typed.toByteArray(), tvCode.toByteArray())) return Response(303, location = "/$token")
+            wrongCodes++
+            val left = MAX_WRONG_CODES - wrongCodes
+            if (left == 0) return Response(200, page(null, tooManyCodes(), showTv = false), endsSession = true)
+            val tries = if (left == 1) "1 try left." else "$left tries left."
+            return codePage(box("That is not the code", "Check the four digits the $device shows now and type them again. $tries", "bad"))
         }
     }
 
@@ -417,27 +472,32 @@ class PhoneSetupServer(
         <p class="switch">Got a playlist link instead? <a href="/$token">Paste the link</a></p>
     """.trimIndent()
 
-    /**
-     * The TV's address with nothing after it, as someone typing it from the screen may stop: the page
-     * is under the code that follows the slash. Nothing of the session is shown, not even the TV's
-     * name, since anyone on the network can open this address.
-     */
-    private fun incomplete() = box(
-        "This address is not complete",
-        "Scan the square code on the $device's screen with your phone's camera. Or type the whole address the " +
-            "$device shows, with the letters and numbers after the last slash (/).",
-        style = ""
+    private fun codeForm(): String = """
+        <form method="post" action="/" accept-charset="utf-8">
+        <label for="code">Code on the ${device.replaceFirstChar { it.uppercase() }}</label>
+        <input id="code" name="code" inputmode="numeric" autocomplete="off" autocorrect="off" spellcheck="false" required autofocus>
+        <p class="hint">The four digits the $device shows beside its name, after the word “code”.</p>
+        <button type="submit">Continue</button>
+        </form>
+        <p class="switch">With a phone, you can scan the square code on the $device's screen instead: then there is nothing to type.</p>
+    """.trimIndent()
+
+    private fun tooManyCodes() = box(
+        "Too many wrong codes",
+        "For safety, the $device has stopped phone setup. Start it again on the $device " +
+            "(<strong>Show a new code</strong>, or <strong>Start again</strong> in Settings), then type the new code it shows.",
+        style = "bad"
     )
 
     private fun expired() = "<div class=\"status bad\"><h2>This link no longer works</h2>" +
-        if (pasteFirst) {
+        (if (pasteFirst) {
             "<p>Phone setup ends when the $device leaves its screen, and after 15 minutes. Scan the code the $device " +
                 "shows now. If it shows none, choose <strong>Show a new code</strong> there, or " +
                 "<strong>${if (device == "TV") "Use your phone" else "Send it from another phone"}</strong> in Settings → Playlists.</p></div>"
         } else {
             "<p>Phone setup ends when the $device leaves its screen. On the $device, choose " +
                 "<strong>${if (device == "TV") "Use your phone" else "Send it from another phone"}</strong> again and scan the new code.</p></div>"
-        }
+        }) + "<p class=\"switch\">No camera? <a href=\"/\">Type the four-digit code the $device shows</a></p>"
 
     private fun failed(message: String) =
         box("Not added", "${esc(message)} Nothing on the $device was changed.", style = "bad")
@@ -463,6 +523,12 @@ class PhoneSetupServer(
          */
         const val MAX_BODY_BYTES = 64 * 1024
         const val MAX_NAME_LENGTH = 60
+
+        /** About one chance in 1,800 for someone trying codes, before the session ends. */
+        const val MAX_WRONG_CODES = 5
+
+        /** The first byte of a TLS handshake: a browser trying https:// on this http:// port. */
+        const val TLS_HANDSHAKE = 0x16
 
         const val ANOTHER = "<p><a href=\"./\">Add another playlist</a></p>"
 

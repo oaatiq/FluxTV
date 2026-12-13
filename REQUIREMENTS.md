@@ -183,11 +183,18 @@ sections) is met in this implementation.
   gets a new one. On MotionTV, before the first playlist (no PIN yet), the quick setup's TV screen
   and a phone's *Send it from another phone* screen open the same session.
 - **A wrong address said as such** — an address with another code (an old QR code, a session that
-  ended) answers *This link no longer works*, with how to get a new code. The TV's address typed
-  without its code (`http://<TV>:8790`, or just `/`) answers *This address is not complete* instead:
-  scan the square code, or type the whole address the TV shows, with the letters and numbers after
-  the last slash (`PhoneSetupServer.incomplete`). Neither page shows the code, the TV's name or its
-  four-digit TV code. Tests: `PhoneSetupServerTest`.
+  ended) answers *This link no longer works*, with how to get a new code, and a link to the TV's
+  bare address for typing its code. Tests: `PhoneSetupServerTest`.
+- **The TV's address alone, for a phone without a camera or a computer** — the screen shows only the
+  TV's address and port (`192.168.1.20:8790`, `PhoneSetup.typedAddress`), and the QR code keeps the
+  full address. That page (`/`, `PhoneSetupServer.codeEntry`) asks for the four-digit TV code the
+  screen shows beside the TV's name; the right one leads on to `/<code>`. Spaces and Arabic-Indic
+  digits are read as the code; anything but four digits is not a try. After five wrong codes (for
+  every phone together) no code is taken, the right one neither, and the session ends
+  (`onTooManyCodes` → `AppViewModel.endPhoneSetup`), so the TV offers a new code. Neither this page
+  nor *This link no longer works* shows the 12-character code, the TV's name or its TV code. A
+  browser that tries `https://` first on the typed address has its connection closed at once, so it
+  goes on to `http://`. Tests: `PhoneSetupServerTest`.
 - **Paste the whole message (MotionTV)** — with `pasteFirst` (`BuildConfig.QUICK_SETUP`) the page
   opens on one box, *What your provider sent you*, posted to `/<code>/paste` and read by
   `setup/Pasted.kt` (`Pasted.read`): the first account link as written, else a complete sign-in

@@ -10,13 +10,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** The phone page's sign-in: what a phone sends, and what the TV is given. */
 class PhoneSetupServerTest {
 
     private val sent = CopyOnWriteArrayList<Pair<String, String>>()
     @Volatile private var status: AddStatus? = null
+    private val ended = CountDownLatch(1)
 
     private val server = PhoneSetupServer(
         tvName = "Living room TV",
@@ -26,7 +30,8 @@ class PhoneSetupServerTest {
             status = AddStatus.Checking
             true
         },
-        signInProblem = { _, _, _ -> "Enter the user name and password your provider gave you." }
+        signInProblem = { _, _, _ -> "Enter the user name and password your provider gave you." },
+        onTooManyCodes = { ended.countDown() }
     )
     private val http = OkHttpClient.Builder().followRedirects(false).build()
     private var port = 0
@@ -99,17 +104,18 @@ class PhoneSetupServerTest {
     fun aWrongCodeSaysTheLinkNoLongerWorks() {
         val html = get("/abcdefabcdef").use { it.body!!.string() }
         assertTrue(html.contains("This link no longer works"))
+        assertTrue(html.contains("href=\"/\""))
         assertFalse(html.contains(server.token))
     }
 
     @Test
-    fun theBareAddressSaysWhatIsMissingAndGivesNothingAway() {
+    fun theBareAddressAsksForTheTvsCodeAndGivesNothingAway() {
         for (path in listOf("", "/", "//")) {
             get(path).use { response ->
-                assertEquals(404, response.code)
+                assertEquals(200, response.code)
                 val html = response.body!!.string()
-                assertTrue(html.contains("This address is not complete"))
-                assertTrue(html.contains("after the last slash"))
+                assertTrue(html.contains("action=\"/\""))
+                assertTrue(html.contains("name=\"code\" inputmode=\"numeric\""))
                 assertFalse(html.contains("no longer works"))
                 assertFalse(html.contains(server.token))
                 // No TV name or TV code either (its four digits alone could turn up in the page's colours).
@@ -118,6 +124,76 @@ class PhoneSetupServerTest {
             }
         }
         assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun theTvsCodeLeadsOnToThePage() {
+        code(server.tvCode).use { response ->
+            assertEquals(303, response.code)
+            assertEquals("/${server.token}", response.header("Location"))
+        }
+        // Spaces, and the Arabic-Indic digits some phone keyboards type, are the same code.
+        code(" ${server.tvCode.substring(0, 2)} ${server.tvCode.substring(2)} ").use {
+            assertEquals("/${server.token}", it.header("Location"))
+        }
+        code(server.tvCode.map { '\u0660' + it.digitToInt() }.joinToString("")).use {
+            assertEquals("/${server.token}", it.header("Location"))
+        }
+    }
+
+    @Test
+    fun aWrongCodeIsRefusedAndSaysHowManyTriesAreLeft() {
+        code(wrongCodes(1).single()).use { response ->
+            assertEquals(200, response.code)
+            val html = response.body!!.string()
+            assertTrue(html.contains("That is not the code"))
+            assertTrue(html.contains("4 tries left."))
+            assertTrue(html.contains("name=\"code\""))
+            assertFalse(html.contains(server.token))
+        }
+        // Not four digits is not a try.
+        code("12").use { assertTrue(it.body!!.string().contains("Type the four digits")) }
+        code("").use { assertTrue(it.body!!.string().contains("Type the four digits")) }
+        code(wrongCodes(2).last()).use { assertTrue(it.body!!.string().contains("3 tries left.")) }
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun fiveWrongCodesEndTheSessionAndTheRightOneNoLongerWorks() {
+        val wrong = wrongCodes(5)
+        wrong.dropLast(1).forEach { code(it).close() }
+        assertEquals(1L, ended.count)
+        code(wrong.last()).use { assertTrue(it.body!!.string().contains("Too many wrong codes")) }
+        assertTrue(ended.await(5, TimeUnit.SECONDS))
+        code(server.tvCode).use { response ->
+            assertEquals(200, response.code)
+            val html = response.body!!.string()
+            assertTrue(html.contains("Too many wrong codes"))
+            assertFalse(html.contains(server.token))
+        }
+        get("/").use { assertTrue(it.body!!.string().contains("Too many wrong codes")) }
+        // The QR code's address is not a code typed: it still answers until the session ends.
+        get("/${server.token}").use { assertEquals(200, it.code) }
+    }
+
+    @Test
+    fun aBrowserTryingHttpsFirstIsTurnedAwayAtOnce() {
+        Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 3_000
+            // The start of a TLS ClientHello: a handshake record, TLS 1.0 record version.
+            socket.getOutputStream().apply { write(byteArrayOf(0x16, 0x03, 0x01, 0x00, 0x05)); flush() }
+            assertEquals(-1, socket.getInputStream().read())
+        }
+        get("/").use { assertEquals(200, it.code) }
+    }
+
+    /** Four-digit codes that are not the TV's. */
+    private fun wrongCodes(count: Int): List<String> =
+        (1000..9999).map { it.toString() }.filter { it != server.tvCode }.take(count)
+
+    private fun code(code: String): Response {
+        val form = FormBody.Builder().add("code", code).build()
+        return http.newCall(Request.Builder().url("http://127.0.0.1:$port/").post(form).build()).execute()
     }
 
     private fun get(path: String): Response =

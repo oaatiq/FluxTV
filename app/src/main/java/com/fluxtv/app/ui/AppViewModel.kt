@@ -130,11 +130,14 @@ private class GuideRequest(val sources: List<String>, val playlistId: String?, v
 
 /**
  * The phone setup session, while Settings shows its QR code. [address] is what the code holds: null
- * while it starts, and when the TV has no network address or no port. [ended]: the session is over
- * (time ran out, or FluxTV left the screen) and the phone page no longer answers.
+ * while it starts, and when the TV has no network address or no port. [typedAddress] is what the
+ * screen says to type without a camera: the TV's address and port alone (`192.168.1.20:8790`), whose
+ * page asks for [tvCode]. [ended]: the session is over (time ran out, FluxTV left the screen, or too
+ * many wrong codes were typed) and the phone page no longer answers.
  */
 data class PhoneSetup(
     val address: String? = null,
+    val typedAddress: String? = null,
     val tvName: String,
     val tvCode: String,
     val starting: Boolean = true,
@@ -1501,7 +1504,9 @@ class AppViewModel(
             submit = { link, name -> startAdd(link, name, "url", fromPhone = true) },
             signInProblem = { server, username, password -> signInFormProblem(server, username, password) },
             // MotionTV's phone page opens on one box for whatever the provider sent.
-            pasteFirst = BuildConfig.QUICK_SETUP
+            pasteFirst = BuildConfig.QUICK_SETUP,
+            // Someone on the network trying codes: this session ends, and the TV says so.
+            onTooManyCodes = { ended -> viewModelScope.launch { if (phoneServer === ended) endPhoneSetup() } }
         )
         phoneServer = server
         _state.update {
@@ -1511,12 +1516,15 @@ class AppViewModel(
             )
         }
         phoneSessionJob = viewModelScope.launch {
-            val address = withContext(Dispatchers.IO) {
+            val typed = withContext(Dispatchers.IO) {
                 val host = localNetworkAddress(app)
                 val port = if (host != null) server.start() else null
-                if (host != null && port != null) "http://$host:$port/${server.token}" else null
+                if (host != null && port != null) "$host:$port" else null
             }
-            _state.update { it.copy(phoneSetup = it.phoneSetup?.copy(address = address, starting = false)) }
+            val address = typed?.let { "http://$it/${server.token}" }
+            _state.update {
+                it.copy(phoneSetup = it.phoneSetup?.copy(address = address, typedAddress = typed, starting = false))
+            }
             if (address == null) {
                 server.stop()
                 phoneServer = null

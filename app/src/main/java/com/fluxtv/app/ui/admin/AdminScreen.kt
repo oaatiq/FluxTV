@@ -1103,8 +1103,11 @@ private fun PhoneSetupSection(state: UiState, vm: AppViewModel, onDone: () -> Un
         }
         AddStatusCard(state, vm)
         FluxButton("Done", focusRequester = done) { onDone() }
-        if (address != null) {
-            BasicText("No camera? Type this address in the phone's browser: $address", style = TextStyle(color = FluxMuted, fontSize = 15.sp))
+        if (setup != null && address != null && setup.typedAddress != null) {
+            BasicText(
+                "No camera? Type ${setup.typedAddress} in the phone's browser, then the code ${setup.tvCode}.",
+                style = TextStyle(color = FluxMuted, fontSize = 15.sp)
+            )
         }
     }
 

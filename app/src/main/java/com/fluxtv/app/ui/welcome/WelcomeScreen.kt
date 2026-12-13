@@ -363,9 +363,9 @@ private fun TvStart(state: UiState, vm: AppViewModel, onRemote: () -> Unit) {
         Row(Modifier.widthIn(max = 860.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
             Column(Modifier.width(QR_SIZE), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PhoneCode(setup, Modifier.size(QR_SIZE))
-                if (address != null) {
+                if (setup != null && address != null && setup.typedAddress != null) {
                     BasicText(
-                        "No camera? Open $address in the phone's browser.",
+                        "No camera? Open ${setup.typedAddress} in the phone's browser, then type the code ${setup.tvCode}.",
                         style = TextStyle(color = FluxMuted, fontSize = 14.sp)
                     )
                 }
@@ -719,7 +719,10 @@ private fun TouchPhonePage(state: UiState, onBack: () -> Unit, onNewCode: () -> 
                     style = TextStyle(color = FluxMuted, fontSize = 15.sp)
                 )
                 if (state.addStatus is AddStatus.Failed) Failure(state) else Waiting("Waiting for the other phone…")
-                BasicText("No camera? Open $address in its browser.", style = TextStyle(color = FluxMuted, fontSize = 14.sp))
+                BasicText(
+                    "No camera? Open ${setup.typedAddress} in its browser, then type the code ${setup.tvCode}.",
+                    style = TextStyle(color = FluxMuted, fontSize = 14.sp)
+                )
             }
         }
     }
