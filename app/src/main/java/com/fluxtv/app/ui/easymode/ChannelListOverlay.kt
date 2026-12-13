@@ -260,7 +260,12 @@ fun ChannelListOverlay(
         LazyListState(firstVisibleItemIndex = channels.indexOfFirst { it.stableId == focusChannelId }.coerceAtLeast(0))
     }
     val categoryFocus = remember { FocusRequester() }
-    val channelFocus = remember { FocusRequester() }
+    // Each channel row's own focus target, while the row is laid out, so the focus can go back to
+    // any of them; and the channel last in focus in the list shown, where ▶ from the categories
+    // brings it back. Neither is state: read when the focus moves in, not as the rows are drawn.
+    val rowFocus = remember { HashMap<String, FocusRequester>() }
+    val place = remember { ListPlace() }
+    val listKey = if (shownKey == SEARCH_KEY) "$SEARCH_KEY\u0000${found?.query}" else shownKey
     // The rail's buttons: Settings, then Playlists when the Viewer may choose one, then Movies and
     // Series for an account with a provider.
     val moviesPainter = painterResource(R.drawable.ic_movies)
@@ -297,15 +302,22 @@ fun ChannelListOverlay(
                     runCatching { categoryFocus.requestFocus() }
                 }
             }
+            // Back on the channel last in focus in this list, else the one playing, else the first,
+            // its row brought into view first: the focus asked of a row scrolled away found none,
+            // and stayed in the categories while the keys worked the channels.
             BrowsePane.CHANNELS -> if (channels.isNotEmpty()) {
+                val back = place.id?.takeIf { id -> place.list == listKey && channels.any { it.stableId == id } }
+                val index = channels.indexOfFirst { it.stableId == (back ?: focusChannelId) }.coerceAtLeast(0)
+                if (channelState.layoutInfo.visibleItemsInfo.none { it.index == index }) channelState.scrollToItem(index)
                 delay(60)
-                runCatching { channelFocus.requestFocus() }
+                runCatching { rowFocus[channels[index].stableId]?.requestFocus() }
             }
         }
     }
 
     // The channel in focus, for More: read only inside it, so ▲ ▼ redraw More and not the whole list.
     val focusedChannel = remember { mutableStateOf<Channel?>(null) }
+    val focusManager = LocalFocusManager.current
     // The press of ◀ that closed More: held on, it does not run on into the categories.
     var moreClosedBy by remember { mutableStateOf(-1L) }
     val showMore = moreOpen && moreGuide != null && pane == BrowsePane.CHANNELS && channels.isNotEmpty()
@@ -505,6 +517,11 @@ fun ChannelListOverlay(
                             }
                             val name = names.getOrElse(index) { channel.name }
                             val shown = remember(name, shower) { shower.show(name) }
+                            val rowRequester = remember { FocusRequester() }
+                            DisposableEffect(channel.stableId, rowRequester) {
+                                rowFocus[channel.stableId] = rowRequester
+                                onDispose { if (rowFocus[channel.stableId] === rowRequester) rowFocus.remove(channel.stableId) }
+                            }
                             ChannelRow(
                                 number = channel.number,
                                 name = shown.text,
@@ -512,10 +529,33 @@ fun ChannelListOverlay(
                                 logoUrl = channel.logoUrl,
                                 isCurrent = channel.stableId == currentId,
                                 isFavorite = channel.stableId in favorites,
-                                modifier = (if (channel.stableId == focusChannelId) Modifier.focusRequester(channelFocus) else Modifier)
-                                    .onFocusChanged { if (it.isFocused) focusedChannel.value = channel },
+                                modifier = Modifier
+                                    .focusRequester(rowRequester)
+                                    .onFocusChanged {
+                                        if (it.isFocused) {
+                                            focusedChannel.value = channel
+                                            place.list = listKey
+                                            place.id = channel.stableId
+                                        }
+                                    },
                                 onClick = { onSelect(channel) },
-                                onLongClick = { onToggleFavorite(channel) },
+                                onLongClick = {
+                                    // Hold OK in Favorites takes the channel out of the list: the focus
+                                    // goes first to the one that takes its place (the one before, for the
+                                    // last), or with none left to Favorites in the categories. Left on the
+                                    // row as it went, it fell to Settings, where the next OK opened it.
+                                    val leaving = shownKey == BROWSE_FAVORITES && channel.stableId in favorites &&
+                                        focusedChannel.value?.stableId == channel.stableId
+                                    if (leaving) {
+                                        val moved = when {
+                                            index < channels.lastIndex -> focusManager.moveFocus(FocusDirection.Down)
+                                            index > 0 -> focusManager.moveFocus(FocusDirection.Up)
+                                            else -> false
+                                        }
+                                        if (!moved) onPaneChange(BrowsePane.CATEGORIES)
+                                    }
+                                    onToggleFavorite(channel)
+                                },
                                 numberWidth = 58.dp * textScale,
                                 programme = programme?.title,
                                 // With the guide's programmes in the list (Preferences), the TV's rows
@@ -573,6 +613,12 @@ fun ChannelListOverlay(
             )
         }
     }
+}
+
+/** The channel last in focus ([id]) and the list it was in ([list]: a category, or a search). */
+private class ListPlace {
+    var list: String? = null
+    var id: String? = null
 }
 
 /** More, for the channel [channel] holds: read here, so a move of the focus redraws only More. */
