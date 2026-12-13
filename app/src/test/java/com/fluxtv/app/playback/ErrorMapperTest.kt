@@ -86,6 +86,106 @@ class ErrorMapperTest {
     }
 
     @Test
+    fun aChannelTheProviderDoesNotHaveIsSaidAsGone() {
+        for ((status, message) in listOf(404 to "Not Found", 410 to "Gone")) {
+            val mapped = ErrorMapper.map(refusal(status, message), hasNetwork = true)
+            assertEquals("$status", PlaybackProblem.GONE, mapped.problem)
+            assertTrue(mapped.problem.notOn)
+            assertEquals(ErrorKind.SOURCE, mapped.kind)
+            assertTrue(mapped.answered)
+        }
+    }
+
+    /**
+     * Any other status says the channel is not on: the provider answered, and not with a refusal or
+     * a missing channel. On 2026-12-13 a channel whose source was down got 409 Conflict (MiTV), and
+     * 503 from the PC; a provider that sends 409 for "already in use" would be said wrongly, and
+     * one such answer would show it.
+     */
+    @Test
+    fun anyOtherStatusSaysTheChannelIsNotOn() {
+        for ((status, message) in listOf(
+            409 to "Conflict",
+            500 to "Internal Server Error",
+            502 to "Bad Gateway",
+            503 to "Service Unavailable",
+            504 to "Gateway Timeout",
+            520 to null
+        )) {
+            val mapped = ErrorMapper.map(refusal(status, message), hasNetwork = true)
+            assertEquals("$status", PlaybackProblem.UNAVAILABLE, mapped.problem)
+            assertTrue(mapped.problem.notOn)
+            assertEquals(ErrorKind.SOURCE, mapped.kind)
+            assertEquals(ErrorMapper.CHANNEL_UNAVAILABLE, mapped.userMessage)
+            assertTrue(mapped.recoverable)
+            assertTrue(mapped.answered)
+            // An answer proves the network, whatever Android says.
+            assertEquals(PlaybackProblem.UNAVAILABLE, ErrorMapper.map(refusal(status, message), hasNetwork = false).problem)
+        }
+        assertEquals("ERROR_CODE_IO_BAD_HTTP_STATUS: HTTP 409 Conflict", ErrorMapper.map(refusal(409, "Conflict"), true).technical)
+        assertEquals("ERROR_CODE_IO_BAD_HTTP_STATUS: HTTP 520", ErrorMapper.map(refusal(520, null), true).technical)
+    }
+
+    @Test
+    fun aProtectedChannelOrAFormatThisDeviceCannotDecodeIsNotTriedAgain() {
+        for (code in listOf(
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
+        )) {
+            val mapped = map(code)
+            assertEquals(mapped.technical, PlaybackProblem.CANNOT_PLAY, mapped.problem)
+            assertEquals(ErrorKind.DECODER, mapped.kind)
+            assertFalse(mapped.recoverable)
+            assertFalse(mapped.keepTrying)
+        }
+        val drm = allCodes.filter { it / 1000 == 6 }
+        assertTrue("Media3 has DRM codes", drm.size >= 9)
+        for (code in drm) {
+            val mapped = map(code)
+            assertEquals(mapped.technical, PlaybackProblem.CANNOT_PLAY, mapped.problem)
+            assertEquals(ErrorKind.DRM, mapped.kind)
+            assertFalse(mapped.recoverable)
+            assertFalse(mapped.keepTrying)
+            assertFalse(mapped.problem.healing)
+        }
+    }
+
+    @Test
+    fun theProvidersAnswerIsFoundDeeperInTheCauses() {
+        val http = HttpDataSource.InvalidResponseCodeException(
+            403, "Forbidden", null, emptyMap(), none<DataSpec>(), "Max connections reached".toByteArray()
+        )
+        val error = PlaybackException(
+            "Source error",
+            RuntimeException("outer", java.io.IOException("inner", http)),
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+        )
+        assertEquals(403, ErrorMapper.httpStatus(error))
+        assertEquals(PlaybackProblem.REFUSED, ErrorMapper.map(error, hasNetwork = true).problem)
+        assertTrue(ErrorMapper.limitReported(error))
+        assertEquals("ERROR_CODE_IO_BAD_HTTP_STATUS: HTTP 403 Forbidden", ErrorMapper.technicalText(error))
+
+        // A bad status with no answer to read: said as not on, not as a refusal it cannot show.
+        val noAnswer = PlaybackException("Source error", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        assertEquals(null, ErrorMapper.httpStatus(noAnswer))
+        assertEquals(PlaybackProblem.UNAVAILABLE, ErrorMapper.map(noAnswer, hasNetwork = true).problem)
+    }
+
+    @Test
+    fun causesThatLoopAreReadOnce() {
+        val a = RuntimeException("a")
+        val b = RuntimeException("b")
+        a.initCause(b)
+        b.initCause(a)
+        val error = PlaybackException("Source error", a, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+        val mapped = ErrorMapper.map(error, hasNetwork = true)
+        assertEquals(PlaybackProblem.CONNECTION, mapped.problem)
+        assertEquals("ERROR_CODE_IO_UNSPECIFIED: RuntimeException: a", mapped.technical)
+        assertEquals(null, ErrorMapper.httpStatus(error))
+        assertFalse(ErrorMapper.limitReported(error))
+    }
+
+    @Test
     fun aDecoderThatFailedIsSaidAsTheSoundsOrThePictures() {
         fun renderer(mime: String, code: Int) = ErrorMapper.map(
             ExoPlaybackException.createForRenderer(
