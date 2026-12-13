@@ -29,6 +29,7 @@ import com.fluxtv.app.ui.EasyOverlay
 import com.fluxtv.app.ui.easymode.TvTextEntry
 import com.fluxtv.app.ui.easymode.notOnWayOut
 import com.fluxtv.app.ui.FluxApp
+import com.fluxtv.app.ui.HeldZapPace
 import com.fluxtv.app.ui.components.HeldArrowGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -360,24 +361,22 @@ class MainActivity : ComponentActivity() {
     private val heldArrows = HeldArrowGate()
     private val arrowStepDrawn = Choreographer.FrameCallback { heldArrows.drawn() }
 
-    private var holdStartedAt = 0L
-    private var lastHoldStepAt = 0L
+    private val heldPace = HeldZapPace()
 
-    // Tap = one channel. Holding past 2s keeps stepping one channel every 0.5s. Some remotes report
-    // downTime == eventTime on every repeat, so the hold is timed here.
+    // Tap = one channel. Held past 2 s it steps on, two channels a second, then five from 4 s and ten
+    // from 6 s (HeldZapPace). Some remotes report downTime == eventTime on every repeat, so the hold
+    // is timed here.
     private fun zap(event: KeyEvent, upward: Boolean) {
         if (event.action != KeyEvent.ACTION_DOWN) return
         val now = SystemClock.elapsedRealtime()
         if (event.repeatCount == 0) {
-            holdStartedAt = now
-            lastHoldStepAt = now
+            heldPace.pressed(now)
             if (upward) viewModel.channelUp() else viewModel.channelDown()
             return
         }
-        if (now - holdStartedAt < 2000L || now - lastHoldStepAt < 500L) return
-        lastHoldStepAt = now
+        if (!heldPace.repeat(now)) return
         // Shown as it goes; the channel the hold stops on is the one tuned.
-        viewModel.channelStepHeld(upward)
+        viewModel.channelStepHeld(upward, fast = heldPace.fast(now))
     }
 
     private fun handleRemoteKey(event: KeyEvent): Boolean {

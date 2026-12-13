@@ -145,11 +145,13 @@ fun ClockText(modifier: Modifier = Modifier) {
  * now and next when the programme guide has it, and a thin bar under Now for how much of it has gone.
  * The name is the largest line, on two lines rather than cut, without the provider's label its
  * category says ("|MA|" under "ARAB| MOROCCO"); the number beside it is a little smaller.
+ * [brief]: a held key going too fast to read what is on: number, logo and name only, and no looking
+ * up the guide at each step.
  */
 @Composable
-fun ChannelInfoBanner(channel: Channel, guide: Guide) {
+fun ChannelInfoBanner(channel: Channel, guide: Guide, brief: Boolean = false) {
     val now = rememberMinuteClock()
-    val nowNext = remember(guide, channel, now) { guide.nowAndNext(channel, now) }
+    val nowNext = remember(guide, channel, now, brief) { if (brief) null else guide.nowAndNext(channel, now) }
     val timeFormat = rememberTimeFormat()
     val logoUrl = channel.logoUrl
     val group = channel.group

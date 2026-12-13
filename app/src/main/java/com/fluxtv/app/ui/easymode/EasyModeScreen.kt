@@ -97,7 +97,7 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
         val connection = state.playback.connectionNotice()
             ?.takeUnless { watching && (showRecovery || notice is StreamNotice.Retrying) }
 
-        if (showBanner) ChannelInfoBanner(channel, guide)
+        if (showBanner) ChannelInfoBanner(channel, guide, brief = state.briefBanner)
         // The channel list says it in its own header, the top right being under its panel.
         val cornerConnection = connection.takeIf { state.overlay != EasyOverlay.CHANNEL_LIST }
         if (showBanner || cornerConnection != null) TopRightOverlay(clock = showBanner, connection = cornerConnection)

@@ -166,6 +166,11 @@ data class UiState(
     val previousChannelId: String? = null,
     val playback: PlaybackStatus = PlaybackStatus(),
     val showInfoBanner: Boolean = false,
+    /**
+     * The banner is of a key held down that steps faster than Now and Next can be read: it shows the
+     * channel's number, logo and name only, and the channel the hold stops on comes with them again.
+     */
+    val briefBanner: Boolean = false,
     val numberEntry: String = "",
     val transientMessage: String? = null,
     val browsePane: BrowsePane = BrowsePane.CHANNELS,
@@ -758,8 +763,8 @@ class AppViewModel(
      * longer than a channel's name. Whether it has them is asked when it would go, not when it comes:
      * just after start-up the saved guide can arrive while the first banner is on screen.
      */
-    private fun showBanner(channel: Channel) {
-        _state.update { it.copy(showInfoBanner = true) }
+    private fun showBanner(channel: Channel, brief: Boolean = false) {
+        _state.update { it.copy(showInfoBanner = true, briefBanner = brief) }
         bannerJob?.cancel()
         bannerJob = viewModelScope.launch {
             delay(BANNER_MS)
@@ -848,8 +853,11 @@ class AppViewModel(
     fun channelUp() = step(1, held = false)
     fun channelDown() = step(-1, held = false)
 
-    /** CH+ or CH− held down: a step every half second, of which only the last is tuned ([step]). */
-    fun channelStepHeld(upward: Boolean) = step(if (upward) 1 else -1, held = true)
+    /**
+     * CH+ or CH− held down: a step, at the pace the hold has reached (HeldZapPace), of which only the
+     * last is tuned ([step]). [fast]: too fast to read what is on, which the banner leaves out.
+     */
+    fun channelStepHeld(upward: Boolean, fast: Boolean = false) = step(if (upward) 1 else -1, held = true, brief = fast)
 
     /**
      * The remote's last-channel key, and in FluxTV ◀ on the picture: back to the channel watched before, and
@@ -870,7 +878,7 @@ class AppViewModel(
      * Each tune opens a connection to the provider, and an account that allows one at a time could
      * be refused while the provider is still closing the last; five presses to go five on opened five.
      */
-    private fun step(direction: Int, held: Boolean) {
+    private fun step(direction: Int, held: Boolean, brief: Boolean = false) {
         val channel = stepFrom(_state.value.lineup, currentChannelId, direction) ?: return
         if (!stepRun.step(SystemClock.elapsedRealtime(), held)) {
             tuneTo(channel)
@@ -889,7 +897,7 @@ class AppViewModel(
                 transientMessage = null
             )
         }
-        showBanner(channel)
+        showBanner(channel, brief)
         runTuneJob?.cancel()
         // Off screen or in Settings when the run ends, the channel is tuned on the way back. Movies or
         // Series opened meanwhile cancels it, so that it does not open a second connection to the
