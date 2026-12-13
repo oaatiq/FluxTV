@@ -94,6 +94,7 @@ import com.fluxtv.app.openSelfStartPermission
 import com.fluxtv.app.ui.AccountCheck
 import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.UiState
+import com.fluxtv.app.ui.channelsText
 import com.fluxtv.app.ui.components.ButtonRow
 import com.fluxtv.app.ui.components.ChannelRow
 import com.fluxtv.app.ui.components.FluxButton
@@ -323,7 +324,7 @@ private fun AdminMenu(
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         SectionTitle("${AppName} Settings")
         BasicText(
-            (state.settings.activePlaylist?.let { "“${it.name}” • " } ?: "") + "${state.channels.size} channels" +
+            (state.settings.activePlaylist?.let { "“${it.name}” • " } ?: "") + channelsText(state.channels.size) +
                 if (state.lastUpdatedMs > 0) " • updated ${saidTime(state.lastUpdatedMs)}" else "",
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -581,7 +582,7 @@ private fun PlaylistSection(state: UiState, vm: AppViewModel, id: String, onGone
     ) {
         SectionTitle(playlist.name)
         BasicText(
-            if (inUse) "In use: TV shows this playlist's ${state.channels.size} channels."
+            if (inUse) "In use: TV shows this playlist's ${channelsText(state.channels.size)}."
             else "Saved. Not in use: TV shows “${state.settings.activePlaylist?.name ?: "—"}”.",
             style = TextStyle(color = FluxOnSurface, fontSize = 20.sp)
         )
@@ -752,7 +753,7 @@ private fun GuideStatus(vm: AppViewModel, playlist: SavedPlaylist, inUse: Boolea
         guide.updatedAtMs > 0 && guide.playlistId == playlist.id && guide.channelCount == 0 ->
             "The programme guide has none of this playlist's channels."
         guide.updatedAtMs > 0 && guide.playlistId == playlist.id ->
-            "Programme guide: Now and Next for ${guide.channelCount} channels, updated ${saidTime(guide.updatedAtMs)}" +
+            "Programme guide: Now and Next for ${channelsText(guide.channelCount)}, updated ${saidTime(guide.updatedAtMs)}" +
                 if (own) " (the link set here)." else "."
         !own && named.isEmpty() -> "This playlist names no programme guide. Set one with Programme guide."
         else -> "The programme guide loads shortly after TV starts playing."
@@ -1909,7 +1910,7 @@ private fun formatMbps(bitsPerSecond: Long): String =
 private fun pictureTimeLabel(d: DiagnosticsSnapshot): String {
     val now = if (d.pictureTimeMs > 0) "${d.pictureTimeMs} ms" else "—"
     if (d.pictureTimesCounted < 3) return now
-    return "$now · typically ${d.typicalPictureTimeMs} ms (last ${d.pictureTimesCounted} channels)"
+    return "$now · typically ${d.typicalPictureTimeMs} ms (last ${channelsText(d.pictureTimesCounted)})"
 }
 
 /** A moment in Settings, in words: "today 17:43" ([whenText]). */

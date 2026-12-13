@@ -628,7 +628,7 @@ class AppViewModel(
         val playlist = settings.activePlaylist ?: return
         val outcome = container.channelRepository.refresh(playlist, settings.effectiveUserAgent)
         val result = when (outcome) {
-            is RefreshOutcome.Success -> "Playlist reloaded: ${outcome.count} channels" +
+            is RefreshOutcome.Success -> "Playlist reloaded: ${channelsText(outcome.count)}" +
                 (outcome.account?.let { " (${XtreamClient.describe(it)})" } ?: "")
             is RefreshOutcome.Failed -> "Playlist reload failed" +
                 (outcome.httpCode?.let { " (HTTP $it)" } ?: "") +
@@ -709,7 +709,7 @@ class AppViewModel(
         // Links are not logged: a guide's link can carry the provider's user name and password.
         val message = when (outcome) {
             is GuideOutcome.Loaded ->
-                "Programme guide loaded: ${outcome.channelCount} channels" +
+                "Programme guide loaded: ${channelsText(outcome.channelCount)}" +
                     if (outcome.brokenOff) " (the guide broke off part-way)" else ""
             is GuideOutcome.Failed -> "Could not load the programme guide: ${outcome.reason}"
         }
@@ -1252,7 +1252,7 @@ class AppViewModel(
         // With what the provider said about the account, for Settings → Playlists.
         container.settingsRepository.addPlaylist(playlist.copy(account = outcome.accountNote()), activate = first)
         log(
-            "Added “${playlist.name}”${if (fromPhone) " from a phone" else ""} (${outcome.count} channels)" +
+            "Added “${playlist.name}”${if (fromPhone) " from a phone" else ""} (${channelsText(outcome.count)})" +
                 if (first) ", now in use" else ""
         )
         if (first) {
@@ -1311,7 +1311,7 @@ class AppViewModel(
             is RefreshOutcome.Success -> {
                 container.settingsRepository.setActivePlaylist(playlist.id)
                 container.playerController.playlistChanged()
-                log("Now using “${playlist.name}” (${outcome.count} channels)")
+                log("Now using “${playlist.name}” (${channelsText(outcome.count)})")
                 tuneActivePlaylist()
             }
             is RefreshOutcome.Failed -> log("Could not switch to “${playlist.name}”: ${outcome.reason}")
@@ -1363,9 +1363,9 @@ class AppViewModel(
                 is RefreshOutcome.Success -> {
                     container.settingsRepository.setPlaylistLink(id, newLink, type, outcome.accountNote())
                     if (inUse) container.playerController.playlistChanged()
-                    log("New link for “${playlist.name}” (${outcome.count} channels)")
-                    if (isAccountLink(newLink, type)) "Sign-in saved: ${outcome.count} channels."
-                    else "Link saved: ${outcome.count} channels."
+                    log("New link for “${playlist.name}” (${channelsText(outcome.count)})")
+                    if (isAccountLink(newLink, type)) "Sign-in saved: ${channelsText(outcome.count)}."
+                    else "Link saved: ${channelsText(outcome.count)}."
                 }
                 is RefreshOutcome.Failed ->
                     if (isAccountLink(newLink, type)) describeProblem(outcome, signIn = true) + " The sign-in was not changed."
@@ -1740,7 +1740,7 @@ class AppViewModel(
     }
 
     private fun describe(outcome: RefreshOutcome): String = when (outcome) {
-        is RefreshOutcome.Success -> "Loaded ${outcome.count} channels."
+        is RefreshOutcome.Success -> "Loaded ${channelsText(outcome.count)}."
         is RefreshOutcome.Failed -> when {
             // The provider said why: an ended subscription, a changed password…
             outcome.account != null ->

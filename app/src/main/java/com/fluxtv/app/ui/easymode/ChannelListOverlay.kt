@@ -76,6 +76,7 @@ import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.ui.BROWSE_ALL
 import com.fluxtv.app.ui.BROWSE_FAVORITES
 import com.fluxtv.app.ui.BrowsePane
+import com.fluxtv.app.ui.channelsText
 import com.fluxtv.app.ui.components.CategoryRow
 import com.fluxtv.app.ui.components.ChannelRow
 import com.fluxtv.app.ui.components.SectionTitle
@@ -437,7 +438,7 @@ fun ChannelListOverlay(
                     SectionTitle(title.text, Modifier.weight(1f, fill = false))
                     Spacer(Modifier.width(16.dp))
                     BasicText(
-                        "${channels.size} channels",
+                        channelsText(channels.size),
                         modifier = Modifier.padding(bottom = 4.dp),
                         style = TextStyle(color = FluxMuted, fontSize = 20.sp)
                     )
