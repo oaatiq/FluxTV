@@ -904,7 +904,10 @@ sections) is met in this implementation.
   this channel." A software decoder is not carried to the next channel, which tries hardware again.
   A hardware decoder is kept across a channel change, as ExoPlayer does, a new picture size
   included; only an MStar decoder (`OMX.MS.…`, the MiTV's) is replaced when the size changes, as it
-  would show a smaller channel zoomed in (`freshDecoderReason`, `PlayerFactory.kt`).
+  would show a smaller channel zoomed in (`freshDecoderReason`, `PlayerFactory.kt`). The same goes for
+  the next film or episode in Movies and Series (`FilmVideoRenderer`, `VodPlayerFactory.kt`). A
+  decoder whose flush has not ended after 1 s is released all the same when it is let go, and the
+  history says so (`BackgroundFlushAdapter`).
 - **REQ-HW-005** — hardware decode + a single reused player keep CPU/RAM low for responsiveness.
 - **REQ-HW-006** — Diagnostics shows **Hardware/Software (decoder name)** and logs any
   hardware→software fallback (`FluxPlayerController.onVideoDecoderInitialized`).

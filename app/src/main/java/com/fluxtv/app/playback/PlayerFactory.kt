@@ -322,6 +322,8 @@ object PlayerFactory {
         remembered: RememberedPlaylists,
         timeline: StartTimeline? = null,
         channelStarted: () -> Boolean = { true },
+        /** A video decoder's flush outlasted [BackgroundFlushAdapter.SLOW_FLUSH_MS] (on the player's thread). */
+        onSlowFlush: (decoderName: String, releasedAnyway: Boolean) -> Unit = { _, _ -> },
         onSoundRealigned: (Long) -> Unit = {}
     ): Bundle {
         val loadControl = DefaultLoadControl.Builder()
@@ -385,7 +387,7 @@ object PlayerFactory {
         // Extension renderers on: FFmpeg decodes the sound formats the TV has no decoder of its own
         // for (AC-3, E-AC-3, MP2, DTS), which played with picture and no sound. A format the TV can
         // decode, or pass through to the TV set or an amplifier, still goes to the TV, which comes first.
-        val renderersFactory = FreshCodecOnChannelSwitchRenderersFactory(context, channelSwitch, evenVolume)
+        val renderersFactory = FreshCodecOnChannelSwitchRenderersFactory(context, channelSwitch, evenVolume, onSlowFlush)
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
 
@@ -478,12 +480,20 @@ internal fun freshDecoderReason(
     oldHeight: Int,
     newWidth: Int,
     newHeight: Int
-): Int? = when {
-    keepsLastChannelsScaling(decoderName) && (oldWidth != newWidth || oldHeight != newHeight) ->
+): Int? = scalingDiscardReason(decoderName, oldWidth, oldHeight, newWidth, newHeight)
+    ?: if (softwareOnly) DecoderReuseEvaluation.DISCARD_REASON_APP_OVERRIDE else null
+
+/**
+ * Why the next stream (a channel, a film, an episode) has the video renderer build a new decoder in
+ * place of [decoderName] for a picture of another size: an MStar decoder ([keepsLastChannelsScaling])
+ * would show it at the last one's scaling. Null to keep it as ExoPlayer would.
+ */
+internal fun scalingDiscardReason(decoderName: String, oldWidth: Int, oldHeight: Int, newWidth: Int, newHeight: Int): Int? =
+    if (keepsLastChannelsScaling(decoderName) && (oldWidth != newWidth || oldHeight != newHeight)) {
         DecoderReuseEvaluation.DISCARD_REASON_VIDEO_RESOLUTION_CHANGED
-    softwareOnly -> DecoderReuseEvaluation.DISCARD_REASON_APP_OVERRIDE
-    else -> null
-}
+    } else {
+        null
+    }
 
 /**
  * MStar's TV decoders (`OMX.MS.…`, the MiTV's OMX.MS.AVC.Decoder) keep the output scaling of the
@@ -509,7 +519,8 @@ internal fun keepsLastChannelsScaling(decoderName: String): Boolean =
 private class FreshCodecOnChannelSwitchRenderersFactory(
     context: Context,
     private val channelSwitch: ChannelSwitchSignal,
-    private val evenVolume: EvenVolumeAudioProcessor
+    private val evenVolume: EvenVolumeAudioProcessor,
+    private val onSlowFlush: (decoderName: String, releasedAnyway: Boolean) -> Unit
 ) : DefaultRenderersFactory(context) {
 
     override fun buildAudioSink(
@@ -536,7 +547,7 @@ private class FreshCodecOnChannelSwitchRenderersFactory(
             object : MediaCodecVideoRenderer(
                 context,
                 // The decoder is emptied on a channel change without holding up the next channel.
-                BackgroundFlushAdapter.Factory(DefaultMediaCodecAdapterFactory(context)),
+                BackgroundFlushAdapter.Factory(DefaultMediaCodecAdapterFactory(context), onSlowFlush),
                 mediaCodecSelector,
                 allowedVideoJoiningTimeMs,
                 enableDecoderFallback,

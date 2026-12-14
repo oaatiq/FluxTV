@@ -16,6 +16,8 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * A video decoder that is emptied (flushed) on a thread of its own while the player goes on.
@@ -37,11 +39,26 @@ import java.util.concurrent.Future
  * instead of 976 and playing after 825 instead of 1121. Switching to Tarab nothing changed (its
  * flush was short). When the playlist comes in before the flush ends, the rest of the flush is
  * waited for then: only the part that overlaps the network is saved, never more time spent.
+ *
+ * A flush still under way after [slowFlushMs] (1 s, five times the slowest measured on the MiniX) is
+ * told to [onSlowFlush], for Diagnostics: none is known to happen. Letting the decoder go ([release])
+ * does not wait for it any longer then, and releases the decoder all the same: a flush that is only
+ * slow does not hold up a stop (standby, Movies), a player built anew or a decoder replaced for the
+ * next channel, the calls that come right after a flush there. A flush that is truly stuck keeps the
+ * decoder all the same: Android's MediaCodec answers the flush and asks for the release, but on
+ * Android 9 ACodec puts the release off until the flush ends (FlushingState defers kWhatShutdown).
+ * Nor does the cap help a channel change that keeps the decoder: there the next call is the next
+ * channel's (a buffer asked for), which waits in [settled], as Media3's own flush would have, as the
+ * decoder cannot be used in the middle of one; it is told all the same.
  */
 @UnstableApi
 class BackgroundFlushAdapter(
     private val codec: MediaCodecAdapter,
-    private val flusher: ExecutorService
+    private val flusher: ExecutorService,
+    private val decoderName: String = "",
+    /** Told on the player's thread: the decoder's name, and whether it was released all the same. */
+    private val onSlowFlush: (decoderName: String, releasedAnyway: Boolean) -> Unit = { _, _ -> },
+    private val slowFlushMs: Long = SLOW_FLUSH_MS
 ) : MediaCodecAdapter {
 
     /** The flush under way, if any. Only the player's thread, which makes every call here, touches it. */
@@ -51,21 +68,9 @@ class BackgroundFlushAdapter(
     private fun settled(): MediaCodecAdapter {
         val flush = flushing ?: return codec
         flushing = null
-        var interrupted = false
-        try {
-            while (true) {
-                try {
-                    flush.get()
-                    break
-                } catch (e: InterruptedException) {
-                    // The decoder cannot be used before its flush ends: wait on, and pass the interrupt on after.
-                    interrupted = true
-                } catch (e: ExecutionException) {
-                    throw e.cause as? RuntimeException ?: IllegalStateException(e.cause)
-                }
-            }
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
+        if (!ended(flush, slowFlushMs)) {
+            onSlowFlush(decoderName, false)
+            ended(flush, timeoutMs = null)
         }
         return codec
     }
@@ -76,12 +81,40 @@ class BackgroundFlushAdapter(
     }
 
     override fun release() {
+        val flush = flushing
+        flushing = null
         try {
-            settled()
+            if (flush != null && !ended(flush, slowFlushMs)) onSlowFlush(decoderName, true)
         } catch (_: RuntimeException) {
             // A decoder whose flush failed is released all the same.
         }
         codec.release()
+    }
+
+    /**
+     * Waits for [flush] to end, for [timeoutMs] at most (null: for as long as it takes); false if it
+     * is still under way then. A flush that failed throws its error. An interrupt does not cut the
+     * wait short (the decoder cannot be used before its flush ends): it is passed on after.
+     */
+    private fun ended(flush: Future<*>, timeoutMs: Long?): Boolean {
+        val deadline = timeoutMs?.let { System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(it) }
+        var interrupted = false
+        try {
+            while (true) {
+                try {
+                    if (deadline == null) flush.get() else flush.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+                    return true
+                } catch (e: InterruptedException) {
+                    interrupted = true
+                } catch (e: TimeoutException) {
+                    return false
+                } catch (e: ExecutionException) {
+                    throw e.cause as? RuntimeException ?: IllegalStateException(e.cause)
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
     }
 
     override fun dequeueInputBufferIndex(): Int = settled().dequeueInputBufferIndex()
@@ -130,16 +163,27 @@ class BackgroundFlushAdapter(
      * Makes the decoders [upstream] makes flush in the background ([BackgroundFlushAdapter]): only
      * Media3's synchronous ones, what Android 11 and older get, where the MiniX's slow flush was
      * measured. Android 12 on gets Media3's asynchronous adapter, with threads of its own around
-     * the flush; it is left as it was until it is measured on a device.
+     * the flush; it is left as it was until it is measured on a device. [onSlowFlush]: as the
+     * adapter's.
      */
-    class Factory(private val upstream: MediaCodecAdapter.Factory) : MediaCodecAdapter.Factory {
+    class Factory(
+        private val upstream: MediaCodecAdapter.Factory,
+        private val onSlowFlush: (decoderName: String, releasedAnyway: Boolean) -> Unit = { _, _ -> }
+    ) : MediaCodecAdapter.Factory {
         override fun createAdapter(configuration: MediaCodecAdapter.Configuration): MediaCodecAdapter {
             val adapter = upstream.createAdapter(configuration)
-            return if (adapter is SynchronousMediaCodecAdapter) BackgroundFlushAdapter(adapter, FLUSHER) else adapter
+            return if (adapter is SynchronousMediaCodecAdapter) {
+                BackgroundFlushAdapter(adapter, FLUSHER, configuration.codecInfo.name, onSlowFlush)
+            } else {
+                adapter
+            }
         }
     }
 
     companion object {
+
+        /** How long a flush may take before it is told, and before a release stops waiting for it. */
+        const val SLOW_FLUSH_MS = 1_000L
 
         /**
          * Where flushes run: a thread for each flush under way, so that a decoder stuck in its

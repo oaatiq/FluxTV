@@ -725,12 +725,27 @@ class FluxPlayerController(
         logEvent("playback", message)
     }
 
+    /**
+     * The video decoder ([decoder]) was still emptying after [BackgroundFlushAdapter.SLOW_FLUSH_MS]: let
+     * go all the same ([releasedAnyway]), or waited for. Not known to happen: said, so that a TV whose
+     * decoder hangs there shows it.
+     */
+    private fun logSlowFlush(decoder: String, releasedAnyway: Boolean) {
+        val seconds = BackgroundFlushAdapter.SLOW_FLUSH_MS / 1000
+        logEvent(
+            "playback",
+            if (releasedAnyway) "The video decoder ($decoder) was still emptying after $seconds s: let go all the same"
+            else "The video decoder ($decoder) was still emptying after $seconds s: the channel waits for it"
+        )
+    }
+
     // ---- internals ----
 
     private fun ensurePlayer() {
         if (bundle != null) return
         val created = PlayerFactory.create(
-            context, maxVideoHeight, pauseOnNoisyAudio, httpClient, rememberedPlaylists, startTimeline, { channelStarted }
+            context, maxVideoHeight, pauseOnNoisyAudio, httpClient, rememberedPlaylists, startTimeline, { channelStarted },
+            onSlowFlush = { decoder, releasedAnyway -> scope.launch { logSlowFlush(decoder, releasedAnyway) } }
         ) { gapUs ->
             scope.launch { logSoundRealigned(gapUs) }
         }

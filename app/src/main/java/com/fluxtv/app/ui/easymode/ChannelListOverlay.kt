@@ -225,8 +225,12 @@ fun ChannelListOverlay(
     }
     // Under a category's own name, its channels' names without the start they all share with it
     // ("|FR| DISNEYPLUS EVENTS 01" is "01"), so that what tells them apart is not what gets cut off.
+    // Without a heading (All channels, Favorites, a search) the names are the channels' own, and no
+    // list of them is made: All channels can be tens of thousands, on the main thread.
     val heading = shownKey.takeUnless { it == BROWSE_ALL || it == BROWSE_FAVORITES || it == SEARCH_KEY }
-    val names = remember(channels, heading) { withoutSharedStart(channels.map { it.name }, heading) }
+    val names = remember(channels, heading) {
+        if (heading == null) emptyList() else withoutSharedStart(channels.map { it.name }, heading)
+    }
     // The provider's label on a badge ("MA"), gone where the category says it; capitals tidied.
     val shower = rememberNameShower(heading)
     val categoryShower = rememberNameShower(null)

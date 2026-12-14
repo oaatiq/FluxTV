@@ -2,17 +2,28 @@ package com.fluxtv.app.playback
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Handler
 import android.os.LocaleList
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.FormatHolder
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -24,7 +35,8 @@ import okhttp3.OkHttpClient
  *
  * Like live TV's: the same HTTP client, FFmpeg for the sound formats the device has no decoder of its
  * own for (AC-3, E-AC-3 and DTS are common in films), the buffer capped at a quarter of the heap, and
- * the picture height Preferences allows. Unlike it: a provider busy with the account is asked again a
+ * the picture height Preferences allows, and an MStar TV's decoder not kept for a picture of another
+ * size ([FilmVideoRenderer]). Unlike it: a provider busy with the account is asked again a
  * few times, with pauses, before the film fails ([VodLoadErrorPolicy]), as nothing else would ask
  * again; and the player keeps its place to be seeked in (10 s back, 30 s forward), quickly: the last
  * seconds played stay in memory where the heap has room for them ([bufferPlan]), and a seek lands on
@@ -109,7 +121,7 @@ object VodPlayerFactory {
         val mediaSourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http), extractors)
             .setLoadErrorHandlingPolicy(VodLoadErrorPolicy())
 
-        val renderers = DefaultRenderersFactory(context)
+        val renderers = FilmRenderersFactory(context)
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
 
@@ -133,4 +145,104 @@ object VodPlayerFactory {
                 setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             }
     }
+}
+
+/**
+ * Media3's renderers for films, but for the video renderer ([FilmVideoRenderer]). Its only video
+ * renderer: FFmpeg, which extension renderers are on for, decodes sound here; the video renderer its
+ * library brings (ExperimentalFfmpegVideoRenderer) plays no format at all.
+ */
+internal class FilmRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+    override fun buildVideoRenderers(
+        context: Context,
+        extensionRendererMode: Int,
+        mediaCodecSelector: MediaCodecSelector,
+        enableDecoderFallback: Boolean,
+        eventHandler: Handler,
+        eventListener: VideoRendererEventListener,
+        allowedVideoJoiningTimeMs: Long,
+        out: ArrayList<Renderer>
+    ) {
+        out.add(
+            FilmVideoRenderer(
+                context, codecAdapterFactory, mediaCodecSelector, allowedVideoJoiningTimeMs, enableDecoderFallback,
+                eventHandler, eventListener
+            )
+        )
+    }
+}
+
+/**
+ * Media3's video renderer, but for the decoder of an MStar TV ([keepsLastChannelsScaling]): it is not
+ * kept for the next film or episode when that one's picture has another size ([NextStream]). Kept,
+ * it shows the next one at the last one's scaling, zoomed in when the next one is smaller, as it did
+ * live TV's channels (PlayerFactory replaces it on a channel switch). Media3 builds a new decoder for a
+ * larger picture by itself. A change of quality inside one film's stream is left to Media3, as on live
+ * TV.
+ */
+internal class FilmVideoRenderer(
+    context: Context,
+    codecAdapterFactory: MediaCodecAdapter.Factory,
+    mediaCodecSelector: MediaCodecSelector,
+    allowedJoiningTimeMs: Long,
+    enableDecoderFallback: Boolean,
+    eventHandler: Handler,
+    eventListener: VideoRendererEventListener
+) : MediaCodecVideoRenderer(
+    context,
+    codecAdapterFactory,
+    mediaCodecSelector,
+    allowedJoiningTimeMs,
+    enableDecoderFallback,
+    eventHandler,
+    eventListener,
+    DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY
+) {
+    private val nextStream = NextStream()
+
+    override fun onStreamChanged(
+        formats: Array<out Format>,
+        startPositionUs: Long,
+        offsetUs: Long,
+        mediaPeriodId: MediaSource.MediaPeriodId
+    ) {
+        super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
+        nextStream.began()
+    }
+
+    override fun onInputFormatChanged(formatHolder: FormatHolder): DecoderReuseEvaluation? =
+        try {
+            super.onInputFormatChanged(formatHolder)
+        } finally {
+            nextStream.formatRead()
+        }
+
+    override fun canReuseCodec(codecInfo: MediaCodecInfo, oldFormat: Format, newFormat: Format): DecoderReuseEvaluation {
+        val evaluation = super.canReuseCodec(codecInfo, oldFormat, newFormat)
+        if (evaluation.result == DecoderReuseEvaluation.REUSE_RESULT_NO) return evaluation
+        val discardReason = nextStream.discardReason(codecInfo.name, oldFormat, newFormat) ?: return evaluation
+        return DecoderReuseEvaluation(codecInfo.name, oldFormat, newFormat, DecoderReuseEvaluation.REUSE_RESULT_NO, discardReason)
+    }
+}
+
+/**
+ * Whether the video renderer is at the first picture format of a new stream, the next film or
+ * episode, rather than at a change of quality inside one: Media3 tells the renderer of the new stream
+ * ([began]) before it reads that stream's first format ([formatRead]), whatever it is. The playback
+ * thread uses it.
+ */
+internal class NextStream {
+    private var pending = false
+
+    fun began() {
+        pending = true
+    }
+
+    fun formatRead() {
+        pending = false
+    }
+
+    /** Why the decoder of [decoderName] goes for [new] after [old] ([scalingDiscardReason]); null to keep it. */
+    fun discardReason(decoderName: String, old: Format, new: Format): Int? =
+        if (pending) scalingDiscardReason(decoderName, old.width, old.height, new.width, new.height) else null
 }

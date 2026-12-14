@@ -76,23 +76,39 @@ class GuideRepository(
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
+    /**
+     * Called before what takes the most memory: reading the saved guide ([SAVED]), keeping one just
+     * read ([KEPT]), saving it ([SAVING]). Nothing in FluxTV; a test runs out of memory there.
+     */
+    internal var allocating: (step: String) -> Unit = {}
+
     /** Why the last try to load the guide failed, in plain words; null once one has loaded. */
     private val _problem = MutableStateFlow<String?>(null)
     val problem: StateFlow<String?> = _problem.asStateFlow()
 
     private val lock = Mutex()
 
-    /** Starts from the saved guide, if it was made for [playlistId]. */
+    /**
+     * Starts from the saved guide, if it was made for [playlistId]. One too large for the memory there
+     * is now (saved while it had room, FluxTV now starting beside something larger) is let go: FluxTV
+     * starts without it, and downloads the guide again as when there is none, rather than run out of
+     * memory reading it at every start.
+     */
     suspend fun loadFromCache(playlistId: String?) = withContext(Dispatchers.IO) {
         lock.withLock {
-            val cached = try {
-                file.openRead().buffered().use { json.decodeFromStream<CachedGuide>(it) }
-            } catch (_: Exception) {
-                null
-            } ?: return@withLock
-            if (cached.playlistId != playlistId || _guide.value.updatedAtMs > cached.updatedAtMs) return@withLock
-            val channels = cached.channels.map { GuideChannel(it.keys, it.programmes) }
-            _guide.value = guideOf(channels, cached.updatedAtMs, cached.sources, playlistId, cached.wanted)
+            try {
+                allocating(SAVED)
+                val cached = try {
+                    file.openRead().buffered().use { json.decodeFromStream<CachedGuide>(it) }
+                } catch (_: Exception) {
+                    null
+                } ?: return@withLock
+                if (cached.playlistId != playlistId || _guide.value.updatedAtMs > cached.updatedAtMs) return@withLock
+                val channels = cached.channels.map { GuideChannel(it.keys, it.programmes) }
+                _guide.value = guideOf(channels, cached.updatedAtMs, cached.sources, playlistId, cached.wanted)
+            } catch (_: OutOfMemoryError) {
+                file.delete()
+            }
         }
     }
 
@@ -182,10 +198,7 @@ class GuideRepository(
                     failure = failure ?: GuideOutcome.Failed(httpProblem(e.code), "HTTP ${e.code}")
                 } catch (_: OutOfMemoryError) {
                     all.clear()
-                    failure = GuideOutcome.Failed(
-                        "The programme guide is too large for this $thisDevice's memory.",
-                        "too large for the memory available"
-                    )
+                    failure = tooLarge()
                     break
                 } catch (e: Exception) {
                     failure = failure ?: GuideOutcome.Failed(
@@ -200,12 +213,22 @@ class GuideRepository(
                 return failure
             }
 
-            val wantedHashes = wanted.map { it.hashCode() }.distinct().sorted().toIntArray()
-            val guide = guideOf(all, now, sources, playlistId, wantedHashes)
-            guide.madeFor(channels)
-            _guide.value = guide
-            save(CachedGuide(now, sources, playlistId, all.map { CachedGuideChannel(it.keys, it.programmes) }, wantedHashes))
-            return GuideOutcome.Loaded(guide.channelCount, brokenOff)
+            // Read whole, it is put in order to be looked up, which takes memory again: none left
+            // for that is the same as none left to read it. The guide there is stays then, as when
+            // every guide failed.
+            try {
+                allocating(KEPT)
+                val wantedHashes = wanted.map { it.hashCode() }.distinct().sorted().toIntArray()
+                val guide = guideOf(all, now, sources, playlistId, wantedHashes)
+                guide.madeFor(channels)
+                _guide.value = guide
+                save(now, sources, playlistId, all, wantedHashes)
+                return GuideOutcome.Loaded(guide.channelCount, brokenOff)
+            } catch (_: OutOfMemoryError) {
+                all.clear()
+                if (_guide.value.playlistId != playlistId) _guide.value = Guide.EMPTY
+                return tooLarge()
+            }
         } finally {
             Process.setThreadPriority(thread, priority)
         }
@@ -235,19 +258,32 @@ class GuideRepository(
         else buffered
     }
 
-    private fun save(cached: CachedGuide) {
+    /**
+     * Saves the guide just read. Non-fatal when it cannot be, for lack of room on the box or in
+     * memory: the guide is shown all the same, and without a saved one the banner waits for the next
+     * download after a restart.
+     */
+    private fun save(now: Long, sources: List<String>, playlistId: String?, channels: List<GuideChannel>, wantedHashes: IntArray) {
         var stream: FileOutputStream? = null
         try {
+            allocating(SAVING)
+            val cached = CachedGuide(now, sources, playlistId, channels.map { CachedGuideChannel(it.keys, it.programmes) }, wantedHashes)
             stream = file.startWrite()
             val out = stream.buffered()
             json.encodeToStream(cached, out)
             out.flush()
             file.finishWrite(stream)
         } catch (_: Exception) {
-            // Non-fatal: without a saved guide the banner waits for the next download after a restart.
+            if (stream != null) file.failWrite(stream)
+        } catch (_: OutOfMemoryError) {
             if (stream != null) file.failWrite(stream)
         }
     }
+
+    private fun tooLarge() = GuideOutcome.Failed(
+        "The programme guide is too large for this $thisDevice's memory.",
+        "too large for the memory available"
+    )
 
     private fun guideOf(
         channels: List<GuideChannel>,
@@ -270,6 +306,10 @@ class GuideRepository(
     private class GuideHttpException(val code: Int) : Exception("HTTP $code")
 
     companion object {
+        internal const val SAVED = "saved"
+        internal const val KEPT = "kept"
+        internal const val SAVING = "saving"
+
         /** How old the guide may get before it is fetched again. */
         const val MAX_AGE_MS = 12 * 3_600_000L
 

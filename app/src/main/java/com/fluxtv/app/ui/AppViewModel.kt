@@ -73,6 +73,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -118,6 +119,35 @@ private fun groupsOf(sorted: List<Channel>): Map<String, List<Channel>> =
  */
 private fun lineupOf(channels: List<Channel>, favorites: Set<String>, favoritesOnly: Boolean): List<Channel> =
     if (!favoritesOnly) channels else channels.filter { it.stableId in favorites }.ifEmpty { channels }
+
+/**
+ * [lineupOf] for [UiState.lineup], kept from one state to the next while the playlist and the
+ * favorites are the same lists. In favorites-only mode the lineup is read at each step through the
+ * channels, on the main thread, and each read went through the whole playlist again, tens of
+ * thousands of channels on some. The playlist and the favorites are held weakly, and so is a
+ * lineup that is the whole playlist (none of its channels a favorite): a playlist a refresh replaced
+ * is not kept in memory for it.
+ */
+internal object Lineups {
+    private class Last(channels: List<Channel>, favorites: Set<String>, lineup: List<Channel>) {
+        val channels = WeakReference(channels)
+        val favorites = WeakReference(favorites)
+        /** Null: the whole playlist. */
+        val lineup: List<Channel>? = lineup.takeUnless { it === channels }
+    }
+
+    @Volatile
+    private var last: Last? = null
+
+    fun of(channels: List<Channel>, favorites: Set<String>, favoritesOnly: Boolean): List<Channel> {
+        if (!favoritesOnly) return channels
+        val kept = last
+        if (kept != null && kept.channels.get() === channels && kept.favorites.get() === favorites) {
+            return kept.lineup ?: channels
+        }
+        return lineupOf(channels, favorites, favoritesOnly = true).also { last = Last(channels, favorites, it) }
+    }
+}
 
 /**
  * The programme guides to load ([sources]: none, for no guide), the playlist they are for, and its
@@ -234,7 +264,7 @@ data class UiState(
 
     /** Channels the Viewer may reach in Easy Mode (favorites-only aware), ordered by number. */
     val lineup: List<Channel>
-        get() = lineupOf(channels, favorites, favoritesOnly)
+        get() = Lineups.of(channels, favorites, favoritesOnly)
 
     /** Category (playlist group) of the channel being watched, if it has one. */
     val currentGroup: String?

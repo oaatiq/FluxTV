@@ -10,6 +10,7 @@ import androidx.media3.decoder.CryptoInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -131,6 +132,53 @@ class BackgroundFlushTest {
     }
 
     @Test
+    fun aFlushThatDoesNotEndHasTheDecoderReleasedAllTheSame() {
+        val codec = SlowCodec()
+        val told = Collections.synchronizedList(ArrayList<Pair<String, Boolean>>())
+        val adapter = BackgroundFlushAdapter(codec, flusher, "OMX.MS.AVC.Decoder", { name, anyway -> told += name to anyway }, slowFlushMs = 150)
+        adapter.flush()
+        assertTrue(codec.flushing.await(5, TimeUnit.SECONDS))
+        val releasing = thread { adapter.release() }
+        releasing.join(80)
+        assertTrue("a release waits for the flush a while", releasing.isAlive)
+        releasing.join(2_000)
+        assertFalse("then lets the decoder go without it", releasing.isAlive)
+        assertEquals(listOf("release"), codec.calls.toList())
+        assertEquals(listOf("OMX.MS.AVC.Decoder" to true), told.toList())
+        codec.letFlushEnd.countDown()
+    }
+
+    @Test
+    fun aSlowFlushIsToldAndOtherCallsStillWaitForItsEnd() {
+        val codec = SlowCodec()
+        val told = Collections.synchronizedList(ArrayList<Pair<String, Boolean>>())
+        val adapter = BackgroundFlushAdapter(codec, flusher, "OMX.MS.AVC.Decoder", { name, anyway -> told += name to anyway }, slowFlushMs = 100)
+        adapter.flush()
+        val next = thread { adapter.dequeueInputBufferIndex() }
+        next.join(400)
+        assertTrue("the decoder is not used before its flush ends", next.isAlive)
+        assertEquals("told once", listOf("OMX.MS.AVC.Decoder" to false), told.toList())
+        codec.letFlushEnd.countDown()
+        next.join(5_000)
+        assertEquals(listOf("flush", "dequeueInput"), codec.calls.toList())
+        assertEquals(1, told.size)
+    }
+
+    @Test
+    fun aFlushThatEndsInTimeIsNotTold() {
+        val codec = SlowCodec()
+        val told = Collections.synchronizedList(ArrayList<Pair<String, Boolean>>())
+        val adapter = BackgroundFlushAdapter(codec, flusher, "c2.qti.avc.decoder", { name, anyway -> told += name to anyway }, slowFlushMs = 2_000)
+        adapter.flush()
+        val releasing = thread { adapter.release() }
+        releasing.join(100)
+        codec.letFlushEnd.countDown()
+        releasing.join(5_000)
+        assertEquals(listOf("flush", "release"), codec.calls.toList())
+        assertEquals(emptyList<Pair<String, Boolean>>(), told.toList())
+    }
+
+    @Test
     fun aWaitInterruptedStillWaitsForTheFlush() {
         val codec = SlowCodec()
         val adapter = BackgroundFlushAdapter(codec, flusher)
@@ -153,7 +201,7 @@ class BackgroundFlushTest {
     @Test
     fun theFactoryLeavesOtherDecodersAsTheyAre() {
         val other = SlowCodec()
-        val factory = BackgroundFlushAdapter.Factory { other }
+        val factory = BackgroundFlushAdapter.Factory(MediaCodecAdapter.Factory { other })
         assertSame(other, factory.createAdapter(configurationForTest()))
     }
 
