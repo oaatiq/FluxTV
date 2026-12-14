@@ -63,6 +63,7 @@ import com.fluxtv.app.playback.PlaybackProblem
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
+import com.fluxtv.app.ui.theme.FluxOnAccent
 import com.fluxtv.app.ui.theme.FluxOnSurface
 import kotlin.math.abs
 
@@ -419,7 +420,7 @@ fun KeyHint(key: String, label: String) {
                 .background(FluxAccent)
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
-            BasicText(key, style = TextStyle(color = Color(0xFF00131C), fontSize = 20.sp, fontWeight = FontWeight.Bold))
+            BasicText(key, style = TextStyle(color = FluxOnAccent, fontSize = 20.sp, fontWeight = FontWeight.Bold))
         }
         Spacer(Modifier.width(10.dp))
         BasicText(label, style = TextStyle(color = FluxOnSurface, fontSize = 20.sp))

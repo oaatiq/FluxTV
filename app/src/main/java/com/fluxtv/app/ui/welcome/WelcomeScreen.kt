@@ -105,6 +105,7 @@ import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
+import com.fluxtv.app.ui.theme.FluxOnAccent
 import com.fluxtv.app.ui.theme.FluxOnSurface
 import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
@@ -292,7 +293,7 @@ private fun Header(step: Int) {
                 rememberVectorPainter(Icons.Filled.PlayArrow),
                 contentDescription = null,
                 modifier = Modifier.size(24.dp),
-                colorFilter = ColorFilter.tint(OnAccent)
+                colorFilter = ColorFilter.tint(FluxOnAccent)
             )
         }
         Spacer(Modifier.width(10.dp))
@@ -485,7 +486,7 @@ private fun ChoiceCard(
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(18.dp)
-    val ink = if (focused) OnAccent else FluxOnSurface
+    val ink = if (focused) FluxOnAccent else FluxOnSurface
     Column(
         modifier = modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
@@ -499,7 +500,7 @@ private fun ChoiceCard(
     ) {
         IconTile(icon, size = 46.dp, iconSize = 26.dp, onAccent = focused)
         BasicText(title, style = TextStyle(color = ink, fontSize = 22.sp, fontWeight = FontWeight.Bold))
-        BasicText(text, style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = 17.sp))
+        BasicText(text, style = TextStyle(color = if (focused) FluxOnAccent else FluxMuted, fontSize = 17.sp))
         if (sample != null) {
             Spacer(Modifier.weight(1f))
             BasicText(
@@ -507,11 +508,11 @@ private fun ChoiceCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(9.dp))
-                    .background(if (focused) OnAccent.copy(alpha = 0.12f) else SampleBackground)
+                    .background(if (focused) FluxOnAccent.copy(alpha = 0.12f) else SampleBackground)
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = 15.sp, fontFamily = FontFamily.Monospace)
+                style = TextStyle(color = if (focused) FluxOnAccent else FluxMuted, fontSize = 15.sp, fontFamily = FontFamily.Monospace)
             )
         }
     }
@@ -599,11 +600,11 @@ private fun PasteCard(onClick: () -> Unit) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             BasicText(
                 "Paste what your provider sent",
-                style = TextStyle(color = OnAccent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                style = TextStyle(color = FluxOnAccent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             )
             BasicText(
                 "Copy their whole message, or just the link, then tap here.",
-                style = TextStyle(color = OnAccent, fontSize = 15.sp)
+                style = TextStyle(color = FluxOnAccent, fontSize = 15.sp)
             )
         }
     }
@@ -1076,10 +1077,10 @@ private fun IconTile(icon: Painter, size: Dp, iconSize: Dp, onAccent: Boolean = 
         Modifier
             .size(size)
             .clip(RoundedCornerShape(size * 0.28f))
-            .background(if (onAccent) OnAccent.copy(alpha = 0.14f) else AccentFaint),
+            .background(if (onAccent) FluxOnAccent.copy(alpha = 0.14f) else AccentFaint),
         contentAlignment = Alignment.Center
     ) {
-        Image(icon, contentDescription = null, modifier = Modifier.size(iconSize), colorFilter = ColorFilter.tint(if (onAccent) OnAccent else FluxAccent))
+        Image(icon, contentDescription = null, modifier = Modifier.size(iconSize), colorFilter = ColorFilter.tint(if (onAccent) FluxOnAccent else FluxAccent))
     }
 }
 
@@ -1117,7 +1118,6 @@ private fun BodyText(text: String) {
 private val QR_SIZE = 230.dp
 
 /** The dark of text on the accent, as the theme's onPrimary. */
-private val OnAccent = Color(0xFF00131C)
 
 /** The background of an icon in the accent: the accent, faint. */
 private val AccentFaint = FluxAccent.copy(alpha = 0.16f)

@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,12 +42,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -73,6 +78,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -132,12 +138,15 @@ import com.fluxtv.app.ui.easymode.withoutSharedStart
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
+import com.fluxtv.app.ui.theme.FluxOnAccent
 import com.fluxtv.app.ui.theme.FluxOnSurface
+import com.fluxtv.app.ui.theme.FluxPage
 import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.LocalTouchUi
 import java.util.Locale
 import kotlin.math.max
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -162,8 +171,6 @@ private const val PREFETCH_DELAY_MS = 400L
  */
 private const val BACKDROP_WIDTH_PX = 960
 private const val BACKDROP_HEIGHT_PX = 540
-
-private val OnAccent = Color(0xFF00131C)
 
 /** The TV grid's title under each poster: one line, the focused card's whole title being in the line below the grid. */
 private val TV_TITLE_SIZE = 17.sp
@@ -644,7 +651,7 @@ private fun TvBrowse(
         runCatching { languagesFocus.requestFocus() }
     }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF080C14)).overscan()) {
+    Column(Modifier.fillMaxSize().background(FluxPage).overscan()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             KindTabs(lib.kind, model, tabFocus)
             Spacer(Modifier.width(24.dp))
@@ -727,7 +734,8 @@ private fun TvBrowse(
 @Composable
 private fun FocusLine(card: Card?) {
     val hint = TextStyle(color = FluxMuted, fontSize = 18.sp)
-    Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically) {
+    // At least as tall as before, and taller with the text: Large and Extra large cut it at 30 dp.
+    Row(Modifier.fillMaxWidth().heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
         if (card == null) {
             BasicText("OK: open  •  ◀ ▶ ▲ ▼: move  •  Back: live TV", style = TextStyle(color = FluxMuted, fontSize = 20.sp))
             return@Row
@@ -770,7 +778,7 @@ private fun TouchBrowse(
     onBack: () -> Unit
 ) {
     val entries = view.entries
-    Column(Modifier.fillMaxSize().background(Color(0xFF080C14)).overscan()) {
+    Column(Modifier.fillMaxSize().background(FluxPage).overscan()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TouchBackButton("Live TV", onClick = onBack)
             Spacer(Modifier.weight(1f))
@@ -842,13 +850,14 @@ private fun OrderChip(order: GridOrder, onClick: () -> Unit) {
             .clip(shape)
             .clickable(role = Role.Button, onClick = onClick)
             .background(if (focused) FluxAccent else FluxSurfaceVariant)
+            .border(3.dp, if (focused) FluxFocus else Color.Transparent, shape)
             .padding(horizontal = 16.dp, vertical = 5.dp)
     ) {
         BasicText(
             "Order: ${order.label}",
             maxLines = 1,
             softWrap = false,
-            style = TextStyle(color = if (focused) OnAccent else FluxOnSurface, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            style = TextStyle(color = if (focused) FluxOnAccent else FluxOnSurface, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         )
     }
 }
@@ -1029,6 +1038,7 @@ private fun TvPosterGrid(
                             }
                             TvPosterCard(
                                 card,
+                                scope = scope,
                                 empty = emptySeries,
                                 posterHeight = sizes.posterHeight,
                                 posterPx = sizes.posterWidthPx,
@@ -1089,11 +1099,14 @@ private val OK_KEYS = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key
 /**
  * A poster on the TV, with its language badge, its bar, and one line of title under it. The focus
  * (scale, frame, title colour) is read only where it is drawn, so moving it draws the two cards again
- * without composing them; the page is read ahead the same way, without an effect per card.
+ * without composing them; the page is read ahead the same way, without an effect per card, in the
+ * grid's [scope] rather than one of each card's own. A read ahead still waiting when the focus leaves
+ * is cancelled then.
  */
 @Composable
 private fun TvPosterCard(
     card: Card,
+    scope: CoroutineScope,
     empty: State<Set<String>>,
     posterHeight: Dp,
     posterPx: Int,
@@ -1103,7 +1116,6 @@ private fun TvPosterCard(
     onOpen: () -> Unit
 ) {
     val state = remember { CardFocus() }
-    val scope = rememberCoroutineScope()
     val isEmpty by remember(card.seriesId) { derivedStateOf { card.seriesId != null && card.seriesId in empty.value } }
     val shape = RoundedCornerShape(8.dp)
     Column(
@@ -1372,7 +1384,7 @@ private fun TouchChip(text: String, selected: Boolean, onClick: () -> Unit) {
             modifier = Modifier.widthIn(max = 220.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = if (selected) OnAccent else FluxOnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            style = TextStyle(color = if (selected) FluxOnAccent else FluxOnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         )
     }
 }
@@ -1393,7 +1405,7 @@ private fun LanguagesPanel(languages: List<Pair<String, Int>>, hidden: Set<Strin
             runCatching { first.requestFocus() }
         }
     }
-    Box(Modifier.fillMaxSize().background(Color(0xFF080C14)), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().background(FluxPage), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier
                 .then(if (touch) Modifier.fillMaxSize() else Modifier.width(680.dp).fillMaxHeight())
@@ -1500,15 +1512,38 @@ private fun LibrarySearchField(query: String, noun: String, model: LibraryModel,
                 }
                 if (query.isNotEmpty()) {
                     Spacer(Modifier.width(8.dp))
-                    BasicText(
-                        "✕",
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { model.setQuery("") }.padding(8.dp),
-                        style = TextStyle(color = FluxMuted, fontSize = 18.sp)
-                    )
+                    ClearSearchButton { model.setQuery("") }
                 }
             }
         }
     )
+}
+
+/**
+ * The ✕ that empties the search, at the end of its field. When a remote's arrows land on it, it is
+ * filled and outlined as every focused control is (REQ-SEN-015): before, the focus on it hardly
+ * showed, and OK there seemed to do nothing.
+ */
+@Composable
+private fun ClearSearchButton(onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .size(36.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .background(if (focused) FluxAccent else Color.Transparent)
+            .border(3.dp, if (focused) FluxFocus else Color.Transparent, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            Icons.Filled.Close,
+            contentDescription = "Clear the search",
+            modifier = Modifier.size(20.dp),
+            colorFilter = ColorFilter.tint(if (focused) FluxOnAccent else FluxMuted)
+        )
+    }
 }
 
 // =====================================================================================================
@@ -1614,7 +1649,7 @@ private fun DetailLayout(
     body: @Composable () -> Unit
 ) {
     val touch = LocalTouchUi.current
-    Box(Modifier.fillMaxSize().background(Color(0xFF080C14))) {
+    Box(Modifier.fillMaxSize().background(FluxPage)) {
         Poster(backdropUrl ?: posterUrl, Modifier.fillMaxSize().graphicsLayer { alpha = 0.25f }, widthPx = BACKDROP_WIDTH_PX, heightPx = BACKDROP_HEIGHT_PX)
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF2080C14), Color(0x99080C14)))))
         if (touch) {
@@ -1780,7 +1815,7 @@ private fun SeriesPage(
     val focusId = detail.focusEpisodeId?.takeIf { id -> season?.episodes?.any { it.id == id } == true }
         ?: season?.episodes?.firstOrNull()?.id
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF080C14))) {
+    Box(Modifier.fillMaxSize().background(FluxPage)) {
         Poster(details?.backdropUrl ?: poster, Modifier.fillMaxSize().graphicsLayer { alpha = 0.2f }, widthPx = BACKDROP_WIDTH_PX, heightPx = BACKDROP_HEIGHT_PX)
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF2080C14), Color(0xB3080C14)))))
         if (touch) {
@@ -1889,7 +1924,7 @@ private fun EpisodeRow(episode: Episode, seriesName: String, entry: WatchEntry?,
         Row(verticalAlignment = Alignment.CenterVertically) {
             // A name that only repeats the series and numbers is left out: just "Episode N".
             val name = remember(episode.title, seriesName) { EpisodeTitles.shown(episode.title, seriesName, episode.number) }
-            val numberStyle = TextStyle(color = if (focused) OnAccent else FluxAccent, fontSize = if (touch) 15.sp else 19.sp, fontWeight = FontWeight.Bold)
+            val numberStyle = TextStyle(color = if (focused) FluxOnAccent else FluxAccent, fontSize = if (touch) 15.sp else 19.sp, fontWeight = FontWeight.Bold)
             if (name == null) {
                 BasicText("Episode ${episode.number}", modifier = Modifier.weight(1f), maxLines = 1, style = numberStyle)
             } else {
@@ -1899,7 +1934,7 @@ private fun EpisodeRow(episode: Episode, seriesName: String, entry: WatchEntry?,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = if (focused) OnAccent else FluxOnSurface, fontSize = if (touch) 15.sp else 20.sp)
+                    style = TextStyle(color = if (focused) FluxOnAccent else FluxOnSurface, fontSize = if (touch) 15.sp else 20.sp)
                 )
             }
             val note = when {
@@ -1909,7 +1944,7 @@ private fun EpisodeRow(episode: Episode, seriesName: String, entry: WatchEntry?,
             }
             note?.let {
                 Spacer(Modifier.width(12.dp))
-                BasicText(it, style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = if (touch) 13.sp else 18.sp))
+                BasicText(it, style = TextStyle(color = if (focused) FluxOnAccent else FluxMuted, fontSize = if (touch) 13.sp else 18.sp))
             }
         }
         if (fraction != null && entry?.finished != true) {

@@ -170,7 +170,10 @@ import com.fluxtv.app.ui.components.slidesWhenCut
 import com.fluxtv.app.ui.stepFrom
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
+import com.fluxtv.app.ui.theme.FluxOnAccent
 import com.fluxtv.app.ui.theme.FluxOnSurface
+import com.fluxtv.app.ui.theme.FluxPanel
+import com.fluxtv.app.ui.theme.FluxScrim
 import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.FluxWarning
@@ -209,10 +212,6 @@ private val MiniExit = fadeOut(tween(MINI_MS)) + shrinkVertically(tween(MINI_MS,
 /** The small player's rounded corners, and the thin line around it that sets it off from the list. */
 private val MiniCorner = 12.dp
 private val MiniOutline = Color(0x40FFFFFF)
-
-private val Scrim = Color(0xCC0A0F18)
-private val PanelBackground = Color(0xF2080C14)
-private val OnAccent = Color(0xFF00131C)
 
 /**
  * The sizes of the controls on a phone or tablet. MotionTV's are larger
@@ -561,7 +560,7 @@ fun TouchEasyModeScreen(
                                 .widthIn(max = screenWidth - 24.dp)
                                 .padding(bottom = 56.dp)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(Scrim)
+                                .background(FluxScrim)
                                 .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -582,7 +581,7 @@ fun TouchEasyModeScreen(
                     }
 
                     if (!portrait && state.channels.isEmpty()) {
-                        NoChannels(state, onSettings = vm::requestAdmin, Modifier.fillMaxSize().background(Scrim).overscan())
+                        NoChannels(state, onSettings = vm::requestAdmin, Modifier.fillMaxSize().background(FluxScrim).overscan())
                     }
 
                     val problem = state.playback.problem ?: PlaybackProblem.UNAVAILABLE
@@ -679,7 +678,7 @@ fun TouchEasyModeScreen(
                             },
                             modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
                             size = 44.dp,
-                            background = Scrim
+                            background = FluxScrim
                         ) { Glyph(Icons.Filled.Settings, FluxOnSurface, 24.dp) }
                     }
 
@@ -728,7 +727,7 @@ fun TouchEasyModeScreen(
                     .align(Alignment.TopEnd)
                     .width(browserWidth)
                     .fillMaxHeight()
-                    .background(PanelBackground)
+                    .background(FluxPanel)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
             ) {
                 ChannelBrowser(
@@ -1027,7 +1026,7 @@ private fun MiniPlayerControls(
             onClick = onClose,
             modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
             size = 36.dp,
-            background = Scrim
+            background = FluxScrim
         ) { Glyph(Icons.Filled.Close, FluxOnSurface, 20.dp) }
     }
 }
@@ -1114,7 +1113,7 @@ private fun SmallPictureOverlay(state: UiState, pausedBySystem: Boolean) {
                 Modifier
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Scrim)
+                    .background(FluxScrim)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1128,7 +1127,7 @@ private fun SmallPictureOverlay(state: UiState, pausedBySystem: Boolean) {
                     .align(Alignment.TopStart)
                     .padding(6.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Scrim)
+                    .background(FluxScrim)
                     .padding(4.dp)
             ) { ProblemIcon(connection.problem, 14.dp, FluxOnSurface) }
         }
@@ -1140,7 +1139,7 @@ private fun SmallPictureOverlay(state: UiState, pausedBySystem: Boolean) {
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .background(Scrim)
+                    .background(FluxScrim)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1255,7 +1254,7 @@ private fun LandscapeChannelPanel(
             Modifier
                 .fillMaxHeight()
                 .width(width)
-                .background(PanelBackground)
+                .background(FluxPanel)
                 // Taps between the rows only put the keyboard away; they must not reach the picture.
                 .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
@@ -1565,7 +1564,7 @@ private fun CategoryChannels(
                 size = 44.dp,
                 background = if (searchShown) FluxAccent else FluxSurfaceVariant
             ) {
-                Glyph(if (searchShown) Icons.Filled.Close else Icons.Filled.Search, if (searchShown) OnAccent else FluxOnSurface, 24.dp)
+                Glyph(if (searchShown) Icons.Filled.Close else Icons.Filled.Search, if (searchShown) FluxOnAccent else FluxOnSurface, 24.dp)
             }
             if (onSettings != null) {
                 Spacer(Modifier.width(8.dp))
@@ -1911,7 +1910,7 @@ private fun TouchChannelRow(
                     .background(FluxAccent)
                     .padding(horizontal = 8.dp, vertical = 3.dp),
                 maxLines = 1,
-                style = TextStyle(color = OnAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                style = TextStyle(color = FluxOnAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             )
         }
         if (isFavorite) {
@@ -2148,7 +2147,7 @@ private fun LandscapeBanner(channel: Channel, guide: Guide, isFavorite: Boolean)
                 .align(Alignment.BottomStart)
                 .widthIn(max = 560.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Scrim)
+                .background(FluxScrim)
                 .padding(horizontal = 18.dp, vertical = 12.dp)
         )
     }
@@ -2168,16 +2167,18 @@ private fun LandscapePlayerStrip(
     modifier: Modifier = Modifier
 ) {
     val shown = channel?.let { rememberShownName(it.name, it.group) }
+    // The category as everywhere else: the provider's label on a badge, the rest tidied ("ARAB| MAROC").
+    val category = channel?.group?.takeIf { it.isNotBlank() }?.let { rememberShownName(it, null) }
     Row(
         modifier
             .heightIn(min = 72.dp * LocalTextScale.current)
-            .background(PanelBackground)
+            .background(FluxPanel)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Column(Modifier.weight(1f).padding(end = 4.dp)) {
-            BasicText("Now playing", style = TextStyle(color = FluxMuted, fontSize = 12.sp))
+            BasicText("Now playing", style = TextStyle(color = FluxMuted, fontSize = 14.sp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (channel != null) {
                     BasicText(
@@ -2198,13 +2199,19 @@ private fun LandscapePlayerStrip(
                     style = TextStyle(color = FluxOnSurface, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 )
             }
-            if (!channel?.group.isNullOrBlank()) {
-                BasicText(
-                    channel?.group.orEmpty(),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = FluxMuted, fontSize = 11.sp)
-                )
+            if (category != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (category.badge != null) {
+                        TagBadge(category.badge, fontSize = 11.sp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    BasicText(
+                        category.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = FluxMuted, fontSize = 14.sp)
+                    )
+                }
             }
         }
         RoundButton("Previous channel", onClick = onPrevious, size = 40.dp) {
@@ -2424,7 +2431,7 @@ private fun StatusPill(message: String, modifier: Modifier = Modifier) {
         modifier
             .padding(12.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Scrim)
+            .background(FluxScrim)
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         BasicText(message, style = TextStyle(color = FluxOnSurface, fontSize = 16.sp, textAlign = TextAlign.Center))
@@ -2435,7 +2442,7 @@ private fun StatusPill(message: String, modifier: Modifier = Modifier) {
 private fun ClockPill(modifier: Modifier = Modifier) {
     val now = rememberMinuteClock()
     val timeFormat = rememberTimeFormat()
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(Scrim).padding(horizontal = 14.dp, vertical = 6.dp)) {
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(FluxScrim).padding(horizontal = 14.dp, vertical = 6.dp)) {
         BasicText(
             timeFormat.format(Date(now)),
             style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -2489,7 +2496,7 @@ private fun PillButton(
     details: List<String> = emptyList(),
     onClick: () -> Unit
 ) {
-    val color = if (primary) OnAccent else FluxOnSurface
+    val color = if (primary) FluxOnAccent else FluxOnSurface
     val style = TextStyle(color = color, fontSize = textSize.sp, fontWeight = FontWeight.SemiBold)
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
@@ -2519,7 +2526,7 @@ private fun PillButton(
             while (bounded && sp > smallest && width(sp) > room) sp = maxOf(smallest, sp * 0.95f)
             sp
         }
-        val detailStyle = TextStyle(color = if (primary) OnAccent else FluxMuted, fontSize = PILL_DETAIL_SP.sp)
+        val detailStyle = TextStyle(color = if (primary) FluxOnAccent else FluxMuted, fontSize = PILL_DETAIL_SP.sp)
         val detail: Pair<String, Float>? = remember(details, measurer, room) {
             val smallest = PILL_MIN_DETAIL_SP / density.fontScale
             fun fits(text: String, sp: Float) = !bounded ||

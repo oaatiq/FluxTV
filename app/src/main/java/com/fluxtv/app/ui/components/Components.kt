@@ -28,12 +28,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -85,6 +87,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +102,7 @@ import androidx.compose.ui.unit.sp
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
+import com.fluxtv.app.ui.theme.FluxOnAccent
 import com.fluxtv.app.ui.theme.FluxOnSurface
 import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
@@ -106,8 +110,6 @@ import com.fluxtv.app.ui.theme.FluxWarning
 import com.fluxtv.app.ui.theme.LocalTextScale
 import com.fluxtv.app.ui.theme.LocalTouchUi
 import kotlinx.coroutines.delay
-
-private val OnAccent = Color(0xFF00131C)
 
 /**
  * The margin that keeps what matters on screen. On a TV, the title-safe margin, so essential controls
@@ -124,11 +126,15 @@ fun Modifier.overscan(): Modifier = composed {
 
 /**
  * [tvFraction] of the width on a TV, where a full-width field or button would be hard to take in from
- * the sofa; the full width on a phone, which is narrow enough already.
+ * the sofa; the full width on a phone, which is narrow enough already, up to [TouchFormMaxWidth] on a
+ * tablet or a phone held sideways, where a button across the whole screen read as a bar, not a button.
  */
 fun Modifier.formWidth(tvFraction: Float): Modifier = composed {
-    if (LocalTouchUi.current) fillMaxWidth() else fillMaxWidth(tvFraction)
+    if (LocalTouchUi.current) widthIn(max = TouchFormMaxWidth).fillMaxWidth() else fillMaxWidth(tvFraction)
 }
+
+/** The widest a field or a button of a form is by touch ([formWidth]): a phone upright is narrower. */
+private val TouchFormMaxWidth = 600.dp
 
 /**
  * Buttons side by side, on more lines where the screen is too narrow for them all, as a phone held
@@ -192,7 +198,7 @@ fun FluxButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val filled = focused || (primary && LocalTouchUi.current)
-    val content = if (filled) OnAccent else FluxOnSurface
+    val content = if (filled) FluxOnAccent else FluxOnSurface
     val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = modifier
@@ -289,7 +295,7 @@ fun FluxToggleRow(
 @Composable
 internal fun SwitchMark(checked: Boolean, onAccent: Boolean = false) {
     val track = RoundedCornerShape(50)
-    val fill = if (onAccent) OnAccent else FluxAccent
+    val fill = if (onAccent) FluxOnAccent else FluxAccent
     Box(
         modifier = Modifier
             .size(width = 52.dp, height = 30.dp)
@@ -312,8 +318,8 @@ internal fun SwitchMark(checked: Boolean, onAccent: Boolean = false) {
                 .background(
                     when {
                         onAccent && checked -> FluxFocus
-                        onAccent -> OnAccent
-                        checked -> OnAccent
+                        onAccent -> FluxOnAccent
+                        checked -> FluxOnAccent
                         else -> FluxMuted
                     }
                 )
@@ -326,9 +332,10 @@ internal fun SwitchMark(checked: Boolean, onAccent: Boolean = false) {
  * field has no other use for them, and without this they stayed in the field, so nothing after it
  * (the next field, Check and add) could be reached with the arrows.
  *
- * [password]: what is typed shows as dots. [autoCorrect]: off for what the keyboard must not "fix",
- * such as a user name. [icon]: what the field is for, at its left. [trailing]: a button inside it at
- * the right (Paste, or the eye that shows a password), for a touch screen.
+ * [password]: what is typed shows as dots; a [KeyboardType.NumberPassword] field keeps its keypad of
+ * digits. [autoCorrect]: off for what the keyboard must not "fix", such as a user name. [icon]: what
+ * the field is for, at its left. [trailing]: a button inside it at the right (Paste, or the eye that
+ * shows a password), for a touch screen. [onDone]: the keyboard's Done key, when it does something.
  */
 @Composable
 fun FluxTextField(
@@ -342,7 +349,8 @@ fun FluxTextField(
     password: Boolean = false,
     autoCorrect: Boolean = true,
     icon: Painter? = null,
-    trailing: (@Composable () -> Unit)? = null
+    trailing: (@Composable () -> Unit)? = null,
+    onDone: (() -> Unit)? = null
 ) {
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -357,9 +365,11 @@ fun FluxTextField(
             textStyle = TextStyle(color = FluxOnSurface, fontSize = 20.sp),
             cursorBrush = SolidColor(FluxAccent),
             keyboardOptions = KeyboardOptions(
-                keyboardType = if (password) KeyboardType.Password else keyboardType,
-                autoCorrectEnabled = if (autoCorrect && !password) null else false
+                keyboardType = if (password && keyboardType != KeyboardType.NumberPassword) KeyboardType.Password else keyboardType,
+                autoCorrectEnabled = if (autoCorrect && !password) null else false,
+                imeAction = if (onDone != null) ImeAction.Done else ImeAction.Default
             ),
+            keyboardActions = if (onDone != null) KeyboardActions(onDone = { onDone() }) else KeyboardActions.Default,
             visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
             modifier = Modifier
                 .fillMaxWidth()
@@ -442,7 +452,7 @@ fun FluxChip(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(
-                color = if (selected) OnAccent else FluxOnSurface,
+                color = if (selected) FluxOnAccent else FluxOnSurface,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -628,9 +638,9 @@ fun ChannelRow(
     val remoteOk = remember { RemoteOk() }
     val touch = LocalTouchUi.current
     val holdMillis = LocalViewConfiguration.current.longPressTimeoutMillis
-    val textColor = if (focused) OnAccent else FluxOnSurface
+    val textColor = if (focused) FluxOnAccent else FluxOnSurface
     // On the focused row's cyan, the second line as dark as the first: told apart by size alone.
-    val secondColor = if (focused) OnAccent else FluxMuted
+    val secondColor = if (focused) FluxOnAccent else FluxMuted
     val label = remember(name, programme, focused, twoLines) {
         buildAnnotatedString {
             // Each set apart in its own direction: an Arabic name before an English programme, or
@@ -676,12 +686,12 @@ fun ChannelRow(
                     else -> Color.Transparent
                 }
             )
-            // The TV list's row in focus has the white border of every focused control (REQ-SEN-015),
-            // so it is never taken for the one playing, marked ▶.
+            // A TV's row in focus has the white border of every focused control (REQ-SEN-015), one
+            // line or two, so it is never taken for the one playing, marked ▶.
+            .then(if (focused && !touch) Modifier.border(3.dp, FluxFocus, RoundedCornerShape(10.dp)) else Modifier)
             .then(
                 if (twoLines) {
                     Modifier
-                        .then(if (focused) Modifier.border(3.dp, FluxFocus, RoundedCornerShape(10.dp)) else Modifier)
                         .heightIn(min = rowMinHeight)
                         .padding(start = 4.dp, end = 16.dp, top = TwoLinePadding, bottom = TwoLinePadding)
                 } else {
@@ -697,7 +707,7 @@ fun ChannelRow(
                     "\u25B6\uFE0E",
                     maxLines = 1,
                     softWrap = false,
-                    style = TextStyle(color = if (focused) OnAccent else FluxAccent, fontSize = 14.sp)
+                    style = TextStyle(color = if (focused) FluxOnAccent else FluxAccent, fontSize = 14.sp)
                 )
             }
         }
@@ -783,7 +793,7 @@ fun ChannelRow(
         }
         if (isFavorite) {
             Spacer(Modifier.width(12.dp))
-            BasicText("★", style = TextStyle(color = if (focused) OnAccent else FluxWarning, fontSize = 22.sp))
+            BasicText("★", style = TextStyle(color = if (focused) FluxOnAccent else FluxWarning, fontSize = 22.sp))
         }
         if (checked) {
             Spacer(Modifier.width(12.dp))
@@ -791,7 +801,7 @@ fun ChannelRow(
                 Icons.Filled.Check,
                 contentDescription = "Chosen",
                 modifier = Modifier.size(26.dp),
-                colorFilter = ColorFilter.tint(if (focused) OnAccent else FluxAccent)
+                colorFilter = ColorFilter.tint(if (focused) FluxOnAccent else FluxAccent)
             )
         }
     }
@@ -814,13 +824,13 @@ private fun ProgrammeBar(progress: Float, focused: Boolean) {
             .fillMaxWidth()
             .height(LogoBarHeight)
             .clip(RoundedCornerShape(2.dp))
-            .background(if (focused) OnAccent.copy(alpha = 0.25f) else Color(0x2EFFFFFF))
+            .background(if (focused) FluxOnAccent.copy(alpha = 0.25f) else Color(0x2EFFFFFF))
     ) {
         Box(
             Modifier
                 .fillMaxWidth(progress.coerceIn(0f, 1f))
                 .fillMaxHeight()
-                .background(if (focused) OnAccent else FluxAccent)
+                .background(if (focused) FluxOnAccent else FluxAccent)
         )
     }
 }
@@ -831,7 +841,7 @@ private fun MoreKeyHint() {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(OnAccent)
+            .background(FluxOnAccent)
             .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -909,12 +919,14 @@ fun CategoryRow(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val textColor = if (focused) OnAccent else FluxOnSurface
+    val touch = LocalTouchUi.current
+    val textColor = if (focused) FluxOnAccent else FluxOnSurface
+    val shape = RoundedCornerShape(10.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shape)
             .clickable(onClick = onClick)
             .background(
                 when {
@@ -923,6 +935,8 @@ fun CategoryRow(
                     else -> Color.Transparent
                 }
             )
+            // The white border of every focused control on a TV (REQ-SEN-015), as a channel's row has.
+            .then(if (focused && !touch) Modifier.border(3.dp, FluxFocus, shape) else Modifier)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -945,7 +959,7 @@ fun CategoryRow(
             Spacer(Modifier.width(10.dp))
             BasicText(
                 count.toString(),
-                style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = 20.sp)
+                style = TextStyle(color = if (focused) FluxOnAccent else FluxMuted, fontSize = 20.sp)
             )
         }
     }
@@ -965,7 +979,7 @@ fun TagBadge(text: String, modifier: Modifier = Modifier, fontSize: TextUnit = 1
             .padding(horizontal = 6.dp, vertical = 1.dp),
         maxLines = 1,
         softWrap = false,
-        style = TextStyle(color = if (onAccent) OnAccent else FluxOnSurface, fontSize = fontSize, fontWeight = FontWeight.Bold)
+        style = TextStyle(color = if (onAccent) FluxOnAccent else FluxOnSurface, fontSize = fontSize, fontWeight = FontWeight.Bold)
     )
 }
 

@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -33,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -42,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -81,7 +84,9 @@ import com.fluxtv.app.R
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
+import com.fluxtv.app.ui.theme.FluxOnAccent
 import com.fluxtv.app.ui.theme.FluxOnSurface
+import com.fluxtv.app.ui.theme.FluxPanel
 import com.fluxtv.app.ui.theme.LocalTouchUi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -96,8 +101,6 @@ private const val HIDE_AFTER_MS = 5_000L
  * press moves the place by 10 s, and only the last one asks the provider for the film from there.
  */
 private const val SCRUB_SETTLE_MS = 700L
-
-private val OnAccent = Color(0xFF00131C)
 
 /** The keys that only bring the controls up while they are not in use. */
 private val NAVIGATION_KEYS = setOf(
@@ -167,20 +170,16 @@ internal fun FilmControls(
     }
     val choices = remember(tracks) { trackChoices(tracks) }
 
-    // Where the film is, read twice a second while the controls show.
-    var position by remember(player) { mutableLongStateOf(player.currentPosition) }
-    var buffered by remember(player) { mutableLongStateOf(player.bufferedPosition) }
-    var duration by remember(player) { mutableLongStateOf(player.duration) }
+    // Where the film is, read twice a second while the controls show. Read only by the time line
+    // ([FilmTimeLine]), so that each read composes the times and the bar again, not the buttons.
+    val progress = remember(player) { FilmProgress(player) }
     LaunchedEffect(player, shown) {
         if (!shown) return@LaunchedEffect
         while (true) {
-            position = player.currentPosition
-            buffered = player.bufferedPosition
-            duration = player.duration
+            progress.read(player)
             delay(500)
         }
     }
-    val length = duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
 
     // The place ◀ ▶ or a finger on the time bar move to, shown before the film goes there.
     var scrubTo by remember(player) { mutableStateOf<Long?>(null) }
@@ -188,10 +187,11 @@ internal fun FilmControls(
     val seekTo = { target: Long ->
         scrubJob?.cancel()
         player.seekTo(target)
-        position = target
+        progress.position.longValue = target
         scrubTo = null
     }
     val scrubBy = { forward: Boolean ->
+        val length = progress.length
         if (length > 0) {
             val step = if (forward) VOD_STEP_MS else -VOD_STEP_MS
             val target = ((scrubTo ?: player.currentPosition) + step).coerceIn(0L, length)
@@ -320,21 +320,14 @@ internal fun FilmControls(
                     .onFocusChanged { controlsHaveFocus = it.hasFocus },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val shownAt = scrubTo ?: position
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TimeText(clock(shownAt), highlighted = scrubTo != null)
-                    TimeBar(
-                        position = shownAt,
-                        buffered = buffered,
-                        duration = length,
-                        onStep = { forward -> touches++; scrubBy(forward) },
-                        onScrubTo = { at -> touches++; scrubJob?.cancel(); scrubTo = at },
-                        onScrubEnd = { scrubTo?.let(seekTo) },
-                        onSeekTo = { at -> touches++; seekTo(at) },
-                        modifier = Modifier.weight(1f).padding(horizontal = if (touch) 12.dp else 20.dp)
-                    )
-                    TimeText(if (length > 0) clock(length) else "", highlighted = false)
-                }
+                FilmTimeLine(
+                    progress = progress,
+                    scrubTo = scrubTo,
+                    onStep = { forward -> touches++; scrubBy(forward) },
+                    onScrubTo = { at -> touches++; scrubJob?.cancel(); scrubTo = at },
+                    onScrubEnd = { scrubTo?.let(seekTo) },
+                    onSeekTo = { at -> touches++; seekTo(at) }
+                )
                 Spacer(Modifier.height(if (touch) 8.dp else 16.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(if (touch) 6.dp else 20.dp),
@@ -399,6 +392,55 @@ internal fun FilmControls(
     BackHandler(enabled = panelOpen) {
         backToTracks = true
         panelOpen = false
+    }
+}
+
+/** Where the film is, how much is loaded and how long it is, as last read from the player. */
+@Stable
+private class FilmProgress(player: Player) {
+    val position = mutableLongStateOf(player.currentPosition)
+    val buffered = mutableLongStateOf(player.bufferedPosition)
+    val duration = mutableLongStateOf(player.duration)
+
+    /** The film's length, or 0 while it is not known. */
+    val length: Long get() = duration.longValue.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+
+    fun read(player: Player) {
+        position.longValue = player.currentPosition
+        buffered.longValue = player.bufferedPosition
+        duration.longValue = player.duration
+    }
+}
+
+/**
+ * The time reached ([scrubTo] while ◀ ▶ or a finger move the place), the time bar and the film's
+ * length: the one part of the controls that changes as the film plays.
+ */
+@Composable
+private fun FilmTimeLine(
+    progress: FilmProgress,
+    scrubTo: Long?,
+    onStep: (forward: Boolean) -> Unit,
+    onScrubTo: (Long) -> Unit,
+    onScrubEnd: () -> Unit,
+    onSeekTo: (Long) -> Unit
+) {
+    val touch = LocalTouchUi.current
+    val length = progress.length
+    val shownAt = scrubTo ?: progress.position.longValue
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TimeText(clock(shownAt), highlighted = scrubTo != null)
+        TimeBar(
+            position = shownAt,
+            buffered = progress.buffered.longValue,
+            duration = length,
+            onStep = onStep,
+            onScrubTo = onScrubTo,
+            onScrubEnd = onScrubEnd,
+            onSeekTo = onSeekTo,
+            modifier = Modifier.weight(1f).padding(horizontal = if (touch) 12.dp else 20.dp)
+        )
+        TimeText(if (length > 0) clock(length) else "", highlighted = false)
     }
 }
 
@@ -536,7 +578,7 @@ private fun ControlButton(
                 icon,
                 contentDescription = label,
                 modifier = Modifier.size(size * 0.5f),
-                colorFilter = ColorFilter.tint(if (focused) OnAccent else FluxOnSurface)
+                colorFilter = ColorFilter.tint(if (focused) FluxOnAccent else FluxOnSurface)
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -638,6 +680,7 @@ private fun trackLabel(format: Format, number: Int): String {
  * remote starts on the one in use; OK or a tap chooses, which closes it, as Back or a tap beside it
  * does.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TrackPanel(choices: TrackChoices, onChoose: (TrackChoice) -> Unit, onClose: () -> Unit) {
     val touch = LocalTouchUi.current
@@ -667,8 +710,11 @@ private fun TrackPanel(choices: TrackChoices, onChoose: (TrackChoice) -> Unit, o
                 )
                 // A tap on the panel itself is not one beside it.
                 .pointerInput(Unit) { detectTapGestures { } }
+                // ◀ ▲ ▼ at its edges stay in it: the controls under it took the focus, out of sight.
+                .focusProperties { exit = { FocusRequester.Cancel } }
+                .focusGroup()
                 .clip(RoundedCornerShape(if (touch) 16.dp else 0.dp))
-                .background(Color(0xF2080C14))
+                .background(FluxPanel)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = if (touch) 20.dp else 36.dp, vertical = if (touch) 18.dp else 32.dp)
         ) {
@@ -698,7 +744,7 @@ private fun TrackPanel(choices: TrackChoices, onChoose: (TrackChoice) -> Unit, o
 private fun ChoiceRow(choice: TrackChoice, focusRequester: FocusRequester?, onClick: () -> Unit) {
     val touch = LocalTouchUi.current
     var focused by remember { mutableStateOf(false) }
-    val text = if (focused) OnAccent else FluxOnSurface
+    val text = if (focused) FluxOnAccent else FluxOnSurface
     Row(
         Modifier
             .fillMaxWidth()
@@ -708,13 +754,15 @@ private fun ChoiceRow(choice: TrackChoice, focusRequester: FocusRequester?, onCl
             .clip(RoundedCornerShape(10.dp))
             .selectable(selected = choice.selected, role = Role.RadioButton, onClick = onClick)
             .background(if (focused) FluxAccent else Color.Transparent)
+            // The white border of every focused control on a TV (REQ-SEN-015).
+            .border(3.dp, if (focused && !touch) FluxFocus else Color.Transparent, RoundedCornerShape(10.dp))
             .padding(horizontal = 14.dp, vertical = if (touch) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BasicText(
             if (choice.selected) "✓" else "",
             modifier = Modifier.width(if (touch) 24.dp else 32.dp),
-            style = TextStyle(color = if (focused) OnAccent else FluxAccent, fontSize = if (touch) 17.sp else 22.sp, fontWeight = FontWeight.Bold)
+            style = TextStyle(color = if (focused) FluxOnAccent else FluxAccent, fontSize = if (touch) 17.sp else 22.sp, fontWeight = FontWeight.Bold)
         )
         BasicText(
             choice.label,

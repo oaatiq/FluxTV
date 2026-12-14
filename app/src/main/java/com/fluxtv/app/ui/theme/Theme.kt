@@ -19,19 +19,33 @@ val FluxMuted = Color(0xFFB7C2D0)
 val FluxFocus = Color(0xFFFFFFFF)
 val FluxWarning = Color(0xFFFFC53D)
 
+/** Text and signs on the accent's fill: a focused control's, or a chosen one's. */
+val FluxOnAccent = Color(0xFF00131C)
+
+/** Behind a few words over the picture (the banner, the clock), the picture still seen through it. */
+val FluxScrim = Color(0xCC0A0F18)
+
+/** A panel over the picture (the channel list, a film's sound and subtitles), nearly opaque. */
+val FluxPanel = Color(0xF2080C14)
+
+/** The background of a whole screen of its own (films and series). */
+val FluxPage = Color(0xFF080C14)
+
+// Made once: FluxTheme is composed again whenever FluxApp is.
+private val FluxColors = darkColorScheme(
+    primary = FluxAccent,
+    onPrimary = FluxOnAccent,
+    background = FluxBackground,
+    onBackground = FluxOnSurface,
+    surface = FluxSurface,
+    onSurface = FluxOnSurface,
+    surfaceVariant = FluxSurfaceVariant,
+    onSurfaceVariant = FluxMuted
+)
+
 @Composable
 fun FluxTheme(content: @Composable () -> Unit) {
-    val colors = darkColorScheme(
-        primary = FluxAccent,
-        onPrimary = Color(0xFF00131C),
-        background = FluxBackground,
-        onBackground = FluxOnSurface,
-        surface = FluxSurface,
-        onSurface = FluxOnSurface,
-        surfaceVariant = FluxSurfaceVariant,
-        onSurfaceVariant = FluxMuted
-    )
-    MaterialTheme(colorScheme = colors, content = content)
+    MaterialTheme(colorScheme = FluxColors, content = content)
 }
 
 /**

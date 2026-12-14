@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -85,7 +86,9 @@ import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
+import com.fluxtv.app.ui.theme.FluxOnAccent
 import com.fluxtv.app.ui.theme.FluxOnSurface
+import com.fluxtv.app.ui.theme.FluxPanel
 import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.LocalTextScale
@@ -363,7 +366,7 @@ fun ChannelListOverlay(
             modifier = Modifier
                 .fillMaxHeight()
                 .width(panelWidth)
-                .background(Color(0xF2080C14))
+                .background(FluxPanel)
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown) {
                         when (event.key) {
@@ -679,15 +682,25 @@ private fun ChannelSearchField(
             .background(FluxSurface)
             .border(3.dp, if (focused) FluxFocus else FluxSurfaceVariant, shape),
         decorationBox = { field ->
-            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 18.dp), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) {
-                    BasicText(
-                        "\uD83D\uDD0D  Find a channel",
-                        maxLines = 1,
-                        style = TextStyle(color = if (focused) FluxOnSurface else FluxMuted, fontSize = 20.sp)
-                    )
+            Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                // A drawn magnifier, not the emoji: in the text's colour, and the same on every TV's fonts.
+                Image(
+                    Icons.Filled.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp * LocalTextScale.current),
+                    colorFilter = ColorFilter.tint(if (focused) FluxOnSurface else FluxMuted)
+                )
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        BasicText(
+                            "Find a channel",
+                            maxLines = 1,
+                            style = TextStyle(color = if (focused) FluxOnSurface else FluxMuted, fontSize = 20.sp)
+                        )
+                    }
+                    field()
                 }
-                field()
             }
         }
     )
@@ -733,7 +746,7 @@ private fun RailButton(
                 painter,
                 contentDescription = label,
                 modifier = Modifier.size(26.dp),
-                colorFilter = ColorFilter.tint(if (focused) OnAccent else FluxMuted)
+                colorFilter = ColorFilter.tint(if (focused) FluxOnAccent else FluxMuted)
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -749,5 +762,3 @@ private fun RailButton(
         )
     }
 }
-
-private val OnAccent = Color(0xFF00131C)

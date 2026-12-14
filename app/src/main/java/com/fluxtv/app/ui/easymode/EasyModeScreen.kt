@@ -46,6 +46,7 @@ import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
+import com.fluxtv.app.ui.theme.FluxOnAccent
 import com.fluxtv.app.ui.theme.FluxOnSurface
 
 /**
@@ -272,14 +273,12 @@ private fun OpenSettingsPrompt() {
             Icons.Filled.Settings,
             contentDescription = null,
             modifier = Modifier.size(26.dp),
-            colorFilter = ColorFilter.tint(OnAccent)
+            colorFilter = ColorFilter.tint(FluxOnAccent)
         )
         Spacer(Modifier.width(12.dp))
         BasicText(
             "Open Settings",
-            style = TextStyle(color = OnAccent, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            style = TextStyle(color = FluxOnAccent, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
         )
     }
 }
-
-private val OnAccent = Color(0xFF00131C)

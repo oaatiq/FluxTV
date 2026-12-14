@@ -292,20 +292,26 @@ private fun PinGate(expected: String, onUnlock: () -> Unit, onCancel: () -> Unit
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
+    val unlock: () -> Unit = { if (pin == expected) onUnlock() else error = true }
+
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
             SectionTitle("Enter settings PIN")
+            // Dots, not the digits, for whoever looks at the screen too; the keyboard's Done unlocks.
             FluxTextField(
                 label = "PIN",
                 value = pin,
                 onValueChange = { pin = it.filter { c -> c.isDigit() }.take(8); error = false },
                 modifier = Modifier.formWidth(0.35f),
                 focusRequester = focus,
-                keyboardType = KeyboardType.NumberPassword
+                keyboardType = KeyboardType.NumberPassword,
+                password = true,
+                onDone = unlock
             )
-            if (error) BasicText("Incorrect PIN", style = TextStyle(color = FluxAccent, fontSize = 18.sp))
+            // In the warning colour, and in words (REQ-SEN-013): the accent read as all was well.
+            if (error) BasicText("Incorrect PIN", style = TextStyle(color = FluxWarning, fontSize = 18.sp, fontWeight = FontWeight.SemiBold))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                FluxButton("Unlock") { if (pin == expected) onUnlock() else error = true }
+                FluxButton("Unlock", onClick = unlock)
                 FluxButton("Cancel") { onCancel() }
             }
         }

@@ -441,10 +441,10 @@ sections) is met in this implementation.
   behind a button in the controls and the optional PIN (REQ-CFG); the same text sizes, guide, clock
   and recovery (Try again, with Previous / Next / Channels sideways).
 - **Settings by touch** — a Back button on each screen, buttons that wrap on a narrow screen
-  (`ButtonRow`), full-width fields (`formWidth`), no initial focus highlight, one scrolling
-  Diagnostics list. Adding a playlist is *A link* or *A login*, with what the provider sent pasted
-  in (see *Adding a playlist by what the provider gave*); *Send it from another phone* shows the QR
-  code for another phone to send one.
+  (`ButtonRow`), full-width fields, at most 600 dp wide on a tablet (`formWidth`), no initial focus
+  highlight, one scrolling Diagnostics list. Adding a playlist is *A link* or *A login*, with what
+  the provider sent pasted in (see *Adding a playlist by what the provider gave*); *Send it from
+  another phone* shows the QR code for another phone to send one.
 - **A phone is not a TV turning on** — the boot receiver is switched off and returns at once
   (`FluxTvApplication.setBootReceiverEnabled`, `BootReceiver`), and `StandbyWatcher` and the Shizuku
   helper are not started, so FluxTV never opens itself on a phone's unlock or restart. Their

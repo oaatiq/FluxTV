@@ -58,13 +58,12 @@ import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxMuted
 import com.fluxtv.app.ui.theme.FluxOnSurface
+import com.fluxtv.app.ui.theme.FluxScrim
 import com.fluxtv.app.ui.theme.LocalTextScale
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private val Scrim = Color(0xCC0A0F18)
 
 private const val MINUTE_MS = 60_000L
 
@@ -116,7 +115,7 @@ private fun ClockCard() {
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(Scrim)
+            .background(FluxScrim)
             .padding(horizontal = 28.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.End
     ) {
@@ -161,7 +160,7 @@ fun ChannelInfoBanner(channel: Channel, guide: Guide, brief: Boolean = false) {
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(16.dp))
-                .background(Scrim)
+                .background(FluxScrim)
                 .padding(horizontal = 28.dp, vertical = 20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -409,7 +408,7 @@ fun TransientMessage(message: String) {
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .background(Scrim)
+                .background(FluxScrim)
                 .padding(horizontal = 24.dp, vertical = 14.dp)
         ) {
             BasicText(message, style = TextStyle(color = FluxOnSurface, fontSize = 22.sp))

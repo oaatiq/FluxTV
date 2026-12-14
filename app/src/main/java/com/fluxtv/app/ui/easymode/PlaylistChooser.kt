@@ -48,13 +48,12 @@ import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
+import com.fluxtv.app.ui.theme.FluxOnAccent
 import com.fluxtv.app.ui.theme.FluxOnSurface
 import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
 import com.fluxtv.app.ui.theme.FluxWarning
 import com.fluxtv.app.ui.theme.LocalTouchUi
-
-private val OnAccent = Color(0xFF00131C)
 
 /**
  * The Viewer's choice of playlist, over the picture, on a TV and on a phone: the saved playlists by the
@@ -136,8 +135,8 @@ private fun PlaylistChoice(
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
-    val text = if (focused) OnAccent else FluxOnSurface
-    val muted = if (focused) OnAccent else FluxMuted
+    val text = if (focused) FluxOnAccent else FluxOnSurface
+    val muted = if (focused) FluxOnAccent else FluxMuted
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -178,7 +177,7 @@ private fun PlaylistChoice(
                 tag,
                 maxLines = 1,
                 style = TextStyle(
-                    color = if (focused) OnAccent else FluxAccent,
+                    color = if (focused) FluxOnAccent else FluxAccent,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold
                 )

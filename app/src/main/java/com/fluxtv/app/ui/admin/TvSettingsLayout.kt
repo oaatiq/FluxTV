@@ -75,6 +75,7 @@ import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxBackground
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
+import com.fluxtv.app.ui.theme.FluxOnAccent
 import com.fluxtv.app.ui.theme.FluxOnSurface
 import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
@@ -163,7 +164,6 @@ internal fun TvSettingsHome(
 private const val MENU_FRACTION = 0.46f
 
 private val DividerColor = Color(0x33FFFFFF)
-private val OnAccent = Color(0xFF00131C)
 
 /**
  * One line of the menu: its icon, its name, its state in a word or two, and › for a part of Settings.
@@ -174,7 +174,7 @@ private val OnAccent = Color(0xFF00131C)
 private fun TvMenuRow(entry: TvMenuEntry, focusRequester: FocusRequester, onFocused: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
-    val content = if (focused) OnAccent else FluxOnSurface
+    val content = if (focused) FluxOnAccent else FluxOnSurface
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -203,7 +203,7 @@ private fun TvMenuRow(entry: TvMenuEntry, focusRequester: FocusRequester, onFocu
             entry.icon,
             contentDescription = null,
             modifier = Modifier.size(26.dp),
-            colorFilter = ColorFilter.tint(if (focused) OnAccent else FluxAccent)
+            colorFilter = ColorFilter.tint(if (focused) FluxOnAccent else FluxAccent)
         )
         Spacer(Modifier.width(16.dp))
         BasicText(
@@ -220,7 +220,7 @@ private fun TvMenuRow(entry: TvMenuEntry, focusRequester: FocusRequester, onFocu
                 modifier = Modifier.widthIn(max = 150.dp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = if (focused) OnAccent else FluxMuted, fontSize = 17.sp)
+                style = TextStyle(color = if (focused) FluxOnAccent else FluxMuted, fontSize = 17.sp)
             )
         }
         if (entry.opens) {
@@ -229,7 +229,7 @@ private fun TvMenuRow(entry: TvMenuEntry, focusRequester: FocusRequester, onFocu
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 modifier = Modifier.size(26.dp),
-                colorFilter = ColorFilter.tint(if (focused) OnAccent else FluxMuted)
+                colorFilter = ColorFilter.tint(if (focused) FluxOnAccent else FluxMuted)
             )
         } else {
             // Lines up the values of the actions with those of the parts above them.
@@ -528,7 +528,7 @@ private fun TvSettingRow(
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
-    val content = if (focused) OnAccent else FluxOnSurface
+    val content = if (focused) FluxOnAccent else FluxOnSurface
     val kind = item.kind
     val action: Modifier = when (kind) {
         is TvSettingKind.Toggle -> Modifier.toggleable(value = kind.on, role = Role.Switch, onValueChange = kind.onToggle)
@@ -582,13 +582,13 @@ private fun TvSettingRow(
                     note,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = if (focused) OnAccent else FluxWarning, fontSize = 15.sp)
+                    style = TextStyle(color = if (focused) FluxOnAccent else FluxWarning, fontSize = 15.sp)
                 )
             }
         }
         Spacer(Modifier.width(12.dp))
         val valueStyle = TextStyle(
-            color = if (focused) OnAccent else FluxMuted,
+            color = if (focused) FluxOnAccent else FluxMuted,
             fontSize = 17.sp,
             fontWeight = FontWeight.SemiBold
         )
@@ -627,7 +627,7 @@ private fun TvSettingRow(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
                     modifier = Modifier.size(24.dp),
-                    colorFilter = ColorFilter.tint(if (focused) OnAccent else FluxMuted)
+                    colorFilter = ColorFilter.tint(if (focused) FluxOnAccent else FluxMuted)
                 )
             }
         }
@@ -640,7 +640,7 @@ private fun StepArrow(icon: ImageVector, shown: Boolean, enabled: Boolean) {
         icon,
         contentDescription = null,
         modifier = Modifier.size(24.dp).alpha(if (!shown) 0f else if (enabled) 1f else 0.3f),
-        colorFilter = ColorFilter.tint(OnAccent)
+        colorFilter = ColorFilter.tint(FluxOnAccent)
     )
 }
 

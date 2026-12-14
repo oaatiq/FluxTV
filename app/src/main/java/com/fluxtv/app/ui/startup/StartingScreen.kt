@@ -16,8 +16,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,7 +58,9 @@ fun StartingScreen(message: String, networkLost: Boolean = false, progress: Load
             Spacer(Modifier.height(24.dp))
             BasicText(
                 message,
-                modifier = Modifier.alpha(alpha),
+                // Read as the layer is drawn: the pulse redraws the line, without composing the screen
+                // again at every frame while the playlist is read.
+                modifier = Modifier.graphicsLayer { this.alpha = alpha },
                 style = TextStyle(color = FluxOnSurface, fontSize = 24.sp)
             )
             if (progress != null && !networkLost) {

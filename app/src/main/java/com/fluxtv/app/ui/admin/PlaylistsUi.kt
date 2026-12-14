@@ -94,6 +94,7 @@ import com.fluxtv.app.ui.components.formWidth
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
 import com.fluxtv.app.ui.theme.FluxMuted
+import com.fluxtv.app.ui.theme.FluxOnAccent
 import com.fluxtv.app.ui.theme.FluxOnSurface
 import com.fluxtv.app.ui.theme.FluxSurface
 import com.fluxtv.app.ui.theme.FluxSurfaceVariant
@@ -102,7 +103,6 @@ import com.fluxtv.app.ui.theme.LocalTouchUi
 import kotlinx.coroutines.delay
 
 /** The dark of text on the accent, as the theme's onPrimary. */
-private val OnAccent = Color(0xFF00131C)
 
 /** The background of an icon in the accent: the accent, faint. */
 private val AccentFaint = FluxAccent.copy(alpha = 0.16f)
@@ -421,11 +421,11 @@ private fun TvAddTile(
         }
         BasicText(
             title,
-            style = TextStyle(color = if (focused) OnAccent else FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            style = TextStyle(color = if (focused) FluxOnAccent else FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         )
         BasicText(
             text,
-            style = if (focused) TextStyle(color = OnAccent, fontSize = 17.sp, fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Normal)
+            style = if (focused) TextStyle(color = FluxOnAccent, fontSize = 17.sp, fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Normal)
             else givesStyle(accent, 17.sp)
         )
         if (sample != null) {
@@ -507,8 +507,8 @@ private fun SavedPlaylistRow(
     val kind = playlistKind(playlist)
     val account = playlist.account?.takeIf { kind == PlaylistKind.LOGIN }?.let { accountLine(it, nowMs) }
     val shape = RoundedCornerShape(14.dp)
-    val text = if (focused) OnAccent else FluxOnSurface
-    val muted = if (focused) OnAccent else FluxMuted
+    val text = if (focused) FluxOnAccent else FluxOnSurface
+    val muted = if (focused) FluxOnAccent else FluxMuted
     val kindIcon = when (kind) {
         PlaylistKind.LOGIN -> painterResource(R.drawable.ic_key)
         PlaylistKind.LINK -> painterResource(R.drawable.ic_link)
@@ -614,7 +614,7 @@ private fun UseButton(busy: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     val color = when {
-        focused -> OnAccent
+        focused -> FluxOnAccent
         busy -> FluxMuted
         else -> FluxAccent
     }
@@ -644,7 +644,7 @@ private fun UseButton(busy: Boolean, onClick: () -> Unit) {
 @Composable
 private fun StatusLine(line: AccountLine, onAccent: Boolean) {
     val color = when {
-        onAccent -> OnAccent
+        onAccent -> FluxOnAccent
         line.warning -> FluxWarning
         else -> FluxMuted
     }
@@ -671,11 +671,11 @@ private fun StatusLine(line: AccountLine, onAccent: Boolean) {
 /** "✓ IN USE", beside the name of the playlist TV shows. */
 @Composable
 private fun InUseTag(onAccent: Boolean) {
-    val color = if (onAccent) OnAccent else FluxAccent
+    val color = if (onAccent) FluxOnAccent else FluxAccent
     Row(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (onAccent) OnAccent.copy(alpha = 0.14f) else AccentFaint)
+            .background(if (onAccent) FluxOnAccent.copy(alpha = 0.14f) else AccentFaint)
             .padding(start = 6.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1184,14 +1184,14 @@ private fun IconTile(
         modifier = Modifier
             .size(size)
             .clip(RoundedCornerShape(size * 0.28f))
-            .background(if (onAccent) OnAccent.copy(alpha = 0.14f) else background),
+            .background(if (onAccent) FluxOnAccent.copy(alpha = 0.14f) else background),
         contentAlignment = Alignment.Center
     ) {
         Image(
             icon,
             contentDescription = null,
             modifier = Modifier.size(iconSize),
-            colorFilter = ColorFilter.tint(if (onAccent) OnAccent else tint)
+            colorFilter = ColorFilter.tint(if (onAccent) FluxOnAccent else tint)
         )
     }
 }
@@ -1203,12 +1203,12 @@ private fun Tag(text: String, modifier: Modifier = Modifier, onAccent: Boolean =
         text,
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(if (onAccent) OnAccent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.1f))
+            .background(if (onAccent) FluxOnAccent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.1f))
             .padding(horizontal = 6.dp, vertical = 1.dp),
         maxLines = 1,
         softWrap = false,
         style = TextStyle(
-            color = if (onAccent) OnAccent else TagText,
+            color = if (onAccent) FluxOnAccent else TagText,
             fontSize = size,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.5.sp
@@ -1229,11 +1229,11 @@ private fun SampleBox(
         text,
         modifier = modifier
             .clip(RoundedCornerShape(9.dp))
-            .background(if (onAccent) OnAccent.copy(alpha = 0.12f) else SampleBackground)
+            .background(if (onAccent) FluxOnAccent.copy(alpha = 0.12f) else SampleBackground)
             .padding(horizontal = 9.dp, vertical = 7.dp),
         maxLines = if (singleLine) 1 else Int.MAX_VALUE,
         overflow = TextOverflow.Ellipsis,
-        style = TextStyle(color = if (onAccent) OnAccent else FluxMuted, fontSize = size, fontFamily = FontFamily.Monospace)
+        style = TextStyle(color = if (onAccent) FluxOnAccent else FluxMuted, fontSize = size, fontFamily = FontFamily.Monospace)
     )
 }
 
