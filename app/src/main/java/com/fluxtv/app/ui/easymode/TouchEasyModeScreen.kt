@@ -65,7 +65,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
@@ -220,7 +219,7 @@ private val MiniOutline = Color(0x40FFFFFF)
  * aiming at Next cannot land on it; and taller channel and category rows, with larger text. FluxTV's
  * are as they were. Text size in Preferences enlarges the text of either, as before.
  */
-private object TouchSize {
+internal object TouchSize {
     val large = BuildConfig.LARGE_TOUCH_CONTROLS
     // The ★ of the channel playing, beside its name (upright, MotionTV).
     val favorite = if (large) 56.dp else 48.dp
@@ -264,8 +263,8 @@ private object TouchSize {
  * playing (as on the TV). [picking]: the list of all the categories is shown instead of a category's
  * channels, with [categoryQuery] typed in its search. [query]: the search within the category
  * browsed, its field opened by the search button ([searchOpen]) and kept open while something is
- * typed in it. [searching]: a search field has the keyboard, so the upright layout gives the list
- * the room the card had.
+ * typed in it; [searchAll] takes it to All channels. [searching]: a search field has the keyboard, so
+ * the upright layout gives the list the room the card had.
  */
 @Stable
 private class BrowseState {
@@ -292,6 +291,17 @@ private class BrowseState {
         categoryQuery = ""
         query = ""
         searchOpen = false
+    }
+
+    /**
+     * The search typed in a category, through all the channels instead: All channels, with the same
+     * words in its field, for a channel the Viewer looked for in the wrong category.
+     */
+    fun searchAll() {
+        key = BROWSE_ALL
+        picking = false
+        categoryQuery = ""
+        searchOpen = true
     }
 
     /** Back to the list of all the categories, the search in the category left behind. */
@@ -1291,7 +1301,8 @@ private fun LandscapeChannelPanel(
  * (Favorites and All channels first, as on the TV); or, from "All categories", that list itself, a
  * full-width row each, with a search through their names. A search among the channels looks through
  * the category browsed (through all of them in All channels), by name or number, and is left behind
- * with it. None of it changes the channel playing: only a tap on a channel does. [onSettings]: a
+ * with it, unless "… more in all channels" under what it found takes it there. None of it changes
+ * the channel playing: only a tap on a channel does. [onSettings]: a
  * Settings button at the end of the top line, where the picture's own is not in sight.
  */
 @Composable
@@ -1421,7 +1432,7 @@ private fun CategoryPicker(
             }
             items(shown, key = { it.key }) { entry ->
                 val name = remember(entry.name, shower) { shower.show(entry.name) }
-                CategoryRow(name.text, name.badge, entry.count, isCurrent = entry.key == current) {
+                TouchCategoryRow(name.text, name.badge, entry.count, isCurrent = entry.key == current) {
                     focusManager.clearFocus()
                     browse.browse(entry.key)
                 }
@@ -1439,53 +1450,13 @@ private fun CategoryPicker(
     }
 }
 
-/** A category in the list of them: its name and how many channels; the one browsed is ticked. */
-@Composable
-private fun CategoryRow(name: String, badge: String?, count: Int, isCurrent: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = TouchSize.row)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (isCurrent) FluxSurfaceVariant else Color.Transparent)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = TouchSize.rowPadding),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.width(32.dp), contentAlignment = Alignment.CenterStart) {
-            if (isCurrent) Glyph(Icons.Filled.Check, FluxAccent, 22.dp)
-        }
-        if (badge != null) {
-            TagBadge(badge, fontSize = TouchSize.rowBadge)
-            Spacer(Modifier.width(8.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            InTextDirection(name) {
-                BasicText(
-                    name,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        color = FluxOnSurface,
-                        fontSize = TouchSize.rowName,
-                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
-                    )
-                )
-            }
-            if (isCurrent) {
-                BasicText("Currently browsing", style = TextStyle(color = FluxAccent, fontSize = 14.sp))
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        BasicText(count.toString(), style = TextStyle(color = FluxMuted, fontSize = TouchSize.chipCount))
-        Glyph(Icons.AutoMirrored.Filled.KeyboardArrowRight, FluxMuted, 24.dp)
-    }
-}
-
 /**
  * A category's channels, under "All categories" (back to the list of them), the search button and
  * the category's name between the arrows to the one before and after it. The list opens where it was
- * last left unfiltered ([savedAt]), or on the channel playing; a search looks in this category only.
+ * last left unfiltered ([savedAt]), or on the channel playing. A search lists this category's
+ * channels, and says how many more the other categories have, a tap away in All channels: on the TV,
+ * Find a channel looks through all of them, and a channel looked for in the wrong category was not
+ * found at all.
  */
 @Composable
 private fun CategoryChannels(
@@ -1521,9 +1492,12 @@ private fun CategoryChannels(
         if (key == BROWSE_ALL) channels else browsed.mapTo(HashSet()) { it.stableId }.let { ids -> channels.filter { it.stableId in ids } }
     }
     val shown = if (query.isNotEmpty()) foundHere else browsed
+    // The search goes through every channel; what it found outside this category, for All channels.
+    val elsewhere = if (key == BROWSE_ALL || query.isEmpty()) 0 else found?.channels?.size?.minus(foundHere.size) ?: 0
     val searchShown = browse.searchOpen || browse.query.isNotEmpty()
     val searchFocus = remember { FocusRequester() }
     val entry = entries.firstOrNull { it.key == key }
+    val shower = rememberNameShower(null)
     val neighbors = remember(entries, key) { neighborKeys(entries.map { it.key }, key) }
     val nameOf = { other: String? -> entries.firstOrNull { it.key == other }?.name }
     val go = { other: String? ->
@@ -1572,16 +1546,20 @@ private fun CategoryChannels(
             }
         }
         if (entry != null) {
-            CategorySwitcher(
-                entry,
+            val shown = remember(entry.name, shower) { shower.show(entry.name) }
+            TouchCategorySwitcher(
+                name = shown.text,
+                badge = shown.badge,
+                count = entry.count,
                 previous = nameOf(neighbors.first),
                 next = nameOf(neighbors.second),
                 onPrevious = { go(neighbors.first) },
                 onNext = { go(neighbors.second) },
-                onChooseCategory = {
+                onChoose = {
                     focusManager.clearFocus()
                     browse.pickCategory()
-                }
+                },
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
             )
         }
         if (searchShown) {
@@ -1599,11 +1577,27 @@ private fun CategoryChannels(
             // Opened by the search button: the keyboard comes with it.
             LaunchedEffect(Unit) { if (browse.query.isEmpty()) searchFocus.requestFocus() }
         }
-        if (query.isNotEmpty()) FoundCount(shown.size, Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+        if (query.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FoundCount(shown.size, Modifier.weight(1f))
+                if (elsewhere > 0) {
+                    Spacer(Modifier.width(8.dp))
+                    MoreFoundButton(elsewhere) {
+                        // The keyboard goes, so that what was found has the room.
+                        focusManager.clearFocus()
+                        browse.searchAll()
+                    }
+                }
+            }
+        }
         if (shown.isEmpty()) {
             BasicText(
                 when {
                     searching -> "Looking for “$query”…"
+                    query.isNotEmpty() && elsewhere > 0 -> "None in this category"
                     query.isNotEmpty() -> "No matching channels"
                     key == BROWSE_FAVORITES -> "No favorite channels yet.\nPress and hold a channel to add it."
                     else -> "No channels in this category"
@@ -1632,85 +1626,6 @@ private fun CategoryChannels(
     }
 }
 
-/**
- * The category browsed, between the arrows to the one before and the one after it in the list of all
- * of them: a card of its own, apart from the picture's Previous and Next, which change the channel.
- * An arrow with no category on its side is greyed out: the ends do not wrap around.
- */
-@Composable
-private fun CategorySwitcher(
-    entry: CategoryEntry,
-    previous: String?,
-    next: String?,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onChooseCategory: () -> Unit
-) {
-    val shower = rememberNameShower(null)
-    val shown = remember(entry.name, shower) { shower.show(entry.name) }
-    val shape = RoundedCornerShape(16.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .clip(shape)
-            .background(FluxSurface)
-            .border(1.dp, FluxSurfaceVariant, shape)
-            .padding(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        CategoryArrow(Icons.AutoMirrored.Filled.KeyboardArrowLeft, previous?.let { "Previous category: $it" } ?: "Previous category", previous != null, onPrevious)
-        Column(
-            Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(role = Role.Button, onClick = onChooseCategory)
-                .semantics { contentDescription = "Choose category: ${shown.text}" }
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicText(
-                    "CATEGORY",
-                    style = TextStyle(color = FluxMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                )
-                Glyph(Icons.Filled.KeyboardArrowDown, FluxMuted, 16.dp)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (shown.badge != null) {
-                    TagBadge(shown.badge, fontSize = TouchSize.chipBadge)
-                    Spacer(Modifier.width(6.dp))
-                }
-                BasicText(
-                    shown.text,
-                    modifier = Modifier.weight(1f, fill = false),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = FluxOnSurface, fontSize = TouchSize.chipText, fontWeight = FontWeight.Bold)
-                )
-                Spacer(Modifier.width(6.dp))
-                BasicText(entry.count.toString(), style = TextStyle(color = FluxMuted, fontSize = TouchSize.chipCount))
-            }
-        }
-        CategoryArrow(Icons.AutoMirrored.Filled.KeyboardArrowRight, next?.let { "Next category: $it" } ?: "Next category", next != null, onNext)
-    }
-}
-
-/** An arrow of [CategorySwitcher]: faint, and not to be pressed, at either end of the categories. */
-@Composable
-private fun CategoryArrow(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(48.dp)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.35f }
-            .clip(RoundedCornerShape(12.dp))
-            .background(FluxSurfaceVariant)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center
-    ) { Glyph(icon, FluxAccent, 28.dp) }
-}
-
 /** How many channels a search found. */
 @Composable
 private fun FoundCount(count: Int, modifier: Modifier) {
@@ -1721,6 +1636,34 @@ private fun FoundCount(count: Int, modifier: Modifier) {
         overflow = TextOverflow.Ellipsis,
         style = TextStyle(color = FluxMuted, fontSize = TouchSize.foundText)
     )
+}
+
+/**
+ * How many more channels a category's search found in the other categories, outlined in the accent
+ * colour as the Movies and Series chips are: a tap shows them all, in All channels.
+ */
+@Composable
+private fun MoreFoundButton(count: Int, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(TouchSize.chip / 2)
+    val label = if (count == 1) "1 more in all channels" else "$count more in all channels"
+    Row(
+        Modifier
+            .heightIn(min = TouchSize.chip)
+            .clip(shape)
+            .border(2.dp, FluxAccent, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BasicText(
+            label,
+            modifier = Modifier.weight(1f, fill = false),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(color = FluxOnSurface, fontSize = TouchSize.chipCount, fontWeight = FontWeight.SemiBold)
+        )
+        Glyph(Icons.AutoMirrored.Filled.KeyboardArrowRight, FluxAccent, 22.dp)
+    }
 }
 
 /**

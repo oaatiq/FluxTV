@@ -133,7 +133,13 @@ import com.fluxtv.app.ui.components.TagBadge
 import com.fluxtv.app.ui.components.TouchBackButton
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.easymode.InstantScroll
+import com.fluxtv.app.ui.easymode.SearchField
+import com.fluxtv.app.ui.easymode.TouchCategoryRow
+import com.fluxtv.app.ui.easymode.TouchCategorySwitcher
+import com.fluxtv.app.ui.easymode.TouchSize
 import com.fluxtv.app.ui.easymode.WaitingDots
+import com.fluxtv.app.ui.easymode.foldForSearch
+import com.fluxtv.app.ui.easymode.neighborKeys
 import com.fluxtv.app.ui.easymode.withoutSharedStart
 import com.fluxtv.app.ui.theme.FluxAccent
 import com.fluxtv.app.ui.theme.FluxFocus
@@ -253,6 +259,12 @@ private class BrowseMemory {
 
     /** The list of languages was just closed: the focus goes back to its button. */
     var refocusLanguages = false
+
+    /**
+     * The phone's list of categories is open, in the grid's place: kept here so that Languages, opened
+     * from it, comes back to it rather than to the grid.
+     */
+    var pickingCategory by mutableStateOf(false)
 
     /** The TV grid's posters, once it has been laid out: for reading the next categories' posters ahead. */
     var posterLayout: PosterLayout? = null
@@ -778,6 +790,27 @@ private fun TouchBrowse(
     onBack: () -> Unit
 ) {
     val entries = view.entries
+    val key = lib.categoryKey
+    if (memory.pickingCategory) {
+        TouchCategoryPicker(
+            entries = entries,
+            current = key,
+            backLabel = kindLabel(lib.kind),
+            hiddenLanguages = prefs.hiddenLanguages.size,
+            openLanguages = openLanguages,
+            onPick = {
+                memory.pickingCategory = false
+                if (it != key) model.selectCategory(it)
+            },
+            onClose = { memory.pickingCategory = false }
+        )
+        return
+    }
+    val focusManager = LocalFocusManager.current
+    // The category browsed, between the arrows to the one before and after it; tapping its name opens
+    // the list of them all, with a search. Not while a search shows what it found instead. Also when
+    // every category is hidden by its language: the list is where Languages is, to show them again.
+    val switcher = lib.results == null && (entries.isNotEmpty() || prefs.hiddenLanguages.isNotEmpty())
     Column(Modifier.fillMaxSize().background(FluxPage).overscan()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TouchBackButton("Live TV", onClick = onBack)
@@ -786,27 +819,136 @@ private fun TouchBrowse(
         }
         Spacer(Modifier.height(10.dp))
         LibrarySearchField(lib.query, LibraryModel.noun(lib.kind), model, Modifier.fillMaxWidth())
-        if (lib.results == null && entries.isNotEmpty()) {
+        if (switcher) {
             Spacer(Modifier.height(10.dp))
-            val start = remember(entries) { entries.indexOfFirst { it.key == lib.categoryKey }.coerceAtLeast(0) }
-            val rowState = rememberLazyListState(initialFirstVisibleItemIndex = start)
-            LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item(key = "\u0000languages") {
-                    TouchChip(if (prefs.hiddenLanguages.isEmpty()) "Languages" else "Languages · ${prefs.hiddenLanguages.size} hidden", false, openLanguages)
-                }
-                items(entries, key = { it.key }) { entry ->
-                    TouchChip(entry.badge?.let { "$it · ${entry.name}" } ?: entry.name, entry.key == lib.categoryKey) { model.selectCategory(entry.key) }
-                }
+            val current = entries.firstOrNull { it.key == key }
+            val neighbors = remember(entries, key) {
+                if (key == null) null to entries.firstOrNull()?.key else neighborKeys(entries.map { it.key }, key)
             }
+            val nameOf = { other: String? -> entries.firstOrNull { it.key == other }?.let(::spokenName) }
+            TouchCategorySwitcher(
+                name = current?.name ?: "Choose a category",
+                badge = current?.badge,
+                // How many there are is on the line under it, once they are read.
+                count = null,
+                previous = nameOf(neighbors.first),
+                next = nameOf(neighbors.second),
+                onPrevious = { neighbors.first?.let(model::selectCategory) },
+                onNext = { neighbors.second?.let(model::selectCategory) },
+                onChoose = {
+                    focusManager.clearFocus()
+                    memory.pickingCategory = true
+                }
+            )
         }
         Spacer(Modifier.height(12.dp))
-        GridHeading(view.heading, view.load, lib.updated && lib.results == null) {
+        GridHeading(
+            // The switcher says the category already: under it, only how many it holds.
+            title = if (switcher) null else view.heading,
+            load = view.load,
+            updated = lib.updated && lib.results == null,
+            countWords = { countOf(it, lib.kind) }
+        ) {
             if (view.orderShown) TouchChip(prefs.order.label, false) { prefs.setOrder(prefs.order.next) }
         }
         Spacer(Modifier.height(8.dp))
         TouchPosterGrid(view.load, model, Modifier.weight(1f), emptyText(lib), memory, view.listKey, view.loadingText, view.emptySeries)
     }
 }
+
+/**
+ * The phone's list of the categories of films or series, in the grid's place: a search through their
+ * names at its top, as the channels' list of categories has, and Languages first, to show or hide
+ * those of a language. A provider can have hundreds of categories, which a row of chips to swipe
+ * through hid but for the first few. Tapping one shows what it holds; Back, or the arrow at the top,
+ * goes back to the grid as it was.
+ */
+@Composable
+private fun TouchCategoryPicker(
+    entries: List<CategoryEntry>,
+    current: String?,
+    backLabel: String,
+    hiddenLanguages: Int,
+    openLanguages: () -> Unit,
+    onPick: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    BackHandler(onBack = onClose)
+    val focusManager = LocalFocusManager.current
+    var query by remember { mutableStateOf("") }
+    val wanted = query.trim()
+    // Each name folded for search once, not again at each letter typed.
+    val folded = remember(entries) { entries.map { foldForSearch(spokenName(it)) } }
+    val shown = remember(entries, folded, wanted) {
+        if (wanted.isEmpty()) entries else foldForSearch(wanted).let { q -> entries.filterIndexed { i, _ -> folded[i].contains(q) } }
+    }
+    val unfiltered = wanted.isEmpty()
+    // Opened at the category browsed, with the one before it above it (Languages, before the first).
+    val listState = remember(unfiltered) {
+        LazyListState(if (unfiltered) entries.indexOfFirst { it.key == current }.coerceAtLeast(0) else 0)
+    }
+    Column(Modifier.fillMaxSize().background(FluxPage).overscan()) {
+        TouchBackButton(backLabel, onClick = onClose)
+        Spacer(Modifier.height(8.dp))
+        BasicText("Categories", style = TextStyle(color = FluxOnSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold))
+        Spacer(Modifier.height(10.dp))
+        SearchField(
+            value = query,
+            onValueChange = { query = it },
+            onFocusChange = {},
+            modifier = Modifier.fillMaxWidth(),
+            height = TouchSize.search,
+            textSize = TouchSize.searchText,
+            iconSize = TouchSize.searchIcon,
+            placeholder = "Search categories"
+        )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 4.dp)
+        ) {
+            if (unfiltered) {
+                item(key = "\u0000languages") {
+                    Box(Modifier.padding(vertical = 4.dp)) {
+                        TouchChip(if (hiddenLanguages == 0) "Languages" else "Languages · $hiddenLanguages hidden", false) {
+                            focusManager.clearFocus()
+                            openLanguages()
+                        }
+                    }
+                }
+            }
+            items(shown, key = { it.key }) { entry ->
+                TouchCategoryRow(entry.name, entry.badge, entry.count, isCurrent = entry.key == current) {
+                    focusManager.clearFocus()
+                    onPick(entry.key)
+                }
+            }
+            if (shown.isEmpty()) {
+                item(key = "\u0000none") {
+                    BasicText(
+                        when {
+                            !unfiltered -> "No category matches “$wanted”"
+                            hiddenLanguages > 0 -> "Every category is of a language hidden: Languages shows them again."
+                            else -> "No categories"
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = TextStyle(color = FluxMuted, fontSize = 16.sp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A category's name as it is read out and searched: with its language label first, "FR · Action". */
+private fun spokenName(entry: CategoryEntry): String = entry.badge?.let { "$it · ${entry.name}" } ?: entry.name
+
+/** Movies or Series, as their tabs say. */
+private fun kindLabel(kind: LibraryKind): String = if (kind == LibraryKind.MOVIES) "Movies" else "Series"
+
+/** How many films or series, in words: "1 film", "120 films", "8 series". */
+private fun countOf(count: Int, kind: LibraryKind): String =
+    if (kind == LibraryKind.MOVIES && count == 1) "1 film" else "$count ${LibraryModel.noun(kind)}"
 
 private fun emptyText(lib: LibraryUiState): String = when {
     lib.results != null -> "Nothing matches “${lib.query.trim()}”."
@@ -865,27 +1007,43 @@ private fun OrderChip(order: GridOrder, onClick: () -> Unit) {
 /**
  * The grid's title and how many it shows; [updated]: what a category held before was just replaced by
  * what the provider says it holds now, which differs (see [LibraryUiState.updated]). [end]: at the
- * right of the line (the order).
+ * right of the line (the order). With no [title] (the phone's category switcher above says it), only
+ * how many, in words ([countWords]).
  */
 @Composable
-private fun GridHeading(title: TaggedName, load: Load<List<Card>>, updated: Boolean, end: @Composable () -> Unit = {}) {
+private fun GridHeading(
+    title: TaggedName?,
+    load: Load<List<Card>>,
+    updated: Boolean,
+    countWords: (Int) -> String = { it.toString() },
+    end: @Composable () -> Unit = {}
+) {
     val touch = LocalTouchUi.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            title.tag?.let {
-                TagBadge(LanguageTags.badge(it), fontSize = if (touch) 13.sp else 16.sp)
-                Spacer(Modifier.width(10.dp))
+            if (title != null) {
+                title.tag?.let {
+                    TagBadge(LanguageTags.badge(it), fontSize = if (touch) 13.sp else 16.sp)
+                    Spacer(Modifier.width(10.dp))
+                }
+                BasicText(
+                    title.rest,
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = FluxOnSurface, fontSize = if (touch) 20.sp else 24.sp, fontWeight = FontWeight.Bold)
+                )
             }
-            BasicText(
-                title.rest,
-                modifier = Modifier.weight(1f, fill = false),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = FluxOnSurface, fontSize = if (touch) 20.sp else 24.sp, fontWeight = FontWeight.Bold)
-            )
             (load as? Load.Done)?.value?.size?.let { count ->
-                Spacer(Modifier.width(12.dp))
-                BasicText(count.toString(), style = TextStyle(color = FluxMuted, fontSize = if (touch) 14.sp else 20.sp))
+                if (title != null) {
+                    Spacer(Modifier.width(12.dp))
+                    BasicText(count.toString(), style = TextStyle(color = FluxMuted, fontSize = if (touch) 14.sp else 20.sp))
+                } else {
+                    BasicText(
+                        countWords(count),
+                        style = TextStyle(color = FluxOnSurface, fontSize = if (touch) 16.sp else 20.sp, fontWeight = FontWeight.SemiBold)
+                    )
+                }
             }
             if (updated) {
                 Spacer(Modifier.width(12.dp))

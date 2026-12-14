@@ -452,7 +452,9 @@ with a down chevron) to open the category list; selecting a row opens that categ
 arrows stop at the ends. Search and category navigation do not change playback; only tapping a
 channel does, and its visible row says **Playing**. Back closes search, then returns to the category
 list. Each category remembers its
-unfiltered scroll position, and a channel search does not carry into another category.
+unfiltered scroll position, and a channel search does not carry into another category. When the
+channels a search finds are not all in the category browsed, **N more in all channels** under them
+opens the same search in All channels.
 
 **Larger controls (MotionTV only).** The ★ sits beside the channel's name. Channel and category
 rows in the list are taller, with larger names and numbers. Sideways, Previous and Next, Pause,
@@ -810,13 +812,18 @@ place of their own: **Movies** and **Series**, under Settings in the rail at the
 channel list (◀ from the categories, then ▼), and first in the phone's row of categories. Only a
 playlist that is an account (signed in, or a `get.php` link) has them.
 
-- **Browse.** The provider's categories at the left (a row of chips on a phone), the films or
-  series of the one picked as posters, and **Continue watching** first once something has been
+- **Browse.** The provider's categories at the left, the films or series of the one picked as
+  posters, and **Continue watching** first once something has been
   started. The search field goes through the whole catalogue, ignoring case and accents. When no
   name holds what was typed, the names close to it are shown instead, under *Close to “…”*: a
   word with a letter wrong, missing, one too many or two swapped (*the crownd* finds *The Crown*);
   one letter in a word of four to seven, two in a longer one, none in a shorter word or a number.
   Movies and Series switch with one press at the top; Back returns to live TV.
+- **Categories on a phone.** The category browsed sits between ‹ and ›, for the one before and
+  after it, as the channels' does; tapping its name opens the list of all of them, in the posters'
+  place, with **Search categories** at its top. A provider can have hundreds, and the row of chips
+  that was there showed only the first few. Tapping one shows its posters; Back, or the arrow at the
+  top, goes back to the grid as it was.
 - **Posters on a TV.** Two rows show whole, as many posters across as the screen holds (five on a
   1280×720 TV), each with one line of title; the line under the grid gives the whole title, its
   year and rating, and what the keys do. ▲ ▼ move a row at a time, **CH+ CH−** (Page up, Page down)
@@ -826,7 +833,7 @@ playlist that is an account (signed in, or a `get.php` link) has them.
   newest first, A–Z, by year or top rated, the next one at each press; kept for next time.
 - **Languages.** The label a provider starts a name with (*|FR|*, *|MULTI|*, *[EN]*) shows as a
   small badge on the poster instead of in its title, and not at all in a category with the same
-  label. **Languages**, at the top (the first chip on a phone), lists the languages the categories
+  label. **Languages**, at the top (on a phone, first in the list of categories), lists the languages the categories
   have, with how many each: one turned off leaves out its categories, films and series, in the
   lists and in search, so a film the provider has in five languages shows once or twice.
 - **Search on a TV.** The keyboard's Search key moves to the first poster found; Back clears the

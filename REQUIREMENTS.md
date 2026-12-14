@@ -431,7 +431,9 @@ sections) is met in this implementation.
   the switcher's center category name (with a down chevron) also opens the category list, and
   selecting a category opens
   its channels immediately. The arrows stop at either end. Search is scoped to the browsed category (all channels in All channels);
-  category changes clear it and restore that category's unfiltered scroll position. Browsing,
+  when it finds channels outside it, **N more in all channels** carries the search into All channels
+  (`BrowseState.searchAll`). Category changes clear it and restore that category's unfiltered
+  scroll position. Browsing,
   searching and Back do not change playback; selecting a channel does, and its visible row says
   **Playing**. Press and hold a channel for a favorite, said in words
   (`AppViewModel.toggleFavorite(announce = true)`, REQ-SEN-013). Back closes search, returns to the
@@ -724,7 +726,9 @@ sections) is met in this implementation.
   instead of crashing every start.
 - **REQ-VOD-001..008** — An account with a provider (Xtream Codes) has its films and series in
   Movies and Series (`LibraryScreen`), reached from the TV channel list's rail and the phone's
-  category row. The catalogue is read one category at a time and kept 3 h; search streams the whole
+  category row. On a phone, the films' and series' categories have the channels' switcher and a
+  searchable list of them (`TouchCategorySwitcher`, `TouchCategoryRow` in `TouchCategories.kt`), with
+  Languages first in it. The catalogue is read one category at a time and kept 3 h; search streams the whole
   list and keeps the matches (`XtreamLibrary`). Live TV is stopped (its connection closed) while it
   is open and tuned again after. Films and episodes play in a player of their own (`VodPlayer`,
   `VodPlayerFactory`), with FluxTV's own controls for remote and touch (`FilmControls`: play/pause,
