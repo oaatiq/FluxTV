@@ -103,6 +103,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.imageLoader
 import coil.request.Disposable
 import com.fluxtv.app.data.library.WatchEntry
 import com.fluxtv.app.data.library.WatchRules
@@ -559,7 +560,7 @@ private fun TvBrowse(
         val layout = memory.posterLayout ?: return@LaunchedEffect
         val at = entries.indexOfFirst { it.key == key }
         if (at < 0) return@LaunchedEffect
-        val loader = posterLoader(context)
+        val loader = context.imageLoader
         val reading = ArrayList<Disposable>()
         try {
             for (entry in listOfNotNull(entries.getOrNull(at + 1), entries.getOrNull(at - 1))) {
@@ -1303,7 +1304,7 @@ private fun Poster(
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
     val request = remember(url, widthPx, heightPx) { posterRequest(context, url, widthPx, heightPx) }
-    NetworkImage(model = request, modifier = modifier, contentScale = contentScale, imageLoader = posterLoader(context))
+    NetworkImage(model = request, modifier = modifier, contentScale = contentScale)
 }
 
 @Composable

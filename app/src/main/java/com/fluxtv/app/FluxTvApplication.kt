@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.SystemClock
+import coil.ImageLoader
+import coil.ImageLoaderFactory
 import com.fluxtv.app.update.UpdateWorker
 import com.fluxtv.app.work.PlaylistRefreshWorker
 import kotlinx.coroutines.CoroutineScope
@@ -12,7 +14,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-class FluxTvApplication : Application() {
+class FluxTvApplication : Application(), ImageLoaderFactory {
 
     lateinit var container: AppContainer
         private set
@@ -64,6 +66,24 @@ class FluxTvApplication : Application() {
         }
         BootTrace.applicationReadyMs = SystemClock.elapsedRealtime()
     }
+
+    /**
+     * Coil's loader for every picture FluxTV shows (channels' logos, films' posters), in place of the
+     * one Coil builds by itself. Two things differ:
+     * - Its HTTP client is FluxTV's own for pictures ([AppContainer.imageHttpClient]), built at Coil's
+     *   first request, off the main thread. Coil's own gave a server's addresses in Android's order,
+     *   IPv6 first: on a network whose IPv6 goes nowhere, each new connection for a picture waits out
+     *   its connect timeout, 10 s, before it tries IPv4 ([com.fluxtv.app.data.remote.Ipv4FirstDns]).
+     * - A picture already on the box is shown from there without asking its server again. A picture
+     *   keeps its address, and image servers often send no caching headers: respecting them, Coil
+     *   asked again each time a picture showed, so a category's posters came one after another even
+     *   when they were all on the box. Posters had a loader of their own for that; logos now get the
+     *   same.
+     */
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .okHttpClient { container.imageHttpClient }
+        .respectCacheHeaders(false)
+        .build()
 
     /**
      * Off on a phone, so that a restart of the phone does not even start FluxTV's process; on (as the

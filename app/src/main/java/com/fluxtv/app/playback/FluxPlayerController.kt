@@ -1166,7 +1166,10 @@ class FluxPlayerController(
      * has not answered at all is left to the connection's own timeouts and to the watchdog
      * ([startBufferingWatchdog]), which waits for the answer to a request the provider took: some
      * hold it while they start the channel, others to answer at last with nothing in it
-     * ([nothingInTheAnswer]).
+     * ([nothingInTheAnswer]). So is one still holding a request of the channel when the time is up,
+     * its other requests answered: an HLS channel's playlists come at once, a few hundred bytes, and
+     * its first piece of video from a server that can take longer. Counted as silence, such a channel
+     * was started over at 6 s while that answer was on its way, and said not to be on at 14 s.
      */
     private fun startNoDataWatch() {
         noDataWatch?.cancel()
@@ -1177,7 +1180,11 @@ class FluxPlayerController(
         noDataWatch = scope.launch {
             delay(windowMs)
             if (bundle !== b || !onScreen || b.player.playbackState != Player.STATE_BUFFERING) return@launch
-            val seen = FirstSeconds.of(answers = b.received.opened - answers, bytes = b.received.bytes - bytes)
+            val seen = FirstSeconds.of(
+                answers = b.received.opened - answers,
+                bytes = b.received.bytes - bytes,
+                awaiting = b.calls.unansweredForMs() != null
+            )
             if (seen != FirstSeconds.SILENT) return@launch
             val reason = "the provider answered but sent nothing in ${windowMs / 1000} s"
             bufferingWatchdog?.cancel()
@@ -1934,9 +1941,11 @@ class FluxPlayerController(
             if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && rejoinLive()) return
             // The master playlist came from memory and the channel failed before it started: what it
             // lists may have run out. The provider is asked for it again at once, and it is not kept
-            // again. A fault once the channel plays (prepareStartMs is cleared then) is the network's.
+            // again, unless only a connection failed, which may have been the network's doing
+            // (RememberedPlaylists.failed). A fault once the channel plays (prepareStartMs is cleared
+            // then) is the network's.
             if (error.errorCode in LOAD_FAULTS && prepareStartMs > 0L && playlistFromMemory()) {
-                loadedAddress?.let(rememberedPlaylists::refuse)
+                loadedAddress?.let { rememberedPlaylists.failed(it, error.errorCode) }
                 logEvent(
                     "recovery",
                     "${currentChannel?.name}: the playlist kept from last time did not work " +

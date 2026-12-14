@@ -3,6 +3,7 @@ package com.fluxtv.app.playback
 import android.net.Uri
 import android.os.SystemClock
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
@@ -32,7 +33,8 @@ import kotlin.math.min
  *
  * A copy that does not work (a provider whose master playlist carries links that run out) is
  * forgotten, the channel is opened again the usual way at once ([FluxPlayerController]), and that
- * address is not kept again while FluxTV runs ([refused]).
+ * address is not kept again while FluxTV runs ([refused]). A connection that failed is let off once
+ * ([failed]): it may have been the network's doing.
  *
  * At most [MAX_PLAYLISTS] copies of at most [MAX_BYTES] each are kept: a few kilobytes in practice.
  * Used on Media3's loading threads and the main thread.
@@ -50,6 +52,9 @@ class RememberedPlaylists(
 
     /** Addresses whose copy did not work: never kept again while FluxTV runs. */
     private val refused = HashSet<String>()
+
+    /** Addresses whose copy was let off for a connection that failed, and has not worked since ([failed]). */
+    private val excused = HashSet<String>()
 
     /** The addresses answered from a copy since [newLoad]. */
     private val servedThisLoad = HashSet<String>()
@@ -85,9 +90,10 @@ class RememberedPlaylists(
         onTrial = false
     }
 
-    /** The current load plays: a fault from now on is not its copy's. */
-    fun started() {
+    /** The current load plays: a fault from now on is not its copy's, and a copy it was opened from worked. */
+    fun started() = synchronized(this) {
         onTrial = false
+        excused.removeAll(servedThisLoad)
     }
 
     /** Whether the current load was opened from a copy and has not started yet (ChannelLoadErrorPolicy). */
@@ -98,15 +104,40 @@ class RememberedPlaylists(
 
     /** [address]'s copy did not work: it goes, and is not kept again. */
     fun refuse(address: String) = synchronized(this) {
+        forget(address)
+        refused.add(address)
+    }
+
+    /**
+     * The channel opened from [address]'s copy failed before it started, with [errorCode] (a
+     * PlaybackException code). A provider refusing what the copy lists, or a playlist that cannot be
+     * read, is the copy's fault: it is refused ([refuse]). A connection that failed or timed out may
+     * be the network's alone (a Wi-Fi dropping for a moment, a phone moving from Wi-Fi to mobile
+     * data): the copy goes, but the provider's next answer is kept as before. It used to be refused
+     * too, and the channel lost its quicker start for as long as FluxTV ran. Should a copy fail that
+     * way again before one has worked, it is refused after all: a copy whose links lead nowhere would
+     * otherwise cost a failed connection at every return to the channel.
+     */
+    fun failed(address: String, errorCode: Int) = synchronized(this) {
+        if (errorCode in CONNECTION_FAULTS && excused.add(address)) forget(address) else refuse(address)
+    }
+
+    /** [address]'s copy goes, and the current load is no longer on trial. */
+    private fun forget(address: String) {
         kept.remove(address)
         servedThisLoad.remove(address)
-        refused.add(address)
         onTrial = false
     }
 
     companion object {
         const val MAX_PLAYLISTS = 8
         const val MAX_BYTES = 64 * 1024
+
+        /** A connection that failed or timed out: what [failed] lets off once. */
+        private val CONNECTION_FAULTS = setOf(
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        )
 
         /** How long a copy is used. */
         const val MAX_AGE_MS = 5 * 60_000L

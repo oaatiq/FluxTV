@@ -1,8 +1,6 @@
 package com.fluxtv.app.ui.library
 
 import android.content.Context
-import coil.ImageLoader
-import coil.imageLoader
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
@@ -24,18 +22,3 @@ fun posterRequest(context: Context, url: String, widthPx: Int, heightPx: Int = w
         .scale(Scale.FILL)
         .precision(Precision.INEXACT)
         .build()
-
-private var posterLoader: ImageLoader? = null
-
-/**
- * The image loader for posters: the app's ([imageLoader]), with the same memory and disk caches, but
- * a poster already on the box is shown from there without asking its server again. A poster keeps its
- * address; an image server that sends no caching headers had Coil ask it again each time a poster
- * showed, so a category's posters came one after another even when they were all on the box.
- * Main thread only.
- */
-fun posterLoader(context: Context): ImageLoader =
-    posterLoader ?: context.applicationContext.imageLoader.newBuilder()
-        .respectCacheHeaders(false)
-        .build()
-        .also { posterLoader = it }

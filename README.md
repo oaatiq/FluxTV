@@ -878,15 +878,19 @@ playlist that is an account (signed in, or a `get.php` link) has them.
 - **Up next.** In an episode's last 15 s, a card at the bottom right says which episode comes next
   and in how many seconds (*Starts in 12 seconds*), so it does not start without a word. It starts
   by itself as before; **Next** starts it at once, and **Back** stops before it.
-- **Quick to start and to seek.** A film starts once 1 s is in, as a seek does; the last 15 s stay
-  in memory, so 10 s back is instant; a seek lands on a keyframe within 2 s, with no decoding up to
-  the exact frame; files without an index (MPEG-TS) can be seeked in by their bitrate. Its sound in
-  the device's own language comes first. The TV's refresh rate follows the film's frame rate, as for
-  channels (Preferences): a 24 fps film on a TV left at 60 Hz judders.
-- **On a box with little memory** (apps get 192 MB or less), the buffer is capped at a quarter of
-  that, as live TV's, and all of it is for what comes next: the last 15 s are not kept, which in a
-  high-bitrate film took nearly the whole cap and left a second or two ahead. 10 s back then reads
-  from the provider again, a second or so.
+- **Quick to start and to seek.** A film starts once 1 s is in, as a seek does; the last seconds
+  played stay in memory where there is room (below), so 10 s back is instant; a seek lands on a
+  keyframe within 2 s, with no decoding up to the exact frame; files without an index (MPEG-TS) can
+  be seeked in by their bitrate. Its sound in the device's own language comes first. The TV's refresh
+  rate follows the film's frame rate, as for channels (Preferences): a 24 fps film on a TV left at
+  60 Hz judders.
+- **Within the memory there is.** The buffer is capped at a quarter of the memory apps get, as live
+  TV's, on every device. What was played counts against that cap too, so the last seconds are kept
+  only as long as a third of the cap holds them at 25 Mbit/s, 15 s at most: a high-bitrate film's
+  last 15 s took nearly the whole cap on a box that gives apps 192 MB, and left a second or two ahead.
+  Where that is under 10 s, as wherever apps get less than about 360 MB (256 MB is common on phones),
+  none are kept and all of the cap is for what comes next; 10 s back then reads from the provider
+  again, a second or so.
 - **One screen at a time.** Live TV is stopped, not paused, when Movies or Series opens: a paused
   live stream keeps its connection to the provider, and an account that allows one screen would
   then refuse the film. The channel is tuned again on the way back. The film player has its own

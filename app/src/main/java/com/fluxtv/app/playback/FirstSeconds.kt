@@ -7,7 +7,10 @@ import androidx.media3.common.PlaybackException
  * a provider that answers and then sends nothing reads them (startNoDataWatch).
  */
 internal enum class FirstSeconds {
-    /** No answer yet: the connection is still being made, or failing. */
+    /**
+     * No answer yet: the connection is still being made, or failing, or the provider is holding a
+     * request of the channel's ([of]).
+     */
     NO_ANSWER,
 
     /** The provider answered and is sending, if slowly: the channel is on its way. */
@@ -23,10 +26,18 @@ internal enum class FirstSeconds {
          */
         const val SOMETHING_BYTES = 4_096L
 
-        /** [answers]: how many times the provider answered yes since the start; [bytes]: what came after. */
-        fun of(answers: Int, bytes: Long): FirstSeconds = when {
+        /**
+         * [answers]: how many times the provider answered yes since the start; [bytes]: what came
+         * after; [awaiting]: whether a request of the channel is still waiting for its answer.
+         *
+         * Answers alone do not make an answer with nothing after it. An HLS channel asks for its
+         * playlists first, a few hundred bytes each, and then for its first piece of video: a
+         * provider still holding that request has not said it sends nothing, it has not answered it
+         * yet. That is a wait for the answer, as for a request not answered at all.
+         */
+        fun of(answers: Int, bytes: Long, awaiting: Boolean = false): FirstSeconds = when {
             bytes >= SOMETHING_BYTES -> SENDING
-            answers <= 0 -> NO_ANSWER
+            answers <= 0 || awaiting -> NO_ANSWER
             else -> SILENT
         }
 

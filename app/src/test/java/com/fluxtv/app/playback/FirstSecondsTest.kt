@@ -26,6 +26,17 @@ class FirstSecondsTest {
         assertEquals(FirstSeconds.NO_ANSWER, FirstSeconds.of(answers = 0, bytes = 0))
     }
 
+    /** An HLS channel's playlists answered, its first piece of video still on its way. */
+    @Test
+    fun aRequestStillHeldIsAWaitForItsAnswerNotSilence() {
+        assertEquals(FirstSeconds.NO_ANSWER, FirstSeconds.of(answers = 2, bytes = 1_400, awaiting = true))
+        assertEquals(FirstSeconds.NO_ANSWER, FirstSeconds.of(answers = 1, bytes = 0, awaiting = true))
+        // Nothing held: the same answers are silence.
+        assertEquals(FirstSeconds.SILENT, FirstSeconds.of(answers = 2, bytes = 1_400, awaiting = false))
+        // What came is the channel on its way, whatever is still held.
+        assertEquals(FirstSeconds.SENDING, FirstSeconds.of(answers = 2, bytes = 900_000, awaiting = true))
+    }
+
     /** A panel whose channel's source is down said yes and sent nothing: nothing for a format to fit. */
     @Test
     fun anAnswerWithNothingInItIsNotAFormatToTryAnotherWay() {

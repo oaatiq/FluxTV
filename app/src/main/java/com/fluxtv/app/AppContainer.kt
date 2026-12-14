@@ -37,6 +37,17 @@ class AppContainer(context: Context) {
     private val httpClientHolder = lazy { newHttpClient() }
     val httpClient: OkHttpClient by httpClientHolder
 
+    /**
+     * The HTTP client pictures load with (channels' logos, films' posters: FluxTvApplication's image
+     * loader). Built as [httpClient] is, IPv4 first, but with connections and threads of its own: a
+     * client lets five requests to one server run at once, shared by everything it asks of that
+     * server, and Media3 asks the channel's pieces through that limit. Logos often come from the
+     * provider's own server, and a screenful of them asked on [httpClient] could hold up the
+     * channel's next piece of video.
+     */
+    private val imageHttpClientHolder = lazy { newHttpClient() }
+    val imageHttpClient: OkHttpClient by imageHttpClientHolder
+
     /** Provider accounts (server, user name and password): their channels, and how the account stands. */
     val xtreamClient = XtreamClient { httpClient }
 
@@ -55,9 +66,11 @@ class AppContainer(context: Context) {
         // A network that came back, or another one in place of it (a phone's Wi-Fi gone, its mobile
         // data taking over): the idle connections kept for the next request are on the network that
         // went, and a request reusing one waited out the read timeout, 30 s, before it failed. Only
-        // those lying idle are closed, never a download or a stream under way.
+        // those lying idle are closed, never a download or a stream under way. Pictures' too.
         onNetworkChanged = {
-            if (httpClientHolder.isInitialized()) runCatching { httpClientHolder.value.connectionPool.evictAll() }
+            for (holder in listOf(httpClientHolder, imageHttpClientHolder)) {
+                if (holder.isInitialized()) runCatching { holder.value.connectionPool.evictAll() }
+            }
         }
     }
     /** A TV and its remote, or a phone or tablet worked by touch (see [isTelevision]). */

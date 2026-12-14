@@ -730,7 +730,9 @@ sections) is met in this implementation.
   `VodPlayerFactory`), with FluxTV's own controls for remote and touch (`FilmControls`: play/pause,
   time bar with 10 s steps sought 0.7 s after the last press, 10 s back, 30 s forward, previous and
   next, sound and subtitles by language, media keys; hidden 5 s after the last key while playing)
-  and an *Up next* card in an episode's last 15 s (`UpNextCard`), 1 s to start or seek, 15 s kept behind,
+  and an *Up next* card in an episode's last 15 s (`UpNextCard`), 1 s to start or seek, the buffer
+  capped at a quarter of the heap as live TV's, up to 15 s kept behind where the cap has room
+  (`VodPlayerFactory.bufferPlan`),
   keyframe seeks within 2 s, the device's language first, refresh rate matched on a TV. Progress is
   saved every 10 s, on pause and on leaving (`WatchProgressStore`), for Resume, Continue watching and
   the series' next episode; episodes play on into the next. What fails for the network or a server
@@ -780,7 +782,8 @@ sections) is met in this implementation.
   (`FluxPlayerController.startNoDataWatch`, counting what arrives with `PlayerFactory.ReceivedData`);
   it used to be about 2.5 min of dots. The connection held open for nothing is closed. A provider
   that sends slowly is waited for as before, and one that does not answer at all is left to the
-  connection's timeouts and the watchdog. A refusal (401/403/458…) keeps its six quick retries:
+  connection's timeouts and the watchdog, as is one still holding a request when the 6 s are up (an
+  HLS channel's playlists answered, its first piece of video not yet). A refusal (401/403/458…) keeps its six quick retries:
   another TV on the subscription may only be letting go of its connection. Why is in small print at the bottom
   with an icon (`PlaybackProblem`): no network (Wi-Fi crossed out), a connection that keeps failing
   (faint Wi-Fi), the provider refusing the channel (padlock; HTTP 401/402/403/429/458/509, such as

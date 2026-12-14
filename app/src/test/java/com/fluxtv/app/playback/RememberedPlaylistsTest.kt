@@ -2,6 +2,7 @@ package com.fluxtv.app.playback
 
 import android.net.Uri
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
@@ -98,6 +99,55 @@ class RememberedPlaylistsTest {
         assertNull(remembered.serve("http://a/live.m3u8"))
         remembered.keep("http://a/live.m3u8", "http://a/live.m3u8", master)
         assertNull(remembered.serve("http://a/live.m3u8"))
+    }
+
+    /** Served, then failed before the channel started, as FluxPlayerController.onPlayerError hears it. */
+    private fun servedAndFailed(address: String, errorCode: Int) {
+        remembered.keep(address, address, master)
+        remembered.newLoad()
+        assertNotNull(remembered.serve(address))
+        remembered.failed(address, errorCode)
+        assertFalse(remembered.copyOnTrial())
+        assertNull(remembered.serve(address))
+    }
+
+    @Test
+    fun aRefusalOrAPlaylistThatCannotBeReadIsTheCopysFault() {
+        servedAndFailed("http://a/live.m3u8", PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        remembered.keep("http://a/live.m3u8", "http://a/live.m3u8", master)
+        assertNull(remembered.serve("http://a/live.m3u8"))
+
+        servedAndFailed("http://b/live.m3u8", PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED)
+        remembered.keep("http://b/live.m3u8", "http://b/live.m3u8", master)
+        assertNull(remembered.serve("http://b/live.m3u8"))
+    }
+
+    @Test
+    fun aConnectionThatFailedIsLetOffOnce() {
+        val address = "http://a/live.m3u8"
+        servedAndFailed(address, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+        // The provider's next answer is kept, and used.
+        remembered.keep(address, address, master)
+        assertNotNull(remembered.serve(address))
+
+        // The same again before a copy of it worked: a copy whose links lead nowhere.
+        servedAndFailed(address, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+        remembered.keep(address, address, master)
+        assertNull(remembered.serve(address))
+    }
+
+    @Test
+    fun aCopyThatWorkedSinceIsLetOffAgain() {
+        val address = "http://a/live.m3u8"
+        servedAndFailed(address, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+        remembered.keep(address, address, master)
+        remembered.newLoad()
+        assertNotNull(remembered.serve(address))
+        remembered.started()
+
+        servedAndFailed(address, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+        remembered.keep(address, address, master)
+        assertNotNull(remembered.serve(address))
     }
 
     @Test
