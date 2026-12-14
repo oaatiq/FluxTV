@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 6 to 11 (API 23-30). What a restore should bring back to a new or reset TV: the
+    settings with the playlists (datastore/), where films were stopped (watch_progress.json) and the
+    stream types learned per channel (stream_types.txt). Not what is fetched again on the first start
+    (the playlist and programme guide, tens of megabytes on a large account, which would take the
+    25 MB the backup may use), nor this device's diagnostics and crash note.
+    Keep in step with data_extraction_rules.xml (Android 12 and later).
+    AtomicFile writes beside a file as name.new (and, before Android 11, name.bak): those too.
+-->
+<full-backup-content>
+    <exclude domain="file" path="playlist_cache.json" />
+    <exclude domain="file" path="playlist_cache.json.new" />
+    <exclude domain="file" path="playlist_cache.json.bak" />
+    <exclude domain="file" path="guide_cache.json" />
+    <exclude domain="file" path="guide_cache.json.new" />
+    <exclude domain="file" path="guide_cache.json.bak" />
+    <exclude domain="file" path="diagnostics.jsonl" />
+    <exclude domain="file" path="diagnostics.jsonl.new" />
+    <exclude domain="file" path="diagnostics.jsonl.bak" />
+    <exclude domain="file" path="diagnostics.json" />
+    <exclude domain="file" path="last-crash.txt" />
+</full-backup-content>

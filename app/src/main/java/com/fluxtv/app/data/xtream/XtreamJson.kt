@@ -1,11 +1,19 @@
 package com.fluxtv.app.data.xtream
 
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.CompositeDecoder
+import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromStream
 import java.io.BufferedInputStream
 import java.io.InputStream
 
@@ -87,4 +95,48 @@ internal fun firstJsonChar(input: BufferedInputStream): Int {
         input.reset()
         return c
     }
+}
+
+/**
+ * Hands [each] the entries of the JSON object that [input] holds, one at a time as they are read,
+ * until it says it has enough; the rest is not read. A panel whose PHP turned a list into an object
+ * ({"0":{...},"1":{...}}) sends one as long as the list: read whole, a large account's films took tens
+ * of megabytes at once.
+ *
+ * Throws [kotlinx.serialization.SerializationException] or [IllegalArgumentException] for an answer
+ * that is not a JSON object, as a whole read does.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+internal fun forEachEntry(input: InputStream, each: (key: String, value: JsonElement) -> Boolean) {
+    try {
+        xtreamJson.decodeFromStream(EachEntry(each), input)
+    } catch (_: Enough) {
+    }
+}
+
+private class EachEntry(private val each: (String, JsonElement) -> Boolean) : DeserializationStrategy<Unit> {
+    override val descriptor: SerialDescriptor = ENTRIES.descriptor
+
+    // As a map is read, without keeping it.
+    override fun deserialize(decoder: Decoder) {
+        val entries = decoder.beginStructure(descriptor)
+        while (true) {
+            val keyAt = entries.decodeElementIndex(descriptor)
+            if (keyAt == CompositeDecoder.DECODE_DONE) break
+            val key = entries.decodeSerializableElement(descriptor, keyAt, String.serializer())
+            val value = entries.decodeSerializableElement(descriptor, entries.decodeElementIndex(descriptor), JsonElement.serializer())
+            if (!each(key, value)) throw Enough
+        }
+        entries.endStructure(descriptor)
+    }
+
+    private companion object {
+        val ENTRIES = MapSerializer(String.serializer(), JsonElement.serializer())
+    }
+}
+
+/** Ends [forEachEntry] before the end of the answer. */
+private object Enough : RuntimeException() {
+    private fun readResolve(): Any = Enough
+    override fun fillInStackTrace(): Throwable = this
 }

@@ -123,7 +123,14 @@ class ChannelRepository(
         if (activeId == null || _channels.value.isNotEmpty()) return
         val cached = cache.load() ?: return
         if (cached.playlistId != null && cached.playlistId != activeId) return
-        val channels = sharingRepeats(cached.channels)
+        val channels = try {
+            sharingRepeats(cached.channels)
+        } catch (_: OutOfMemoryError) {
+            // Read, but no room left for the shared copy: started without, like a cache too large to
+            // read (see [PlaylistCache.load]). The refresh then numbers the channels in the
+            // playlist's order, as on a first load.
+            return
+        }
         synchronized(publishLock) {
             if (_channels.value.isNotEmpty()) return
             playlistId = activeId

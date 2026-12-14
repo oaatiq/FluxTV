@@ -66,7 +66,13 @@ class NetworkMonitor(context: Context) {
             // Asked straight after the loss, some devices still give the lost network as the active
             // one, with its capabilities, for a moment: the loss then went unsaid, and the network
             // coming back was no change to act on. A replacement already in place is another network.
-            val active = cm?.activeNetwork
+            // Not told which (see [currentStatus]): the loss is taken as said, and a network coming
+            // back is told by [onAvailable], which asks Android nothing.
+            val active = try {
+                cm?.activeNetwork
+            } catch (_: RuntimeException) {
+                null
+            }
             _status.value = if (active == null || active == network) NetworkStatus.UNAVAILABLE else currentStatus()
         }
 
@@ -93,14 +99,20 @@ class NetworkMonitor(context: Context) {
 
     fun hasNetwork(): Boolean = currentStatus() == NetworkStatus.AVAILABLE
 
+    /**
+     * The default network's status as Android tells it now. On Android 11, some devices throw a
+     * SecurityException when asked (WorkManager guards the same two calls), from FluxTV's start
+     * (this monitor is built then) as much as later: not told, the network is taken as there, so that
+     * nothing is held back as offline; whatever is tried then says for itself whether it went.
+     */
     private fun currentStatus(): NetworkStatus {
         val manager = cm ?: return NetworkStatus.UNAVAILABLE
-        val network = manager.activeNetwork ?: return NetworkStatus.UNAVAILABLE
-        val caps = manager.getNetworkCapabilities(network) ?: return NetworkStatus.UNAVAILABLE
-        return if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+        return try {
+            val network = manager.activeNetwork ?: return NetworkStatus.UNAVAILABLE
+            val caps = manager.getNetworkCapabilities(network) ?: return NetworkStatus.UNAVAILABLE
+            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) NetworkStatus.AVAILABLE else NetworkStatus.UNAVAILABLE
+        } catch (_: RuntimeException) {
             NetworkStatus.AVAILABLE
-        } else {
-            NetworkStatus.UNAVAILABLE
         }
     }
 }

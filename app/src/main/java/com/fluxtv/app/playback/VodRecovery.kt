@@ -1,6 +1,7 @@
 package com.fluxtv.app.playback
 
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import kotlin.math.abs
 
 /**
@@ -120,4 +121,29 @@ object VodRecovery {
     fun endedEarly(positionMs: Long, durationMs: Long, previousEndMs: Long?): Boolean =
         durationMs > 0 && positionMs < durationMs - END_TOLERANCE_MS &&
             (previousEndMs == null || abs(positionMs - previousEndMs) > SAME_END_MS)
+
+    /**
+     * Where an item that came to its end ended, for [endedEarly]. Moving on to the next episode,
+     * Media3 gives the one before as played to its length wherever it stopped ([reportedMs]), so no
+     * further than a little past where it was last seen ([reachedMs], looked at every [sampleEveryMs]).
+     */
+    fun endPosition(reportedMs: Long, reachedMs: Long?, sampleEveryMs: Long): Long =
+        reachedMs?.let { minOf(reportedMs, it + sampleEveryMs * 2) } ?: reportedMs
+
+    /**
+     * Whether a jump of the position for [reason] is where the item has got to now: a seek, +30 s near
+     * the end included, which the player stops at the end. Not noted, the end it led to was taken as
+     * the film stopping at the place before the seek, cut off, and it was started again there.
+     */
+    fun movesReached(reason: Int): Boolean =
+        reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+
+    /**
+     * Whether a film keeps a phone's screen on: while it plays, loads to play or waits to start again
+     * by itself ([reconnecting]); not paused, at its end, nor on the error screen ([failed]), where a
+     * phone left alone goes to sleep as it does anywhere else. A TV's screen stays on in any case.
+     */
+    fun keepsScreenOn(playbackState: Int, playWhenReady: Boolean, reconnecting: Boolean, failed: Boolean): Boolean =
+        playWhenReady && !failed &&
+            (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING || reconnecting)
 }

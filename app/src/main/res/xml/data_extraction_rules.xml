@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12 and later (API 31+): the same as backup_rules.xml, for the backup and for a transfer
+    to a new device alike. Keep the two in step.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="playlist_cache.json" />
+        <exclude domain="file" path="playlist_cache.json.new" />
+        <exclude domain="file" path="playlist_cache.json.bak" />
+        <exclude domain="file" path="guide_cache.json" />
+        <exclude domain="file" path="guide_cache.json.new" />
+        <exclude domain="file" path="guide_cache.json.bak" />
+        <exclude domain="file" path="diagnostics.jsonl" />
+        <exclude domain="file" path="diagnostics.jsonl.new" />
+        <exclude domain="file" path="diagnostics.jsonl.bak" />
+        <exclude domain="file" path="diagnostics.json" />
+        <exclude domain="file" path="last-crash.txt" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="playlist_cache.json" />
+        <exclude domain="file" path="playlist_cache.json.new" />
+        <exclude domain="file" path="playlist_cache.json.bak" />
+        <exclude domain="file" path="guide_cache.json" />
+        <exclude domain="file" path="guide_cache.json.new" />
+        <exclude domain="file" path="guide_cache.json.bak" />
+        <exclude domain="file" path="diagnostics.jsonl" />
+        <exclude domain="file" path="diagnostics.jsonl.new" />
+        <exclude domain="file" path="diagnostics.jsonl.bak" />
+        <exclude domain="file" path="diagnostics.json" />
+        <exclude domain="file" path="last-crash.txt" />
+    </device-transfer>
+</data-extraction-rules>
