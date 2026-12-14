@@ -109,7 +109,14 @@ enum class LibraryProblem {
     REFUSED,
 
     /** The provider no longer has this film or series. */
-    NOT_FOUND
+    NOT_FOUND,
+
+    /**
+     * The answer needs more memory than the TV has free for it now (a series with thousands of
+     * episodes, a panel listing everything at once). Not kept trying as a server that is down is: it
+     * would take the same memory again.
+     */
+    TOO_LARGE
 }
 
 sealed class LibraryResult<out T> {
@@ -143,6 +150,9 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
     // The whole catalogue, read in the background for the index: tens of megabytes on a large account.
     private val scanClient by lazy { baseClient().newBuilder().callTimeout(10, TimeUnit.MINUTES).build() }
     private val detailsClient by lazy { baseClient().newBuilder().callTimeout(45, TimeUnit.SECONDS).build() }
+
+    /** Called where a whole answer takes the most memory, so tests can run out of it there. */
+    internal var allocating: (step: String) -> Unit = {}
 
     fun categories(
         login: XtreamLogin,
@@ -305,6 +315,7 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
             val source = response.body?.source() ?: return LibraryResult.Failed(LibraryProblem.NOT_OFFERED, "empty answer")
             if (source.request(limit + 1)) return LibraryResult.Failed(LibraryProblem.NOT_OFFERED, "answer too large")
             val text = source.buffer.readUtf8().removePrefix("﻿")
+            allocating(READING_WHOLE)
             val root = try {
                 xtreamJson.parseToJsonElement(text)
             } catch (_: SerializationException) {
@@ -317,6 +328,9 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         }
     } catch (e: IOException) {
         LibraryResult.Failed(LibraryProblem.UNREACHABLE, e.message ?: e.javaClass.simpleName)
+    } catch (_: OutOfMemoryError) {
+        // What was read of it is let go: the screen says so, and FluxTV carries on.
+        tooLarge()
     }
 
     /**
@@ -336,27 +350,42 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
             if (!response.isSuccessful) return failedStatus(response.code)
             val body = response.body ?: return LibraryResult.Failed(LibraryProblem.NOT_OFFERED, "empty answer")
             val input: BufferedInputStream = withoutByteOrderMark(body.byteStream())
-            val elements: Sequence<JsonElement> = when (firstJsonChar(input)) {
-                '['.code -> xtreamJson.decodeToSequence(input, JsonElement.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)
-                // An object: a panel whose PHP turned its list into one, an empty one ({}) for an
-                // empty category, or the account refused. Small, unlike a list: read whole.
-                '{'.code -> {
-                    val root = xtreamJson.parseToJsonElement(input.readBytes().toString(Charsets.UTF_8))
-                    if (refusesAccount(root)) return LibraryResult.Failed(LibraryProblem.REFUSED, "account not accepted")
-                    root.items().asSequence()
-                }
-                -1 -> emptySequence()
-                else -> return LibraryResult.Failed(LibraryProblem.NOT_OFFERED, "answer is not JSON")
-            }
             var order = 0L
-            for (element in elements) {
-                val obj = element as? JsonObject ?: continue
-                val item = itemOf(obj, kind) ?: continue
+            // Whether to go on.
+            fun hand(element: JsonElement): Boolean {
+                val obj = element as? JsonObject ?: return true
+                val item = itemOf(obj, kind) ?: return true
                 order++
-                if (!take(item, obj["num"].number() ?: (Long.MAX_VALUE / 2 + order), obj)) break
+                return take(item, obj["num"].number() ?: (Long.MAX_VALUE / 2 + order), obj)
+            }
+            when (firstJsonChar(input)) {
+                '['.code -> {
+                    for (element in xtreamJson.decodeToSequence(input, JsonElement.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)) {
+                        if (!hand(element)) break
+                    }
+                }
+                // An object: a panel whose PHP turned its list into one, as long as the list, an
+                // empty one ({}) for an empty category, or the account refused. Read as it arrives too.
+                '{'.code -> {
+                    var refused = false
+                    forEachEntry(input) { key, value ->
+                        if (key == "user_info" && refusesAccount(JsonObject(mapOf(key to value)))) {
+                            refused = true
+                            false
+                        } else {
+                            hand(value)
+                        }
+                    }
+                    if (refused) return LibraryResult.Failed(LibraryProblem.REFUSED, "account not accepted")
+                }
+                -1 -> {}
+                else -> return LibraryResult.Failed(LibraryProblem.NOT_OFFERED, "answer is not JSON")
             }
             LibraryResult.Ok(Unit)
         }
+    } catch (_: OutOfMemoryError) {
+        // Here or in [take]: what was read is let go, and whoever asked hears why.
+        tooLarge()
     } catch (e: IOException) {
         LibraryResult.Failed(LibraryProblem.UNREACHABLE, e.message ?: e.javaClass.simpleName)
     } catch (_: SerializationException) {
@@ -367,6 +396,9 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
     }
 
     private fun <T> failedStatus(code: Int): LibraryResult<T> = LibraryResult.Failed(problemOf(code), "HTTP $code")
+
+    private fun <T> tooLarge(): LibraryResult<T> =
+        LibraryResult.Failed(LibraryProblem.TOO_LARGE, "too large for the memory available")
 
     private fun <T, R> LibraryResult<T>.map(f: (T) -> R): LibraryResult<R> = when (this) {
         is LibraryResult.Ok -> LibraryResult.Ok(f(value))
@@ -380,6 +412,7 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         /** A soap with thousands of episodes runs to a few megabytes. */
         private const val SERIES_LIMIT = 32L * 1024 * 1024
         const val SEARCH_LIMIT = 300
+        const val READING_WHOLE = "reading whole"
 
         private val YEAR_IN_NAME = Regex("""[(\[]\s*((?:19|20)\d{2})\s*[)\]]\s*$""")
         private val COMBINING_MARKS = Regex("\\p{Mn}+")

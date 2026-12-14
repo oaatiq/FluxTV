@@ -172,6 +172,51 @@ class XtreamLibraryTest {
         assertTrue(PASSWORD !in failed.reason)
     }
 
+    @Test
+    fun aListSentAsAnObjectIsReadAsItArrivesLikeAList() {
+        answers["get_vod_streams"] = {
+            json(
+                "\uFEFF" + """{"0":{"num":2,"name":"Second","stream_id":"202"},
+                "1":{"num":1,"name":"First","stream_id":101},
+                "2":{"num":3,"name":"Adult","stream_id":303,"is_adult":1},
+                "3":"not a film"}"""
+            )
+        }
+        assertEquals(listOf("First", "Second"), ok(library.items(login(), LibraryKind.MOVIES, "10")).map { it.name })
+
+        // Its end is never read once a search has what it wants: read whole, it would not be JSON.
+        answers["get_vod_streams"] = { json("""{"0":{"name":"Amélie","stream_id":1},"1":{"name":"Alien","stream_id":2},"2":{"name": """) }
+        assertEquals(listOf("Amélie"), ok(library.search(login(), LibraryKind.MOVIES, "amelie", limit = 1)).map { it.name })
+        val failed = library.search(login(), LibraryKind.MOVIES, "amelie") as LibraryResult.Failed
+        assertEquals("read to its end, it is not", LibraryProblem.NOT_OFFERED, failed.problem)
+        assertTrue(PASSWORD !in failed.reason)
+    }
+
+    @Test
+    fun anAccountRefusedIsSaidSoForAListToo() {
+        assertEquals(LibraryProblem.REFUSED, problem(library.items(login("wrong"), LibraryKind.MOVIES, "10")))
+        answers["get_vod_streams"] = { json("""{"server_info":{"url":"provider.example"},"user_info":{"auth":"false"}}""") }
+        assertEquals(LibraryProblem.REFUSED, problem(library.items(login(), LibraryKind.MOVIES, "10")))
+        answers["get_vod_streams"] = { json("""{"server_info":{"url":"provider.example"},"user_info":{"auth":1}}""") }
+        assertEquals("accepted, and nothing listed", emptyList<LibraryItem>(), ok(library.items(login(), LibraryKind.MOVIES, "10")))
+    }
+
+    @Test
+    fun aListOrAPageTooLargeForTheMemoryFailsAsTooLarge() {
+        answers["get_vod_streams"] = { json("""[{"name":"A","stream_id":1},{"name":"B","stream_id":2}]""") }
+        val scanned = library.scanAll(login(), LibraryKind.MOVIES) { _, _, _ -> throw OutOfMemoryError("test") }
+        assertEquals(LibraryProblem.TOO_LARGE, problem(scanned))
+        answers["get_vod_streams"] = { json("""{"0":{"name":"A","stream_id":1}}""") }
+        val scannedObject = library.scanAll(login(), LibraryKind.MOVIES) { _, _, _ -> throw OutOfMemoryError("test") }
+        assertEquals(LibraryProblem.TOO_LARGE, problem(scannedObject))
+
+        answers["get_series_info"] = { json("""{"info":{"name":"A Show"},"episodes":{}}""") }
+        library.allocating = { step -> if (step == XtreamLibrary.READING_WHOLE) throw OutOfMemoryError("test") }
+        assertEquals(LibraryProblem.TOO_LARGE, problem(library.seriesDetails(login(), "77")))
+        library.allocating = {}
+        assertEquals("A Show", ok(library.seriesDetails(login(), "77")).name)
+    }
+
     // ---- search ----
 
     @Test

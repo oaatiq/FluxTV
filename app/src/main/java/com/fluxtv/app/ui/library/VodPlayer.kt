@@ -151,6 +151,9 @@ fun VodPlayer(
     var stalled by remember(request.token) { mutableStateOf(false) }
     // Android has reported no network for a moment.
     var networkLost by remember { mutableStateOf(false) }
+    // The player's state and whether it is to play, as the screen-on rule looks at them.
+    var screenPlayerState by remember(request.token) { mutableIntStateOf(Player.STATE_IDLE) }
+    var screenPlayWhenReady by remember(request.token) { mutableStateOf(true) }
     val recovery = remember(request.token) { RecoveryJobs() }
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -320,7 +323,7 @@ fun VodPlayer(
             val duration = durationOf(i)
             // Moving on to the next episode, Media3 gives the one before as played to its length,
             // wherever it stopped: where it was last seen playing says.
-            val positionMs = recovery.reached[i]?.let { minOf(reportedMs, it + REACHED_EVERY_MS * 2) } ?: reportedMs
+            val positionMs = VodRecovery.endPosition(reportedMs, recovery.reached[i], REACHED_EVERY_MS)
             if (!VodRecovery.endedEarly(positionMs, duration, recovery.earlyEnds[i])) {
                 recovery.earlyEnds.remove(i)
                 if (duration > 0) model.recordProgress(playable, duration, duration)
@@ -360,14 +363,20 @@ fun VodPlayer(
                 if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                     ended(oldPosition.mediaItemIndex, oldPosition.positionMs, last = false)
                 }
+                // Before the end a seek can lead to, which tells it by where the item has got to.
+                if (VodRecovery.movesReached(reason)) {
+                    recovery.reached[newPosition.mediaItemIndex] = newPosition.positionMs
+                }
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                screenPlayWhenReady = playWhenReady
                 releaseWhilePaused()
                 watchStall()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                screenPlayerState = playbackState
                 releaseWhilePaused()
                 watchStall()
                 when (playbackState) {
@@ -449,6 +458,9 @@ fun VodPlayer(
             }
         }
         player.addListener(listener)
+        // What prepare() told before the listener was there.
+        screenPlayerState = player.playbackState
+        screenPlayWhenReady = player.playWhenReady
         onDispose {
             recovery.cancel()
             save()
@@ -566,7 +578,6 @@ fun VodPlayer(
                     // (FilmControls), which take the remote's keys and the touches.
                     useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
-                    keepScreenOn = true
                     isFocusable = false
                     this.player = player
                 }
@@ -575,6 +586,9 @@ fun VodPlayer(
                 if (view.player !== player) view.player = player
                 // The notice's dots say it while one shows: not the player's spinner as well.
                 view.setShowBuffering(if (waitingMessage != null) PlayerView.SHOW_BUFFERING_NEVER else PlayerView.SHOW_BUFFERING_ALWAYS)
+                // A phone paused, at the end or on the error screen sleeps as it does anywhere else.
+                view.keepScreenOn =
+                    VodRecovery.keepsScreenOn(screenPlayerState, screenPlayWhenReady, reconnecting != null, error != null)
             },
             onRelease = { view -> view.player = null }
         )

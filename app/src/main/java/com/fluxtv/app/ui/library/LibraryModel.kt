@@ -1242,6 +1242,8 @@ class LibraryModel(
                 "The provider did not accept the user name and password. Check them in Settings → Playlists."
             LibraryProblem.NOT_FOUND ->
                 "The provider no longer has this."
+            LibraryProblem.TOO_LARGE ->
+                "Too large for the memory this TV has free right now. Try again in a moment."
         }
     }
 }

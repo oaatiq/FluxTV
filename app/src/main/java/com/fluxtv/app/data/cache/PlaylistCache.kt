@@ -39,11 +39,24 @@ class PlaylistCache(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val file = AtomicFile(File(context.filesDir, "playlist_cache.json"))
 
+    /** Called where reading or writing takes the most memory, so tests can run out of it there. */
+    internal var allocating: (step: String) -> Unit = {}
+
+    /**
+     * Null with no cache, one that cannot be read, or one too large for the memory free now. That
+     * last file stays: the shortage is often only at that moment (other apps, a start-up while a
+     * channel is opening), and the next start may read it. A refresh replaces it either way.
+     */
     @Synchronized
     fun load(): CachedPlaylist? = try {
-        file.openRead().buffered().use { json.decodeFromStream<CachedPlaylist>(it) }
+        file.openRead().buffered().use {
+            allocating(READING)
+            json.decodeFromStream<CachedPlaylist>(it)
+        }
     } catch (_: Exception) {
-        // No cache yet, or one that cannot be read: start without it.
+        null
+    } catch (_: OutOfMemoryError) {
+        // What was read of it is let go when this returns.
         null
     }
 
@@ -53,12 +66,21 @@ class PlaylistCache(context: Context) {
         try {
             stream = file.startWrite()
             val out = stream.buffered()
+            allocating(WRITING)
             json.encodeToStream(playlist, out)
             out.flush()
             file.finishWrite(stream)
         } catch (_: Exception) {
             // Non-fatal: an unwritable cache must never crash the app (REQ-REL). The previous one stays.
             if (stream != null) file.failWrite(stream)
+        } catch (_: OutOfMemoryError) {
+            // The same: a half-written file is dropped, the previous one stays.
+            if (stream != null) file.failWrite(stream)
         }
+    }
+
+    internal companion object {
+        const val READING = "reading"
+        const val WRITING = "writing"
     }
 }

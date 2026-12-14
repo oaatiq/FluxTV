@@ -415,8 +415,9 @@ sections) is met in this implementation.
 - **Screen on only while a channel plays** — a phone keeps its screen on while a channel starts,
   plays, stalls or reconnects and is not paused (`keepsPhoneScreenOn`, applied by `MainActivity`).
   With nothing tuned, a channel not on or not brought back, or a pause, the phone's own timeout turns
-  the screen off, which stops the channel and its background tries. A film keeps it on itself
-  (`VodPlayer`). A TV keeps its screen on throughout.
+  the screen off, which stops the channel and its background tries. A film keeps it on itself while
+  it plays, loads or waits to start again, not paused, at its end or on its error screen
+  (`VodRecovery.keepsScreenOn`, applied by `VodPlayer`). A TV keeps its screen on throughout.
 - **Easy channel switching by touch** — `ui/easymode/TouchEasyModeScreen.kt`. Upright: the picture,
   the channel playing with ★ and Settings, and the channel list always on screen (one tap watches a
   channel; picture swipes change channels, with a brief dismissible hint). Sideways: a 3:2 split,
@@ -719,13 +720,23 @@ sections) is met in this implementation.
   said on screen while it lasts, before the buffer runs out (`watchNetwork`). A network that comes
   back, or a new one (Wi-Fi to mobile data), closes the idle connections kept from before
   (`onNetworkChanged`), and a guide that could not be read is read again as soon as it is back.
+  Where Android will not describe the network (a SecurityException on some Android 11 devices),
+  it is taken as there, as WorkManager does; a loss is still taken as said.
 - **REQ-REL-001..008** — exceptions swallowed in data/cache layers; single reused ExoPlayer; config
   in DataStore/JSON survives crashes & updates; an unreadable settings file is replaced with defaults
-  instead of crashing every start.
+  instead of crashing every start. A saved playlist too large for the memory free at start-up is
+  started without, and its file kept for a later start (`PlaylistCache`); one too large to write
+  leaves the previous one. A backup or a move to a new device keeps the settings, where films were
+  stopped and the stream types learned, not the playlist and guide caches, the diagnostics or the
+  crash note (`backup_rules.xml`, `data_extraction_rules.xml`). Where films were stopped is changed
+  only once its file has been read, and reads and writes take turns (`WatchProgressStore`): a
+  playlist deleted before its films were opened takes their entries with it.
 - **REQ-VOD-001..008** — An account with a provider (Xtream Codes) has its films and series in
   Movies and Series (`LibraryScreen`), reached from the TV channel list's rail and the phone's
   category row. The catalogue is read one category at a time and kept 3 h; search streams the whole
-  list and keeps the matches (`XtreamLibrary`). Live TV is stopped (its connection closed) while it
+  list and keeps the matches (`XtreamLibrary`), a list a panel sends as an object as well
+  (`forEachEntry`). An answer too large for the memory free fails as `TOO_LARGE`, said and not
+  retried by itself. Live TV is stopped (its connection closed) while it
   is open and tuned again after. Films and episodes play in a player of their own (`VodPlayer`,
   `VodPlayerFactory`), with FluxTV's own controls for remote and touch (`FilmControls`: play/pause,
   time bar with 10 s steps sought 0.7 s after the last press, 10 s back, 30 s forward, previous and
@@ -735,7 +746,8 @@ sections) is met in this implementation.
   (`VodPlayerFactory.bufferPlan`),
   keyframe seeks within 2 s, the device's language first, refresh rate matched on a TV. Progress is
   saved every 10 s, on pause and on leaving (`WatchProgressStore`), for Resume, Continue watching and
-  the series' next episode; episodes play on into the next. What fails for the network or a server
+  the series' next episode; episodes play on into the next. An end that a seek led to (+30 s near the
+  end) is an end, not a cut-off (`VodRecovery.movesReached`). What fails for the network or a server
   failing (`LibraryProblem.UNREACHABLE`, `BUSY`: 408, 429, 458, 5xx) heals on its own
   (`LibraryModel.healing`): two unseen tries after 2 and 5 s, then the reason beside moving dots and
   a try every 30 s and at once when the network returns (`NetworkMonitor.returns`), only while on
