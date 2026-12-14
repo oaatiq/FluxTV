@@ -1940,10 +1940,9 @@ class FluxPlayerController(
             stallStartedMs = 0L // an error is not a stall: it is said as itself
             if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && rejoinLive()) return
             // The master playlist came from memory and the channel failed before it started: what it
-            // lists may have run out. The provider is asked for it again at once, and it is not kept
-            // again, unless only a connection failed, which may have been the network's doing
-            // (RememberedPlaylists.failed). A fault once the channel plays (prepareStartMs is cleared
-            // then) is the network's.
+            // lists may have run out. The provider is asked for it again at once; the channel's next
+            // copies are kept for less time, or none at all (RememberedPlaylists.failed). A fault once
+            // the channel plays (prepareStartMs is cleared then) is the network's.
             if (error.errorCode in LOAD_FAULTS && prepareStartMs > 0L && playlistFromMemory()) {
                 loadedAddress?.let { rememberedPlaylists.failed(it, error.errorCode) }
                 logEvent(

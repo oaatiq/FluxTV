@@ -816,7 +816,12 @@ sections) is met in this implementation.
 
 ## 18. Performance
 - **REQ-PERF-001/002** — immediate key feedback; overlays are plain Compose state toggles.
-- **REQ-PERF-003/004** — single reused player; cached playlist for fast start.
+- **REQ-PERF-003/004** — single reused player; cached playlist for fast start. An HLS channel opened
+  again within 10 min starts from the master playlist it had, for the last 32 (`RememberedPlaylists`);
+  one whose copy the provider refused keeps its copies for half the age that one had, and none if
+  that is under a minute. A master playlist lists first the quality the track selector will start
+  with (`StartingVariant`, left as it came where that is not certain), so a start does not wait for
+  the playlist of a quality it does not play.
 - **REQ-PERF-005/007** — background refresh via WorkManager; UI stays responsive while loading. The
   start-up refresh waits for the first channel to play, and is skipped while the cache is fresh.
 - **REQ-PERF-006/008** — virtualised lists, sorted and grouped off the main thread; one player

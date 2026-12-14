@@ -22,8 +22,9 @@ import kotlin.math.min
  * 1094 ms on the MiniX, and 1090 ms instead of 1358 ms on the phone. What a master playlist says
  * (the qualities, and where each one's playlist is) stays the same for minutes: Makkah Live's,
  * signed for about 12 s, still led to its pictures after 10 min. The copy from the last time the
- * channel played is used for up to [maxAgeMs]. Nothing is fetched in advance and nothing in the background: a copy is only what
- * the player read anyway, and it is used once the Viewer comes back to the channel.
+ * channel played is used for up to [maxAgeMs], 10 min, less for a channel whose copies were found to
+ * run out sooner (below). Nothing is fetched in advance and nothing in the background: a copy is
+ * only what the player read anyway, and it is used once the Viewer comes back to the channel.
  *
  * Only master playlists are kept (they list qualities and no pieces of video). A playlist of pieces
  * changes every few seconds and is always fetched; so is everything else. An Xtream panel's HLS
@@ -31,13 +32,18 @@ import kotlin.math.min
  * playlist at all: those channels are opened as before. Nothing is ever asked of a provider that it
  * would not have been asked anyway, so an account allowed one connection at a time is not affected.
  *
- * A copy that does not work (a provider whose master playlist carries links that run out) is
- * forgotten, the channel is opened again the usual way at once ([FluxPlayerController]), and that
- * address is not kept again while FluxTV runs ([refused]). A connection that failed is let off once
- * ([failed]): it may have been the network's doing.
+ * A copy that does not work is forgotten and the channel is opened again the usual way at once
+ * ([FluxPlayerController]); what follows depends on how it failed ([failed]). A provider that
+ * refuses what the copy lists has most likely let its links run out: that channel's copies are used
+ * from then on for half the age the failed one had when it was served, and the provider's next
+ * answer is kept as usual. Links that do not last [MIN_AGE_MS] are not worth a copy: a copy that
+ * fails younger than twice that has the address never kept again while FluxTV runs ([refused]), as
+ * has a copy that cannot be read. A channel whose links last only seconds, or once, so costs at most
+ * four failed tries a run (from 10 min: 5 min, 2.5 min, 75 s, then refused), each opened the usual
+ * way straight after. A connection that failed is let off once: it may have been the network's doing.
  *
- * At most [MAX_PLAYLISTS] copies of at most [MAX_BYTES] each are kept: a few kilobytes in practice.
- * Used on Media3's loading threads and the main thread.
+ * At most [MAX_PLAYLISTS] copies of at most [MAX_BYTES] each are kept: a few kilobytes each in
+ * practice. Used on Media3's loading threads and the main thread.
  */
 class RememberedPlaylists(
     private val maxAgeMs: Long = MAX_AGE_MS,
@@ -56,8 +62,11 @@ class RememberedPlaylists(
     /** Addresses whose copy was let off for a connection that failed, and has not worked since ([failed]). */
     private val excused = HashSet<String>()
 
-    /** The addresses answered from a copy since [newLoad]. */
-    private val servedThisLoad = HashSet<String>()
+    /** How old a copy of these addresses may be, where one ran out younger than [maxAgeMs] ([failed]). */
+    private val ageLimits = HashMap<String, Long>()
+
+    /** The addresses answered from a copy since [newLoad], with how old the copy was when it was served. */
+    private val servedThisLoad = HashMap<String, Long>()
 
     /** A copy was served for the current load, which has not [started] yet: its faults may be the copy's. */
     @Volatile
@@ -75,11 +84,13 @@ class RememberedPlaylists(
     /** The copy to answer [address] with, if one is kept and young enough; noted as served. */
     fun serve(address: String): Playlist? = synchronized(this) {
         val playlist = kept[address] ?: return null
-        if (clock() - playlist.keptAtMs > maxAgeMs) {
+        val age = clock() - playlist.keptAtMs
+        if (age > (ageLimits[address] ?: maxAgeMs).coerceAtMost(maxAgeMs)) {
             kept.remove(address)
             return null
         }
-        servedThisLoad.add(address)
+        // The age now, not when a fault is heard: a request that times out takes seconds to say so.
+        servedThisLoad[address] = age
         onTrial = true
         playlist
     }
@@ -93,7 +104,7 @@ class RememberedPlaylists(
     /** The current load plays: a fault from now on is not its copy's, and a copy it was opened from worked. */
     fun started() = synchronized(this) {
         onTrial = false
-        excused.removeAll(servedThisLoad)
+        excused.removeAll(servedThisLoad.keys)
     }
 
     /** Whether the current load was opened from a copy and has not started yet (ChannelLoadErrorPolicy). */
@@ -101,6 +112,9 @@ class RememberedPlaylists(
 
     /** Whether the current load was answered from a copy for [address]. */
     fun servedThisLoad(address: String): Boolean = synchronized(this) { address in servedThisLoad }
+
+    /** How old a copy of [address] may be when it is served. */
+    internal fun maxAgeFor(address: String): Long = synchronized(this) { (ageLimits[address] ?: maxAgeMs).coerceAtMost(maxAgeMs) }
 
     /** [address]'s copy did not work: it goes, and is not kept again. */
     fun refuse(address: String) = synchronized(this) {
@@ -110,16 +124,31 @@ class RememberedPlaylists(
 
     /**
      * The channel opened from [address]'s copy failed before it started, with [errorCode] (a
-     * PlaybackException code). A provider refusing what the copy lists, or a playlist that cannot be
-     * read, is the copy's fault: it is refused ([refuse]). A connection that failed or timed out may
-     * be the network's alone (a Wi-Fi dropping for a moment, a phone moving from Wi-Fi to mobile
-     * data): the copy goes, but the provider's next answer is kept as before. It used to be refused
-     * too, and the channel lost its quicker start for as long as FluxTV ran. Should a copy fail that
-     * way again before one has worked, it is refused after all: a copy whose links lead nowhere would
-     * otherwise cost a failed connection at every return to the channel.
+     * PlaybackException code).
+     *
+     * - The provider answered with an error (an HTTP status): the links the copy lists most likely
+     *   ran out. The copy goes, and the address's copies are used for half the age this one had when
+     *   it was served from then on, so that returns within that time still start from memory. It
+     *   used to be refused, and the channel lost its quicker start for as long as FluxTV ran, though
+     *   only the copies older than its links last fail. Halved below [MIN_AGE_MS], it is refused.
+     * - A playlist that cannot be read: refused ([refuse]).
+     * - A connection that failed or timed out may be the network's alone (a Wi-Fi dropping for a
+     *   moment, a phone moving from Wi-Fi to mobile data): the copy goes, the age stays, and the
+     *   provider's next answer is kept as before. Should a copy fail that way again before one has
+     *   worked, it is refused after all: a copy whose links lead nowhere would otherwise cost a failed
+     *   connection at every return to the channel.
      */
     fun failed(address: String, errorCode: Int) = synchronized(this) {
-        if (errorCode in CONNECTION_FAULTS && excused.add(address)) forget(address) else refuse(address)
+        val servedAge = servedThisLoad[address]
+        when {
+            errorCode in CONNECTION_FAULTS && excused.add(address) -> forget(address)
+            errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && servedAge != null &&
+                servedAge / 2 >= MIN_AGE_MS -> {
+                ageLimits[address] = minOf(servedAge / 2, ageLimits[address] ?: maxAgeMs)
+                forget(address)
+            }
+            else -> refuse(address)
+        }
     }
 
     /** [address]'s copy goes, and the current load is no longer on trial. */
@@ -130,7 +159,8 @@ class RememberedPlaylists(
     }
 
     companion object {
-        const val MAX_PLAYLISTS = 8
+        /** 32 rather than 8, so that going through more than 8 HLS channels before coming back does not push the first ones out. */
+        const val MAX_PLAYLISTS = 32
         const val MAX_BYTES = 64 * 1024
 
         /** A connection that failed or timed out: what [failed] lets off once. */
@@ -139,8 +169,17 @@ class RememberedPlaylists(
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
         )
 
-        /** How long a copy is used. */
-        const val MAX_AGE_MS = 5 * 60_000L
+        /**
+         * How long a copy is used, unless one of the channel's ran out sooner ([failed]). Makkah
+         * Live's copy still led to its pictures after 10 min.
+         */
+        const val MAX_AGE_MS = 10 * 60_000L
+
+        /**
+         * The least a channel's copies are used for: links that last less are not worth one ([failed]),
+         * and a provider whose links last seconds, or once, costs a few failed tries at most.
+         */
+        const val MIN_AGE_MS = 60_000L
 
         private val HEADER = "#EXTM3U".toByteArray()
 

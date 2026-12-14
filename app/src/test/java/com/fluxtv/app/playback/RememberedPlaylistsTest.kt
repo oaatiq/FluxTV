@@ -112,7 +112,7 @@ class RememberedPlaylistsTest {
     }
 
     @Test
-    fun aRefusalOrAPlaylistThatCannotBeReadIsTheCopysFault() {
+    fun aYoungCopyRefusedOrAPlaylistThatCannotBeReadIsNotKeptAgain() {
         servedAndFailed("http://a/live.m3u8", PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
         remembered.keep("http://a/live.m3u8", "http://a/live.m3u8", master)
         assertNull(remembered.serve("http://a/live.m3u8"))
@@ -148,6 +148,83 @@ class RememberedPlaylistsTest {
         servedAndFailed(address, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         remembered.keep(address, address, master)
         assertNotNull(remembered.serve(address))
+    }
+
+    /** As the app makes it: copies used for 10 min. */
+    private val tenMinutes = RememberedPlaylists(clock = { now })
+
+    /**
+     * Kept now, served [servedAfterMs] later for a new load, and failed with [errorCode] [heardAfterMs]
+     * after that, as FluxPlayerController.onPlayerError hears it.
+     */
+    private fun ranOut(
+        address: String,
+        servedAfterMs: Long,
+        errorCode: Int = PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        heardAfterMs: Long = 0L
+    ) {
+        tenMinutes.keep(address, address, master)
+        now += servedAfterMs
+        tenMinutes.newLoad()
+        assertNotNull(tenMinutes.serve(address))
+        now += heardAfterMs
+        tenMinutes.failed(address, errorCode)
+        assertFalse(tenMinutes.copyOnTrial())
+        assertNull(tenMinutes.serve(address))
+    }
+
+    @Test
+    fun aCopyThatRanOutIsUsedForHalfItsAgeFromThen() {
+        val address = "http://a/live.m3u8"
+        ranOut(address, servedAfterMs = 8 * 60_000L)
+        assertEquals(4 * 60_000L, tenMinutes.maxAgeFor(address))
+        // The provider's next answer is kept, and used within the new age only.
+        tenMinutes.keep(address, address, master)
+        now += 4 * 60_000L
+        assertNotNull(tenMinutes.serve(address))
+        tenMinutes.keep(address, address, master)
+        now += 4 * 60_000L + 1
+        assertNull(tenMinutes.serve(address))
+        // Other channels keep the 10 min.
+        assertEquals(RememberedPlaylists.MAX_AGE_MS, tenMinutes.maxAgeFor("http://b/live.m3u8"))
+    }
+
+    @Test
+    fun theAgeIsTheCopysWhenItWasServedNotWhenTheFaultIsHeard() {
+        val address = "http://a/live.m3u8"
+        // Served 3 min old; the request took 30 s to time out.
+        ranOut(address, servedAfterMs = 3 * 60_000L, heardAfterMs = 30_000L)
+        assertEquals(90_000L, tenMinutes.maxAgeFor(address))
+    }
+
+    @Test
+    fun linksThatDoNotLastAMinuteAreNotWorthACopy() {
+        // Halved each time a copy runs out: 10 min, 5 min, 2.5 min, 75 s, then refused.
+        val address = "http://a/live.m3u8"
+        var age = RememberedPlaylists.MAX_AGE_MS
+        repeat(3) {
+            ranOut(address, servedAfterMs = age)
+            age /= 2
+            assertEquals(age, tenMinutes.maxAgeFor(address))
+        }
+        assertEquals(75_000L, age)
+        ranOut(address, servedAfterMs = age)
+        tenMinutes.keep(address, address, master)
+        assertNull(tenMinutes.serve(address))
+
+        // A copy that fails younger than twice the least age is refused at once.
+        ranOut("http://b/live.m3u8", servedAfterMs = 2 * RememberedPlaylists.MIN_AGE_MS - 1)
+        tenMinutes.keep("http://b/live.m3u8", "http://b/live.m3u8", master)
+        assertNull(tenMinutes.serve("http://b/live.m3u8"))
+    }
+
+    @Test
+    fun aConnectionThatFailedLeavesTheAgeAsItWas() {
+        val address = "http://a/live.m3u8"
+        ranOut(address, servedAfterMs = 8 * 60_000L, errorCode = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+        assertEquals(RememberedPlaylists.MAX_AGE_MS, tenMinutes.maxAgeFor(address))
+        tenMinutes.keep(address, address, master)
+        assertNotNull(tenMinutes.serve(address))
     }
 
     @Test

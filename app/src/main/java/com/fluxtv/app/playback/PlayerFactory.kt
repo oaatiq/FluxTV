@@ -7,6 +7,8 @@ import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
@@ -19,12 +21,16 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.mediacodec.DefaultMediaCodecAdapterFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
@@ -362,8 +368,17 @@ object PlayerFactory {
         // are the only ones (ChannelLoadErrorPolicy).
         // Plain MPEG-TS whose sound is stamped far from its picture is put back in step
         // (LiveExtractorsFactory); HLS and DASH keep Media3's own extractors.
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, LiveExtractorsFactory(onSoundRealigned))
-            .setLoadErrorHandlingPolicy(ChannelLoadErrorPolicy(remembered::copyOnTrial, channelStarted))
+        // An HLS channel's master playlist lists the quality the player will start with first
+        // (StartingVariant), so its playlist is the first asked for.
+        val errorPolicy = ChannelLoadErrorPolicy(remembered::copyOnTrial, channelStarted)
+        val startingVariant = StartingVariant(selector = { trackSelector.parameters }, speed = { bandwidthMeter.bitrateEstimate })
+        val mediaSourceFactory = ChannelMediaSourceFactory(
+            others = DefaultMediaSourceFactory(dataSourceFactory, LiveExtractorsFactory(onSoundRealigned))
+                .setLoadErrorHandlingPolicy(errorPolicy),
+            hls = HlsMediaSource.Factory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(errorPolicy)
+                .setPlaylistParserFactory(startingVariant.parserFactory())
+        )
 
         val channelSwitch = ChannelSwitchSignal()
         val evenVolume = EvenVolumeAudioProcessor()
@@ -390,8 +405,48 @@ object PlayerFactory {
                 setWakeMode(C.WAKE_MODE_NETWORK)
                 setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ true)
             }
+        // What the video decoder can play, for StartingVariant: asked for on Media3's loading
+        // thread, which the renderer's answer allows (it only reads what the device's decoders are).
+        startingVariant.videoDecoder = (0 until player.rendererCount)
+            .firstOrNull { player.getRendererType(it) == C.TRACK_TYPE_VIDEO }
+            ?.let { player.getRenderer(it).capabilities }
 
         return Bundle(player, httpDataSourceFactory, trackSelector, bandwidthMeter, channelSwitch, evenVolume, received, calls)
+    }
+}
+
+/**
+ * [others] for every channel but HLS ones, which [hls] opens: DefaultMediaSourceFactory has no way to
+ * give its HLS factory a playlist parser (StartingVariant). [hls] is the one DefaultMediaSourceFactory
+ * would make, on the same data sources and with the same error policy; its own defaults are those
+ * DefaultMediaSourceFactory gives it (subtitles parsed as the pieces are read, with the default
+ * parsers). The channel's items carry nothing else DefaultMediaSourceFactory would act on (no
+ * subtitles of their own, clipping or ads).
+ */
+internal class ChannelMediaSourceFactory(
+    private val others: DefaultMediaSourceFactory,
+    private val hls: HlsMediaSource.Factory
+) : MediaSource.Factory {
+
+    override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory = apply {
+        others.setDrmSessionManagerProvider(drmSessionManagerProvider)
+        hls.setDrmSessionManagerProvider(drmSessionManagerProvider)
+    }
+
+    override fun setLoadErrorHandlingPolicy(loadErrorHandlingPolicy: LoadErrorHandlingPolicy): MediaSource.Factory = apply {
+        others.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+        hls.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+    }
+
+    override fun getSupportedTypes(): IntArray = others.supportedTypes
+
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val item = mediaItem.localConfiguration ?: return others.createMediaSource(mediaItem)
+        return if (Util.inferContentTypeForUriAndMimeType(item.uri, item.mimeType) == C.CONTENT_TYPE_HLS) {
+            hls.createMediaSource(mediaItem)
+        } else {
+            others.createMediaSource(mediaItem)
+        }
     }
 }
 
