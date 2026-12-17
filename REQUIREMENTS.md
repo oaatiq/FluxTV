@@ -91,6 +91,8 @@ sections) is met in this implementation.
 - **REQ-REM-005** — number keys tune directly (`NumberEntryOverlay`, `AppViewModel.onDigit`), and show
   where they lead as each digit comes: the channel's logo and name, or *No channel 55* at once, from
   the same lookup OK tunes with (`UiState.channelNumbered`, unit-tested), so what shows is what plays.
+  Once no longer channel number starts with the digits typed, it tunes at once; otherwise it waits
+  2.5 s for more, or for OK (`UiState.numberEntryDecided`, unit-tested).
   The remote's last-channel key, where there is one, goes back to the previous channel.
 - **REQ-REM-006** — ▲/▼ change channel without opening the list. A lone press tunes at once. Presses
   within 0.4 s of each other, and a held key's steps, show each channel's banner as they come and

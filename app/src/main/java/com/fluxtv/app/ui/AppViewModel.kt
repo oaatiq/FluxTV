@@ -292,7 +292,33 @@ data class UiState(
      */
     fun channelNumbered(number: Int): Channel? =
         lineup.firstOrNull { it.number == number } ?: channels.firstOrNull { it.number == number }
+
+    /**
+     * Whether the digits typed so far can only mean one channel, so number entry need not wait for
+     * more: a channel has that number and no longer number starts with them (with 1, 10 and 25, "25"
+     * is decided, "1" is not). Checked against every channel, as [channelNumbered] reaches any of
+     * them. A leading 0 always waits, and so does a number no channel has.
+     */
+    fun numberEntryDecided(entry: String): Boolean {
+        if (entry.isEmpty() || entry[0] == '0') return false
+        val typed = entry.toIntOrNull() ?: return false
+        var exists = false
+        for (channel in channels) {
+            var n = channel.number
+            if (n == typed) {
+                exists = true
+                continue
+            }
+            if (entry.length >= NUMBER_ENTRY_DIGITS) continue
+            while (n > typed) n /= 10
+            if (n == typed && channel.number > typed) return false
+        }
+        return exists
+    }
 }
+
+/** The most digits number entry takes; a fourth one ends it. */
+const val NUMBER_ENTRY_DIGITS = 4
 
 /**
  * Single source of UI truth and the Easy Mode state machine (§25).
@@ -1084,9 +1110,14 @@ class AppViewModel(
     fun onDigit(digit: Int) {
         val current = _state.value
         val base = if (current.overlay == EasyOverlay.NUMBER_ENTRY) current.numberEntry else ""
-        val entry = (base + digit.toString()).take(4)
+        val entry = (base + digit.toString()).take(NUMBER_ENTRY_DIGITS)
         _state.update { it.copy(overlay = EasyOverlay.NUMBER_ENTRY, numberEntry = entry, showInfoBanner = false) }
         numberJob?.cancel()
+        // No longer number starts with these digits: tune now rather than wait for ones that cannot come.
+        if (_state.value.numberEntryDecided(entry)) {
+            confirmNumberEntry()
+            return
+        }
         numberJob = viewModelScope.launch {
             delay(2500)
             confirmNumberEntry()

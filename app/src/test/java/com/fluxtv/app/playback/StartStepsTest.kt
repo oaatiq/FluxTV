@@ -67,6 +67,7 @@ class StartStepsTest {
         val steps = timeline.steps(playlistKept = false)!!
         assertEquals(
             listOf(
+                "Start" to "#1 app start",
                 "1. Playlist" to "worker.example → cdn.example · at 5 ms, 385 ms (new connection 165 ms)",
                 "2. Playlist" to "cdn.example · at 400 ms, 190 ms",
                 "3. Video" to "cdn.example · at 600 ms, 150 ms",
@@ -77,7 +78,7 @@ class StartStepsTest {
             steps.rows()
         )
         assertEquals(
-            "Start steps: video answered 750 ms (playlist at 5 ms, redirected, 385 ms (new connection 165 ms); " +
+            "Start steps: #1 app start · video answered 750 ms (playlist at 5 ms, redirected, 385 ms (new connection 165 ms); " +
                 "playlist at 400 ms, 190 ms; video at 600 ms, 150 ms) · picture 840 ms · playing 890 ms",
             steps.historyLine()
         )
@@ -92,9 +93,9 @@ class StartStepsTest {
         timeline.playing(900)
         timeline.picture(950)
         val steps = timeline.steps(playlistKept = true)!!
-        assertEquals("1. Playlist" to "kept from last time", steps.rows().first())
+        assertEquals("1. Playlist" to "kept from last time", steps.rows()[1])
         // The picture after playing: the steps are said in the order they came.
-        assertEquals(listOf("Video answered", "Playing", "First picture"), steps.rows().drop(2).map { it.first })
+        assertEquals(listOf("Video answered", "Playing", "First picture"), steps.rows().drop(3).map { it.first })
         assertEquals("950 ms (+50 ms)", steps.rows().last().second)
     }
 
@@ -114,7 +115,8 @@ class StartStepsTest {
         val steps = timeline.steps(playlistKept = false)!!
         assertEquals(1, steps.requests.size)
         assertEquals(3_100L, steps.earlierTriesMs)
-        assertEquals("Tries before this one" to "3100 ms", steps.rows().first())
+        assertEquals("Start" to "#1 load 2 app start, retry", steps.rows().first())
+        assertEquals("Tries before this one" to "3100 ms", steps.rows()[1])
     }
 
     @Test
@@ -149,9 +151,9 @@ class StartStepsTest {
         timeline.answered(segment, 300, 200, "radio.example", "audio/mpeg", "/stream")
         timeline.playing(700)
         val steps = timeline.steps(playlistKept = false)!!
-        assertEquals("1. Sound" to "radio.example · at 10 ms, 290 ms", steps.rows().first())
-        assertEquals("Sound answered" to "300 ms", steps.rows()[1])
-        assertEquals("Start steps: sound answered 300 ms (sound at 10 ms, 290 ms) · playing 700 ms", steps.historyLine())
+        assertEquals("1. Sound" to "radio.example · at 10 ms, 290 ms", steps.rows()[1])
+        assertEquals("Sound answered" to "300 ms", steps.rows()[2])
+        assertEquals("Start steps: #1 app start · sound answered 300 ms (sound at 10 ms, 290 ms) · playing 700 ms", steps.historyLine())
     }
 
     @Test
@@ -175,6 +177,106 @@ class StartStepsTest {
         assertEquals(Kind.VIDEO, StartTimeline.kindOf(null, "/live/u/p/11070.ts"))
         assertEquals(Kind.VIDEO, StartTimeline.kindOf("application/octet-stream", "/live/u/p/11070"))
         assertEquals(Kind.OTHER, StartTimeline.kindOf("text/html", "/index.html"))
+    }
+
+    @Test
+    fun eachTuneIsNumberedAndSaysHowColdItWas() {
+        timeline.tune(0)
+        timeline.begin(1, 0)
+        timeline.playing(500)
+        assertEquals(StartSteps.Cold.APP_START, timeline.steps(playlistKept = false)!!.cold)
+        timeline.markTold()
+        timeline.tune(10_000)
+        timeline.begin(2, 10_000)
+        timeline.playing(10_400)
+        val warm = timeline.steps(playlistKept = false)!!
+        assertEquals(2, warm.attempt)
+        assertEquals(StartSteps.Cold.WARM, warm.cold)
+        assertEquals("Start" to "#2 warm", warm.rows().first())
+        timeline.markTold()
+        timeline.tune(20_000, newPlayer = true)
+        timeline.begin(3, 20_000)
+        timeline.playing(20_900)
+        assertEquals(StartSteps.Cold.NEW_PLAYER, timeline.steps(playlistKept = false)!!.cold)
+    }
+
+    @Test
+    fun aRetrySaysWhyButNeverAnErrorsOwnText() {
+        timeline.tune(0)
+        timeline.begin(1, 0)
+        timeline.begin(2, 2_000, "trying the stream as HLS", asHls = true)
+        timeline.playing(2_600)
+        val steps = timeline.steps(playlistKept = false)!!
+        assertEquals(2, steps.load)
+        assertTrue(steps.asHls)
+        assertEquals("Start" to "#1 load 2 app start, as HLS, trying the stream as HLS", steps.rows().first())
+        assertEquals("retry", StartTimeline.retryWord("HTTP 403 for http://h.example/live/user/secret/1.ts"))
+        assertEquals("retry", StartTimeline.retryWord(null))
+        assertEquals("network restored", StartTimeline.retryWord("network restored"))
+    }
+
+    @Test
+    fun theTunesOwnLoadHasNoReason() {
+        timeline.tune(0)
+        timeline.begin(1, 0, "manual retry")
+        timeline.playing(400)
+        assertNull(timeline.steps(playlistKept = false)!!.reason)
+    }
+
+    @Test
+    fun firstBytesAreTheFirstReadAfterTheVideoAnswered() {
+        timeline.tune(1_000)
+        timeline.begin(1, 1_000)
+        timeline.prepared(1_004)
+        timeline.requestStarted(1, master, "cdn.example", 1_010)
+        timeline.answered(master, 1_100, 200, "cdn.example", "application/vnd.apple.mpegurl", "/live.m3u8")
+        timeline.bytesIn(1_105)
+        assertTrue("a playlist's bytes are not the video's", !timeline.bytesSeen)
+        timeline.requestStarted(1, segment, "cdn.example", 1_110)
+        timeline.answered(segment, 1_300, 200, "cdn.example", "video/mp2t", "/1.ts")
+        timeline.bytesIn(1_320)
+        assertTrue(timeline.bytesSeen)
+        timeline.bytesIn(1_500)
+        timeline.tracks(1_450)
+        timeline.decoderCreated("OMX.amlogic.avc.decoder.awesome", hardware = true, initMs = 35, atMs = 1_480)
+        timeline.decoderCreated("c2.android.avc.decoder", hardware = false, initMs = 9, atMs = 1_490)
+        timeline.picture(1_600)
+        timeline.playing(1_650)
+        val steps = timeline.steps(playlistKept = false)!!
+        assertEquals(4L, steps.preparedMs)
+        assertEquals(320L, steps.firstBytesMs)
+        assertEquals(450L, steps.tracksMs)
+        assertEquals(StartSteps.Decoder("OMX.amlogic.avc.decoder.awesome", true, false, 35L, 480L), steps.decoder)
+        val rows = steps.rows()
+        assertEquals("OMX.amlogic.avc.decoder.awesome (hardware, opened in 35 ms) at 480 ms", rows.toMap()["Video decoder"])
+        assertEquals(
+            listOf("Handed over", "Video answered", "First video bytes", "Tracks found", "Decoder ready", "First picture", "Playing"),
+            rows.dropWhile { it.first != "Handed over" }.map { it.first }
+        )
+        assertEquals(
+            "Start steps: #1 app start · handed over 4 ms · video answered 300 ms (playlist at 10 ms, 90 ms; video at 110 ms, 190 ms)" +
+                " · first bytes 320 ms · tracks 450 ms · decoder OMX.amlogic.avc.decoder.awesome (hardware, opened in 35 ms) at 480 ms" +
+                " · picture 600 ms · playing 650 ms",
+            steps.historyLine()
+        )
+    }
+
+    @Test
+    fun aKeptDecoderIsSaidAndANewLoadForgetsTheLastOnesSteps() {
+        timeline.tune(0)
+        timeline.begin(1, 0)
+        timeline.decoderKept("c2.android.avc.decoder", hardware = false, atMs = 200)
+        timeline.playing(300)
+        assertEquals("c2.android.avc.decoder (software, kept) at 200 ms", timeline.steps(playlistKept = false)!!.rows().toMap()["Video decoder"])
+        timeline.markTold()
+        assertTrue("nothing more to look for once told", timeline.bytesSeen)
+        timeline.begin(2, 1_000)
+        assertTrue(!timeline.bytesSeen)
+        timeline.playing(1_200)
+        val steps = timeline.steps(playlistKept = false)!!
+        assertNull(steps.decoder)
+        assertNull(steps.preparedMs)
+        assertNull(steps.firstBytesMs)
     }
 
     /** Real requests through ChannelCalls: OkHttp's own events feed the timeline. */

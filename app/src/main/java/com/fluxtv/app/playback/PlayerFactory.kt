@@ -269,7 +269,10 @@ object PlayerFactory {
      * tell a provider that answers and then sends nothing from one that sends slowly
      * (FluxPlayerController.startNoDataWatch). Counted on Media3's loading threads.
      */
-    class ReceivedData : TransferListener {
+    class ReceivedData(
+        private val timeline: StartTimeline? = null,
+        private val clock: () -> Long = SystemClock::elapsedRealtime
+    ) : TransferListener {
         private val answers = AtomicInteger()
         private val received = AtomicLong()
 
@@ -283,7 +286,11 @@ object PlayerFactory {
         }
 
         override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
-            if (isNetwork) received.addAndGet(bytesTransferred.toLong())
+            if (!isNetwork) return
+            received.addAndGet(bytesTransferred.toLong())
+            // A volatile read per chunk once the start's first media bytes are in (MotionTV only).
+            val t = timeline ?: return
+            if (!t.bytesSeen) t.bytesIn(clock())
         }
 
         override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
@@ -358,7 +365,7 @@ object PlayerFactory {
         // provider, and its timeouts (15 s to connect, 30 s between reads). Redirects between http and
         // https are followed, as before. The client is asked for at the first request, which Media3
         // makes on its loading thread, so a first tune does not build it on the main thread.
-        val received = ReceivedData()
+        val received = ReceivedData(timeline)
         val calls = ChannelCalls(httpClient, timeline = timeline)
         val httpDataSourceFactory = OkHttpDataSource.Factory(calls)
             .setUserAgent(DEFAULT_USER_AGENT)

@@ -2,7 +2,9 @@ package com.fluxtv.app.ui
 
 import com.fluxtv.app.data.model.Channel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Which channel a number typed with the remote shows as it is typed, and tunes to with OK. */
@@ -34,5 +36,56 @@ class ChannelNumberedTest {
         val state = UiState(channels = channels, favorites = setOf("id1"), favoritesOnly = true)
         assertEquals("Al Aoula", state.channelNumbered(1)?.name)
         assertEquals("Medi 1 TV", state.channelNumbered(5)?.name)
+    }
+
+    private val numbered = UiState(channels = listOf(1, 10, 11, 100, 101, 25).map { channel(it, "Ch $it") })
+
+    @Test
+    fun aNumberNoLongerOneStartsWithIsDecidedAtOnce() {
+        assertTrue(numbered.numberEntryDecided("25"))
+        assertTrue(numbered.numberEntryDecided("11"))
+        assertTrue(numbered.numberEntryDecided("100"))
+        assertTrue(numbered.numberEntryDecided("101"))
+    }
+
+    @Test
+    fun aNumberALongerOneStartsWithWaitsForMoreDigits() {
+        assertFalse(numbered.numberEntryDecided("1"))
+        assertFalse(numbered.numberEntryDecided("10"))
+        // 2 is no channel yet 25 starts with it.
+        assertFalse(numbered.numberEntryDecided("2"))
+    }
+
+    @Test
+    fun aNumberNoChannelHasOrALeadingZeroWaits() {
+        assertFalse(numbered.numberEntryDecided("3"))
+        assertFalse(numbered.numberEntryDecided("250"))
+        assertFalse(numbered.numberEntryDecided("0"))
+        assertFalse(numbered.numberEntryDecided("025"))
+        assertFalse(numbered.numberEntryDecided(""))
+    }
+
+    @Test
+    fun numbersAreTheChannelsOwnNotTheirPlaceInTheList() {
+        // Gaps: 3 and 4 do not exist, so nothing can follow "5"; "2" has no longer number after it.
+        val state = UiState(channels = channels)
+        assertTrue(state.numberEntryDecided("5"))
+        assertTrue(state.numberEntryDecided("2"))
+        assertFalse(state.numberEntryDecided("3"))
+    }
+
+    @Test
+    fun withOnlyFavoritesShownAHiddenLongerNumberStillWaits() {
+        // 10 is not a favorite, but number entry still reaches it, so "1" must wait for it.
+        val state = numbered.copy(favorites = setOf("id1"), favoritesOnly = true)
+        assertFalse(state.numberEntryDecided("1"))
+        assertTrue(state.numberEntryDecided("25"))
+    }
+
+    @Test
+    fun theLastDigitNumberEntryTakesDecidesAnyChannelItNames() {
+        val state = UiState(channels = listOf(1234, 12345).map { channel(it, "Ch $it") })
+        assertTrue(state.numberEntryDecided("1234"))
+        assertFalse(state.numberEntryDecided("123"))
     }
 }
