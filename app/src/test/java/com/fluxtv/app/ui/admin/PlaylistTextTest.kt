@@ -1,5 +1,6 @@
 package com.fluxtv.app.ui.admin
 
+import com.fluxtv.app.data.repository.RefreshProblem
 import com.fluxtv.app.data.settings.AccountNote
 import com.fluxtv.app.data.settings.SavedPlaylist
 import com.fluxtv.app.data.xtream.AccountProblem
@@ -72,6 +73,21 @@ class PlaylistTextTest {
         assertEquals("Updated today T-2", updatedText(now - 2 * 60 * 60 * 1000L, now, utc, time, ::date))
         assertEquals("Updated yesterday T-24", updatedText(now - day, now, utc, time, ::date))
         assertEquals("Updated D-3, T-72", updatedText(now - 3 * day, now, utc, time, ::date))
+    }
+
+    @Test
+    fun theUpdateTimeSaysWhenALaterUpdateFailedOrWasHeldBack() {
+        val time = { ms: Long -> "T${(ms - now) / (60 * 60 * 1000L)}" }
+        val updated = now - 3 * day
+        assertEquals("Updated D-3, T-72", updatedText(updated, now, null, utc, time, ::date))
+        assertEquals(
+            "Updated D-3, T-72 · last update failed today T-1",
+            updatedText(updated, now, RefreshProblem(now - 60 * 60 * 1000L, "p1", heldBack = false), utc, time, ::date)
+        )
+        assertEquals(
+            "Updated D-3, T-72 · last update held back yesterday T-24",
+            updatedText(updated, now, RefreshProblem(now - day, "p1", heldBack = true), utc, time, ::date)
+        )
     }
 
     @Test

@@ -395,6 +395,10 @@ internal fun tvMenuSections(
                 "In use" to (active?.let { "“${it.name}”" } ?: "None yet"),
                 "Channels" to if (state.isRefreshing) loadingShort(state.loadProgress) else channelCount.toString(),
                 "Updated" to if (state.lastUpdatedMs > 0) saidTime(state.lastUpdatedMs).capitalized() else "—",
+                // A refresh since then that put no list in use, which "Updated" alone does not show.
+                state.refreshProblem?.takeIf { it.playlistId == active?.id }?.let { problem ->
+                    "Last update" to (if (problem.heldBack) "Held back " else "Failed ") + saidTime(problem.atMs)
+                },
                 ("Saved playlists" to settings.playlists.size.toString()).takeIf { settings.playlists.size > 1 }
             ),
             onClick = { onSelect(AdminSection.PLAYLISTS) }

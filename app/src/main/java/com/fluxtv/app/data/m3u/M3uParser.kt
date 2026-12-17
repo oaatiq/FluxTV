@@ -28,8 +28,12 @@ data class M3uEntry(
  * A parsed playlist: its entries, and the programme guides (XMLTV) its #EXTM3U line names, in the
  * playlist's own order. Players read the guide's address from "url-tvg", "x-tvg-url" or "tvg-url",
  * and one attribute can hold several addresses separated by commas.
+ *
+ * [notAddresses]: lines that were neither a directive nor a stream's address, and were left out. A
+ * server that sends something else in place of its playlist (a web page, "Account expired") gives
+ * no entries and only these.
  */
-class M3uPlaylist(val entries: List<M3uEntry>, val guideUrls: List<String>)
+class M3uPlaylist(val entries: List<M3uEntry>, val guideUrls: List<String>, val notAddresses: Int = 0)
 
 /**
  * Tolerant M3U / M3U8 parser.
@@ -69,6 +73,7 @@ object M3uParser {
     ): M3uPlaylist {
         val out = ArrayList<M3uEntry>()
         val guideUrls = ArrayList<String>()
+        var notAddresses = 0
 
         var name: String? = null
         var idName: String? = null
@@ -147,6 +152,13 @@ object M3uParser {
 
                     line.startsWith("#") -> { /* #KODIPROP and other directives ignored */ }
 
+                    // Not a channel: a line that is no address cannot be played. Every such line
+                    // used to be taken for one, so a web page or a message sent with a 200 in place
+                    // of the playlist (a captive portal, a provider's "Account expired") became a
+                    // list of "channels" that replaced the real ones. The #EXTINF before it, if any,
+                    // is kept for the address that follows.
+                    !isStreamAddress(line) -> notAddresses++
+
                     else -> {
                         val url = line
                         val entryName = name?.takeIf { it.isNotBlank() } ?: url
@@ -176,8 +188,30 @@ object M3uParser {
                 reset()
             }
         }
-        return M3uPlaylist(out, guideUrls)
+        return M3uPlaylist(out, guideUrls, notAddresses)
     }
+
+    /**
+     * Whether [line] is a stream's address: a scheme and "://" (http, https, rtmp, rtsp, udp, rtp…),
+     * a file: or content: address, or an absolute path on the device. Text, markup and JSON are not.
+     * Checked by hand rather than with a pattern: it runs for every line of lists of tens of
+     * thousands of channels.
+     */
+    internal fun isStreamAddress(line: String): Boolean {
+        if (line.startsWith("/")) return true
+        val colon = line.indexOf(':')
+        if (colon <= 0) return false
+        if (!line[0].isAsciiLetter()) return false
+        for (i in 1 until colon) {
+            val c = line[i]
+            if (!c.isAsciiLetter() && c !in '0'..'9' && c != '+' && c != '.' && c != '-') return false
+        }
+        if (line.startsWith("//", colon + 1)) return colon + 3 < line.length
+        return line.regionMatches(0, "file", 0, colon, ignoreCase = true) && colon == 4 ||
+            line.regionMatches(0, "content", 0, colon, ignoreCase = true) && colon == 7
+    }
+
+    private fun Char.isAsciiLetter() = this in 'a'..'z' || this in 'A'..'Z'
 
     /**
      * Where an #EXTINF line's title starts: the first comma outside a quoted attribute value. Values

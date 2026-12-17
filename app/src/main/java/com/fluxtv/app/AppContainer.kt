@@ -4,6 +4,7 @@ import android.content.Context
 import com.fluxtv.app.data.cache.DiagnosticsStore
 import com.fluxtv.app.data.cache.PlaylistCache
 import com.fluxtv.app.data.guide.GuideRepository
+import com.fluxtv.app.data.model.DiagnosticsEvent
 import com.fluxtv.app.data.remote.PlaylistFetcher
 import com.fluxtv.app.data.remote.newHttpClient
 import com.fluxtv.app.data.repository.ChannelRepository
@@ -60,7 +61,13 @@ class AppContainer(context: Context) {
 
     private val playlistFetcher = PlaylistFetcher(appContext, { httpClient }, xtreamClient)
     // How each account's subscription stands, as its provider says at each load, kept with its playlist.
-    val channelRepository = ChannelRepository(playlistCache, playlistFetcher, settingsRepository::noteAccount)
+    // Each refresh, whoever asked for it, leaves a line in Diagnostics' history.
+    val channelRepository = ChannelRepository(
+        playlistCache,
+        playlistFetcher,
+        settingsRepository::noteAccount,
+        log = { message -> diagnosticsStore.append(DiagnosticsEvent(System.currentTimeMillis(), null, "playlist", message)) }
+    )
     val guideRepository = GuideRepository(appContext) { httpClient }
     val networkMonitor = NetworkMonitor(appContext).apply {
         // A network that came back, or another one in place of it (a phone's Wi-Fi gone, its mobile

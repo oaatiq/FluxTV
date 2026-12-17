@@ -86,11 +86,13 @@ class LoadProgressTest {
             http://a.example/1.ts
             #EXTINF:-1,Two
             http://a.example/2.ts
-            not a channel line but a link all the same
+            not a channel line, and no link either
+            udp://@239.0.0.1:1234
         """.trimIndent()
         val seen = ArrayList<String>()
         val parsed = M3uParser.parse(playlist.reader().buffered()) { seen += it.name }
         assertEquals(parsed.entries.map { it.name }, seen)
-        assertEquals(3, seen.size)
+        // A line that is no address is not an entry, and is not counted as one.
+        assertEquals(listOf("One", "Two", "udp://@239.0.0.1:1234"), seen)
     }
 }

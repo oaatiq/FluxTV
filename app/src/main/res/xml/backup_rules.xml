@@ -4,7 +4,8 @@
     settings with the playlists (datastore/), where films were stopped (watch_progress.json) and the
     stream types learned per channel (stream_types.txt). Not what is fetched again on the first start
     (the playlist and programme guide, tens of megabytes on a large account, which would take the
-    25 MB the backup may use), nor this device's diagnostics and crash note.
+    25 MB the backup may use, and the note of a list a refresh is holding back, which goes with the
+    playlist), nor this device's diagnostics and crash note.
     Keep in step with data_extraction_rules.xml (Android 12 and later).
     AtomicFile writes beside a file as name.new (and, before Android 11, name.bak): those too.
 -->
@@ -12,6 +13,9 @@
     <exclude domain="file" path="playlist_cache.json" />
     <exclude domain="file" path="playlist_cache.json.new" />
     <exclude domain="file" path="playlist_cache.json.bak" />
+    <exclude domain="file" path="playlist_held_back.json" />
+    <exclude domain="file" path="playlist_held_back.json.new" />
+    <exclude domain="file" path="playlist_held_back.json.bak" />
     <exclude domain="file" path="guide_cache.json" />
     <exclude domain="file" path="guide_cache.json.new" />
     <exclude domain="file" path="guide_cache.json.bak" />

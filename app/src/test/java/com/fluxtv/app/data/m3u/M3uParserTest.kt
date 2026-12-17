@@ -1,7 +1,9 @@
 package com.fluxtv.app.data.m3u
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class M3uParserTest {
@@ -44,5 +46,77 @@ class M3uParserTest {
         val parsed = M3uParser.parse(getPhp.reader().buffered())
         assertEquals(5, parsed.entries.size)
         assertEquals("Films | Action", parsed.entries[2].group)
+    }
+
+    private fun parse(text: String) = M3uParser.parse(text.reader().buffered())
+
+    @Test
+    fun aWebPageSentInPlaceOfThePlaylistHasNoChannels() {
+        val page = """
+            <!DOCTYPE html>
+            <html>
+            <head><title>Service Unavailable</title></head>
+            <body><h1>Down for maintenance</h1></body>
+            </html>
+        """.trimIndent()
+        val parsed = parse(page)
+        assertEquals(emptyList<M3uEntry>(), parsed.entries)
+        assertEquals(5, parsed.notAddresses)
+    }
+
+    @Test
+    fun aMessageOrAnErrorSentInPlaceOfThePlaylistHasNoChannels() {
+        for (answer in listOf("Account expired", "{\"user_info\":{\"auth\":0}}", "Error: invalid token", "http://")) {
+            val parsed = parse(answer)
+            assertEquals(answer, 0, parsed.entries.size)
+            assertEquals(answer, 1, parsed.notAddresses)
+        }
+    }
+
+    @Test
+    fun aLineThatIsNoAddressLeavesTheEntryItFollowsToTheNextAddress() {
+        val parsed = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1 tvg-id="one.fr" group-title="News",One
+            (stream offline)
+            http://a.example/1.ts
+            """.trimIndent()
+        )
+        assertEquals(1, parsed.entries.size)
+        assertEquals("One", parsed.entries[0].name)
+        assertEquals("one.fr", parsed.entries[0].tvgId)
+        assertEquals("http://a.example/1.ts", parsed.entries[0].url)
+        assertEquals(1, parsed.notAddresses)
+    }
+
+    @Test
+    fun everyKindOfStreamAddressIsAChannel() {
+        val addresses = listOf(
+            "http://a.example/1.ts",
+            "HTTPS://a.example/2.m3u8",
+            "rtmp://a.example/live/3 live=1",
+            "rtsp://a.example:554/4",
+            "udp://@239.0.0.1:1234",
+            "rtp://239.0.0.2:5000",
+            "srt://a.example:9000",
+            "file:///sdcard/Movies/5.ts",
+            "file:/sdcard/Movies/6.ts",
+            "content://com.example.files/7",
+            "/storage/emulated/0/8.ts"
+        )
+        val parsed = parse("#EXTM3U\n" + addresses.joinToString("\n") { "#EXTINF:-1,$it\n$it" })
+        assertEquals(addresses, parsed.entries.map { it.url })
+        assertEquals(0, parsed.notAddresses)
+    }
+
+    @Test
+    fun whatIsAndIsNotAStreamAddress() {
+        for (yes in listOf("http://a", "a+b.c-d://x", "file:x", "content:x", "/x")) {
+            assertTrue(yes, M3uParser.isStreamAddress(yes))
+        }
+        for (no in listOf("", "x", "<html>", "{}", "Error: x", "C:\\video.ts", "1http://a", "ht tp://a", "http:/a", "http://", ":x", "files:x")) {
+            assertFalse(no, M3uParser.isStreamAddress(no))
+        }
     }
 }

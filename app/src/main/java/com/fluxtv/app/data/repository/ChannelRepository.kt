@@ -1,6 +1,7 @@
 package com.fluxtv.app.data.repository
 
 import com.fluxtv.app.data.cache.CachedPlaylist
+import com.fluxtv.app.data.cache.HeldBackList
 import com.fluxtv.app.data.cache.PlaylistCache
 import com.fluxtv.app.data.m3u.M3uEntry
 import com.fluxtv.app.data.model.Channel
@@ -25,13 +26,24 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 sealed class RefreshOutcome {
-    /** [account]: for an account with a provider, how the provider described it, when it did. */
-    data class Success(val count: Int, val account: XtreamAccount? = null) : RefreshOutcome()
+    /**
+     * [account]: for an account with a provider, how the provider described it, when it did.
+     * [added]: channels the list did not have before; [removed]: channels it no longer has. A first
+     * load, with no channels before, has them all added.
+     */
+    data class Success(
+        val count: Int,
+        val account: XtreamAccount? = null,
+        val added: Int = 0,
+        val removed: Int = 0
+    ) : RefreshOutcome()
 
     /**
      * [tooLarge]: the playlist did not fit in the memory this TV gives FluxTV. [httpCode]: the
      * provider's server answered with this error. [noChannels]: it opened, but held no channels.
      * [account]: the playlist is an account with a provider, and this is what is wrong with it.
+     * [heldBack]: it loaded, but lacks most of the channels there are, and was not put in use (see
+     * [ChannelRepository.refresh]).
      */
     data class Failed(
         val reason: String,
@@ -39,9 +51,22 @@ sealed class RefreshOutcome {
         val tooLarge: Boolean = false,
         val httpCode: Int? = null,
         val noChannels: Boolean = false,
-        val account: AccountProblem? = null
+        val account: AccountProblem? = null,
+        val heldBack: HeldBack? = null
     ) : RefreshOutcome()
 }
+
+/**
+ * A list a refresh did not put in use: of the [before] channels there are, it has only [kept], among
+ * the [after] it lists.
+ */
+data class HeldBack(val before: Int, val after: Int, val kept: Int)
+
+/**
+ * The last refresh of the playlist in use, when it put no list in use: when it was ([atMs]), and
+ * whether the list was [heldBack] rather than not loaded at all. Gone once a load puts one in use.
+ */
+data class RefreshProblem(val atMs: Long, val playlistId: String, val heldBack: Boolean)
 
 /**
  * What the provider said about the account a load signed in to, to be kept with its playlist (see
@@ -53,16 +78,70 @@ fun RefreshOutcome.accountNote(nowMs: Long = System.currentTimeMillis()): Accoun
     is RefreshOutcome.Failed -> account?.let { AccountNote.of(it, nowMs) }
 }
 
-/** A fetched playlist: its channels and the programme guides it names, or why there are none. */
+/**
+ * The line Diagnostics' history keeps for a refresh of the playlist named [name], which had [before]
+ * channels: what it changed, or why it changed nothing. Names only, never a link.
+ */
+internal fun refreshLogLine(name: String, outcome: RefreshOutcome, before: Int): String {
+    fun channels(n: Int) = if (n == 1) "1 channel" else "$n channels"
+    return when (outcome) {
+        is RefreshOutcome.Success -> "Playlist “$name” updated: ${channels(outcome.count)}" + when {
+            before == 0 -> ""
+            outcome.added == 0 && outcome.removed == 0 -> ", none new or gone"
+            else -> " (${outcome.added} new, ${outcome.removed} gone)"
+        }
+        is RefreshOutcome.Failed -> outcome.heldBack?.let { held ->
+            "Playlist “$name” not updated: the new list has only ${held.kept} of the ${channels(held.before)} " +
+                "there are. They stay until an update an hour or more later finds the same list, or until " +
+                "Refresh now in Settings"
+        } ?: ("Playlist “$name” could not be updated: ${outcome.reason}" +
+            if (outcome.keptExisting && before > 0) ". Keeping its ${channels(before)}" else "")
+    }
+}
+
+/**
+ * A fetched playlist: its channels and the programme guides it names, or why there are none.
+ * [kept]: how many of the channels loaded before it still has; [keptHash]: which (see [Merged]).
+ */
 private class Fetched(
     val channels: List<Channel>?,
     val failure: RefreshOutcome.Failed?,
     val guideUrls: List<String> = emptyList(),
-    val account: XtreamAccount? = null
+    val account: XtreamAccount? = null,
+    val kept: Int = 0,
+    val keptHash: Long = 0L
 )
+
+/**
+ * [ChannelRepository.merge]'s channels, with how many of the old ones they still have ([kept]) and a
+ * hash of which ([keptHash]): the same old channels give the same hash, in any order.
+ */
+private class Merged(val channels: List<Channel>, val kept: Int, val keptHash: Long)
 
 /** How many old channels of one name a channel at a new address is compared with, at most. */
 private const val MAX_SAME_NAME_LOOKED_AT = 500
+
+/** In ChannelRepository's waiting versions: the version that had the plain tvg-id came back for it. */
+private const val CLAIMED = -1
+
+/** In ChannelRepository's addresses: one that more than one channel has. */
+private const val SHARED = -2
+
+/** [h] spread over 64 bits, for a sum of hashes that two lists of different channels rarely share. */
+private fun spread(h: Int): Long {
+    var x = h.toLong() * -7046029254386353131L
+    x = x xor (x ushr 29)
+    return x * -4658895280553007687L
+}
+
+/**
+ * A refresh of a list of at least this many channels is held back when it loses more than a third of
+ * them (see [ChannelRepository.refresh]). A small list can lose most of its channels in one go.
+ */
+internal const val SHRINK_GUARD_MIN_CHANNELS = 20
+
+/** How long after it was first seen the same held-back list is taken for what the provider sends. */
+internal const val SHRINK_CONFIRM_MS = 60 * 60_000L
 
 /**
  * Single source of truth for the channel line-up, which is always one saved playlist's: channels of
@@ -75,17 +154,28 @@ private const val MAX_SAME_NAME_LOOKED_AT = 500
  * [onAccountNote]: what the provider said about the account a saved playlist signs in to, each time
  * one is loaded (a refresh, whoever asks for it, or a switch), for Settings → Playlists to show how
  * its subscription stands.
+ *
+ * [log]: one line per refresh, whoever asked for it, for Diagnostics' history: what it changed, or
+ * why it changed nothing. A refresh nobody waits for (the periodic one, the one after start-up) used
+ * to leave no trace, so a playlist that had not been updated for days looked the same as one that had.
+ * Never the playlist's link, which can hold the provider's user name and password. [clock]: now.
  */
 class ChannelRepository(
     private val cache: PlaylistCache,
     private val fetcher: PlaylistFetcher,
-    private val onAccountNote: suspend (playlistId: String, note: AccountNote) -> Unit = { _, _ -> }
+    private val onAccountNote: suspend (playlistId: String, note: AccountNote) -> Unit = { _, _ -> },
+    private val log: (String) -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis
 ) {
     private val _channels = MutableStateFlow<List<Channel>>(emptyList())
     val channels: StateFlow<List<Channel>> = _channels.asStateFlow()
 
     private val _lastUpdatedMs = MutableStateFlow(0L)
     val lastUpdatedMs: StateFlow<Long> = _lastUpdatedMs.asStateFlow()
+
+    /** Whether the last refresh of the playlist in use put no list in use, for Settings to say. */
+    private val _lastProblem = MutableStateFlow<RefreshProblem?>(null)
+    val lastProblem: StateFlow<RefreshProblem?> = _lastProblem.asStateFlow()
 
     /** The programme guides (XMLTV) the playlist of [channels] names in its first line. */
     private val _guideUrls = MutableStateFlow<List<String>>(emptyList())
@@ -174,19 +264,40 @@ class ChannelRepository(
      * start-up, the scheduled one). Reading, numbering and saving a large playlist is a lot of work
      * for a TV box's processor; it then gives way to the picture and to the remote, as the guide's
      * loading does.
+     *
+     * A list that lacks more than a third of the channels there are (of a list of at least
+     * [SHRINK_GUARD_MIN_CHANNELS]) is held back, unless [manual]: a server can send part of its list
+     * and end it cleanly (a timeout of its own, a proxy), or another list, and it used to replace the
+     * channels at once, which came back on the next refresh with new numbers. It is put in use once
+     * another refresh, at least [SHRINK_CONFIRM_MS] after the first that brought it, brings the same
+     * (the same old channels in it): then the provider did remove them. [manual]: Refresh now, whose
+     * result is on screen, puts it in use at once.
      */
     suspend fun refresh(
         playlist: SavedPlaylist,
         userAgent: String = DEFAULT_USER_AGENT,
         onProgress: ((LoadStep) -> Unit)? = null,
-        inBackground: Boolean = false
+        inBackground: Boolean = false,
+        manual: Boolean = false
     ): RefreshOutcome =
         refreshLock.withLock {
             val loaded = playlistId
             if (loaded != null && loaded != playlist.id) {
                 return@withLock RefreshOutcome.Failed("another playlist is in use", keptExisting = true)
             }
-            load(playlist, keepNumbers = true, userAgent, progress = LoadProgress(onProgress), inBackground = inBackground)
+            val before = _channels.value.size
+            val outcome = load(
+                playlist, keepNumbers = true, userAgent, progress = LoadProgress(onProgress),
+                inBackground = inBackground, guardShrink = !manual
+            )
+            if (outcome is RefreshOutcome.Failed) {
+                _lastProblem.value = RefreshProblem(clock(), playlist.id, heldBack = outcome.heldBack != null)
+            }
+            // A reason can quote the source (a file's path, say): never its link, which can hold the
+            // provider's user name and password.
+            val line = refreshLogLine(playlist.name, outcome, before)
+            log(if (playlist.url.isEmpty()) line else line.replace(playlist.url, "its link"))
+            outcome
         }
 
     /**
@@ -220,7 +331,8 @@ class ChannelRepository(
 
     /**
      * [userAgent]: the player name the provider gets (FluxSettings.effectiveUserAgent).
-     * [inBackground]: see [refresh].
+     * [inBackground]: see [refresh]. [guardShrink]: a list that lacks most of the channels there are
+     * is held back (see [refresh]).
      */
     private suspend fun load(
         playlist: SavedPlaylist,
@@ -228,29 +340,64 @@ class ChannelRepository(
         userAgent: String,
         renumberIfMostlyNew: Boolean = false,
         progress: LoadProgress = LoadProgress.NONE,
-        inBackground: Boolean = false
+        inBackground: Boolean = false,
+        guardShrink: Boolean = false
     ): RefreshOutcome =
         withContext(Dispatchers.IO) {
             // Only around what does not suspend ([atBackgroundPriority]): the account's note does.
             fun <T> gently(block: () -> T): T = if (inBackground) atBackgroundPriority(block) else block()
             val old = if (keepNumbers) _channels.value else emptyList()
             val fetched = gently { fetch(playlist.url, playlist.type, old, userAgent, renumberIfMostlyNew, progress) }
-            val outcome = fetched.failure ?: RefreshOutcome.Success(fetched.channels!!.size, fetched.account)
+            val now = clock()
+            val outcome = fetched.failure
+                ?: (if (guardShrink) holdBack(playlist.id, old.size, fetched, now) else null)
+                ?: RefreshOutcome.Success(
+                    fetched.channels!!.size, fetched.account,
+                    added = fetched.channels.size - fetched.kept,
+                    removed = old.size - fetched.kept
+                )
             outcome.accountNote()?.let { note ->
                 // A note that cannot be written is only a note: the load goes on.
                 try { onAccountNote(playlist.id, note) } catch (_: IOException) { }
             }
-            val merged = fetched.channels ?: return@withContext fetched.failure!!
-            val now = System.currentTimeMillis()
+            if (outcome !is RefreshOutcome.Success) return@withContext outcome
+            val merged = fetched.channels!!
             synchronized(publishLock) {
                 playlistId = playlist.id
                 _channels.value = merged
                 _guideUrls.value = fetched.guideUrls
                 _lastUpdatedMs.value = now
+                _lastProblem.value = null
             }
             gently { cache.save(CachedPlaylist(merged, now, playlist.name, playlist.id, fetched.guideUrls)) }
+            // A list held back before is no longer waited for: this one is in use.
+            cache.saveHeldBack(null)
             outcome
         }
+
+    /**
+     * The refresh's outcome when [fetched] lacks more than a third of the [before] channels there are
+     * and is to wait (see [refresh]); null when it is put in use: it lacks fewer, or the same list was
+     * held back at least [SHRINK_CONFIRM_MS] ago. The first time a list is held back is remembered on
+     * disk, as the next refresh can come after the TV was off.
+     */
+    private fun holdBack(playlistId: String, before: Int, fetched: Fetched, nowMs: Long): RefreshOutcome.Failed? {
+        val after = fetched.channels?.size ?: return null
+        if (before < SHRINK_GUARD_MIN_CHANNELS || 3L * fetched.kept >= 2L * before) return null
+        val seen = cache.loadHeldBack()
+        val same = seen != null && seen.playlistId == playlistId &&
+            seen.keptHash == fetched.keptHash && seen.keptCount == fetched.kept
+        val age = if (same) nowMs - seen!!.firstSeenMs else -1L
+        if (age >= SHRINK_CONFIRM_MS) return null
+        // First seen now; or again, too soon, which keeps the time it was first seen. A time to come
+        // (the TV's clock was wrong when it was seen) starts again from now.
+        if (!same || age < 0) cache.saveHeldBack(HeldBackList(playlistId, fetched.keptHash, fetched.kept, nowMs))
+        return RefreshOutcome.Failed(
+            "the new list has only ${fetched.kept} of the $before channels there are, among $after",
+            keptExisting = true,
+            heldBack = HeldBack(before, after, fetched.kept)
+        )
+    }
 
     /** Fetches and parses [source], numbering its channels after those of [old] that it still has. */
     private fun fetch(
@@ -271,10 +418,13 @@ class ChannelRepository(
 
                 is FetchResult.Success ->
                     if (result.entries.isEmpty()) {
-                        Fetched(null, RefreshOutcome.Failed("no channels parsed", keptExisting, noChannels = true))
+                        // Lines, but none of them an address: a web page or a message in its place.
+                        val reason = if (result.notAddresses > 0) "not a playlist: no stream addresses in it" else "no channels parsed"
+                        Fetched(null, RefreshOutcome.Failed(reason, keptExisting, noChannels = true))
                     } else {
                         progress.step(LoadStep.Saving(result.entries.size))
-                        Fetched(merge(old, result.entries, renumberIfMostlyNew), null, result.guideUrls, result.account)
+                        val merged = merge(old, result.entries, renumberIfMostlyNew)
+                        Fetched(merged.channels, null, result.guideUrls, result.account, merged.kept, merged.keptHash)
                     }
             }
         } catch (_: OutOfMemoryError) {
@@ -292,19 +442,49 @@ class ChannelRepository(
      * (REQ-PL-007).
      *
      * A tvg-id is an EPG key, not a channel key: providers often give the HD, FHD and SD versions of
-     * a channel the same one, and keying on it alone dropped every version but the first. The first
-     * entry with a tvg-id still gets "id:<tvg-id>", so the identities favorites, numbers and the last
-     * channel are stored under do not change; a later one with another name or address gets that id
-     * qualified by a hash of them. The same tvg-id, name and address again is a duplicate.
+     * a channel the same one, and keying on it alone dropped every version but the first. One version
+     * gets "id:<tvg-id>", so the identities favorites, numbers and the last channel are stored under
+     * do not change; the others get that id qualified by a hash of their name and address. The same
+     * tvg-id, name and address again is a duplicate.
+     *
+     * Which version gets the plain id is decided by the list loaded before ([oldIds]), not by where the
+     * versions are in this one: the version that had it gets it back ([oldPrimaries]: by tvg-id, the
+     * channel that had it), and one that had the qualified id keeps that. It used to go to the first
+     * version in the list, so a provider that listed SD before HD, or left HD out for a while, gave
+     * HD's favorite and number to SD. A version new to the list (or whose name or address changed)
+     * takes a plain id nobody kept: none came before ([oldPrimaries] has none for it), the first of them
+     * at once, as always; otherwise only once the list is read, if the version that had it is not in
+     * it, by [waiting], which holds the first such version of each tvg-id, or [CLAIMED].
      */
-    private fun stableId(e: M3uEntry, taken: MutableSet<String>): String? {
+    private fun stableId(
+        e: M3uEntry,
+        index: Int,
+        taken: MutableSet<String>,
+        oldIds: Map<String, Channel>,
+        oldPrimaries: Map<String, Channel>,
+        waiting: MutableMap<String, Int>
+    ): String? {
         val nameAndUrl = sha1Hex("${e.idName ?: e.name}|${e.url}")
-        if (e.tvgId.isNullOrBlank()) return "u:$nameAndUrl".takeIf { taken.add(it) }
-        // Registered for the first entry too, so that an exact repeat of it is recognised.
-        val variant = "id:${e.tvgId}|$nameAndUrl"
+        val tvgId = e.tvgId
+        if (tvgId.isNullOrBlank()) return "u:$nameAndUrl".takeIf { taken.add(it) }
+        // Registered for every version, the one with the plain id too, so that an exact repeat of it
+        // is recognised.
+        val variant = "id:$tvgId|$nameAndUrl"
         if (!taken.add(variant)) return null
-        val primary = "id:${e.tvgId}"
-        return if (taken.add(primary)) primary else variant
+        val primary = "id:$tvgId"
+        val hadIt = oldPrimaries[tvgId]
+        return when {
+            hadIt == null -> if (variant !in oldIds && taken.add(primary)) primary else variant
+            hadIt.name == e.name && hadIt.url == e.url -> {
+                waiting[tvgId] = CLAIMED
+                if (taken.add(primary)) primary else variant
+            }
+            variant in oldIds -> variant
+            else -> {
+                if (tvgId !in waiting) waiting[tvgId] = index
+                variant
+            }
+        }
     }
 
     /**
@@ -313,26 +493,40 @@ class ChannelRepository(
      * comes after the last number. With [renumberIfMostlyNew] (a new link), another list is numbered
      * afresh: one with fewer than half of the old channels, and made of fewer than half old ones.
      */
-    private fun merge(old: List<Channel>, parsed: List<M3uEntry>, renumberIfMostlyNew: Boolean = false): List<Channel> {
+    private fun merge(old: List<Channel>, parsed: List<M3uEntry>, renumberIfMostlyNew: Boolean = false): Merged {
         val oldByStable = old.associateBy { it.stableId }
+        // By tvg-id, the old channel that had its plain id (see [stableId]).
+        val oldPrimaries = HashMap<String, Channel>()
+        for (c in old) {
+            val tvgId = c.tvgId
+            if (!tvgId.isNullOrBlank() && c.stableId.length == tvgId.length + 3 && c.stableId == "id:$tvgId") oldPrimaries[tvgId] = c
+        }
         val taken = HashSet<String>(parsed.size * 2)
         val ids = arrayOfNulls<String>(parsed.size)
+        val waiting = HashMap<String, Int>()
         var kept = 0
-        var found = 0
         for (i in parsed.indices) {
-            val id = stableId(parsed[i], taken) ?: continue // REQ-PL-007: drop duplicates
+            val id = stableId(parsed[i], i, taken, oldByStable, oldPrimaries, waiting) ?: continue // REQ-PL-007: drop duplicates
             ids[i] = id
             kept++
-            if (id in oldByStable) found++
         }
+        // The plain ids that the version which had them did not come back for.
+        for ((tvgId, i) in waiting) {
+            if (i != CLAIMED && taken.add("id:$tvgId")) ids[i] = "id:$tvgId"
+        }
+        var found = 0
+        for (id in ids) if (id != null && id in oldByStable) found++
         if (found < old.size && found < kept) found += recognizeMoved(old, parsed, ids, oldByStable, taken)
         val renumber = renumberIfMostlyNew && 2 * found < old.size && 2 * found < kept
         var maxNumber = if (renumber) 0 else old.maxOfOrNull { it.number } ?: 0
         val result = ArrayList<Channel>(kept)
+        var keptHash = 0L
         for (i in parsed.indices) {
             val id = ids[i] ?: continue
             val e = parsed[i]
-            val number = e.tvgChno ?: (if (renumber) null else oldByStable[id]?.number) ?: (++maxNumber)
+            val before = oldByStable[id]
+            if (before != null) keptHash += spread(id.hashCode())
+            val number = e.tvgChno ?: (if (renumber) null else before?.number) ?: (++maxNumber)
             if (number > maxNumber) maxNumber = number
             result.add(
                 Channel(
@@ -350,18 +544,21 @@ class ChannelRepository(
                 )
             )
         }
-        return result
+        return Merged(result, found, keptHash)
     }
 
     /**
      * Gives each entry whose identity [old] does not have the identity of the old channel it is, at a
-     * new address, and returns how many it gave. A channel without a tvg-id is known by its name and
-     * address, so when the provider moves server (a new link, or new addresses in the same one) it
-     * would lose its number, favorite and last-channel mark. In the playlist's order, an entry takes
-     * the first old channel left with the same name and the same address apart from the server;
-     * failing that, the same name and group (new account details in the address, say). [ids] gets the
-     * old identities, none of which another entry has: the old channels left are those whose identity
-     * is not in [taken], which holds every entry's (and the tvg-id variant of each first entry too).
+     * new address or under a new name, and returns how many it gave. A channel without a tvg-id is
+     * known by its name and address, so when the provider moves server (a new link, or new addresses
+     * in the same one) or renames it, it would lose its number, favorite and last-channel mark. In the
+     * playlist's order, an entry takes the first old channel left with the same name and the same
+     * address apart from the server; failing that, the same name and group (new account details in
+     * the address, say); failing that, the same address under another name (a channel renamed, "Sport"
+     * to "Sport HD"), where only one old channel left and one entry have that address. Names come
+     * first, so that two channels that swapped addresses each keep their own. [ids] gets the old
+     * identities, none of which another entry has: the old channels left are those whose identity is
+     * not in [taken], which holds every entry's (and the tvg-id variant of each entry too).
      */
     private fun recognizeMoved(
         old: List<Channel>,
@@ -381,6 +578,8 @@ class ChannelRepository(
             next[j] = firstByName[left[j].name] ?: -1
             firstByName[left[j].name] = j
         }
+        // Those an entry has taken, by name or by address.
+        val used = BooleanArray(left.size)
         // Takes the first one of [e]'s name that is [same] out of them. Only so many are looked at, so
         // that a list with thousands of channels of one name ("E01", say) does not take minutes.
         fun take(e: M3uEntry, same: (Channel) -> Boolean): Channel? {
@@ -388,12 +587,13 @@ class ChannelRepository(
             var j = firstByName[e.name] ?: return null
             var looked = 0
             while (j >= 0 && looked++ < MAX_SAME_NAME_LOOKED_AT) {
-                if (same(left[j])) {
+                if (!used[j] && same(left[j])) {
                     when {
                         before >= 0 -> next[before] = next[j]
                         next[j] >= 0 -> firstByName[e.name] = next[j]
                         else -> firstByName.remove(e.name)
                     }
+                    used[j] = true
                     return left[j]
                 }
                 before = j
@@ -414,6 +614,26 @@ class ChannelRepository(
                 if (c == null) unknown[still++] = i else { ids[i] = c.stableId; matched++ }
             }
             count = still
+        }
+        if (count == 0) return matched
+        // The same address under another name. An address several old channels left, or several
+        // entries, have is a stand-in many channels share (an "offline" clip, say), and matches none.
+        val oldAt = HashMap<String, Int>()
+        for (j in left.indices) if (!used[j]) oldAt[left[j].url] = if (left[j].url in oldAt) SHARED else j
+        val entryAt = HashMap<String, Int>(count * 2)
+        for (k in 0 until count) {
+            val url = parsed[unknown[k]].url
+            entryAt[url] = if (url in entryAt) SHARED else k
+        }
+        for (k in 0 until count) {
+            val i = unknown[k]
+            val url = parsed[i].url
+            if (entryAt[url] != k) continue
+            val j = oldAt[url] ?: continue
+            if (j == SHARED) continue
+            ids[i] = left[j].stableId
+            used[j] = true
+            matched++
         }
         return matched
     }

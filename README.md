@@ -734,8 +734,22 @@ each with an example of what it looks like in their message:
   mark; channels the provider adds get the next numbers after the last one, and removed ones go
   without moving the others. This holds when the provider moves to another server too, within the
   same link or through **Change link**: a channel it still has is recognised by its name and its
-  address apart from the server (`http://server:port`), or else by its name and category. A new
-  link to a list that is mostly another one starts again at #1.
+  address apart from the server (`http://server:port`), or else by its name and category, or else, for
+  a channel the provider renamed, by the same address under its new name. The HD, FHD and SD versions
+  of a channel that share one guide id each keep their own, whatever order the provider lists them
+  in, and one left out for a while does not hand its favorite to another. A new link to a list that
+  is mostly another one starts again at #1.
+- **A refresh never trades the channels for something that is not the playlist.** A line that is not
+  a stream's address is not a channel, so a web page or a message a server sends in its place ("Account
+  expired") loads nothing and the channels stay. A list that lacks more than a third of the channels
+  there are (of 20 or more) is held back too: a server can send part of its list as if it were all.
+  It is put in use once a refresh an hour or more later brings the same list, which the next
+  scheduled refresh does, or at once with **Refresh now**.
+- **Every refresh is in Diagnostics' history**, the scheduled ones too: how many channels, how many
+  new and gone, or why nothing changed. Settings → **Playlists** says beside *Updated* when a later
+  refresh failed or was held back (*last update failed today 09:12*), and **Refresh now** says what
+  it changed (*Loaded 5,012 channels. 3 new, 2 gone.*). Starting FluxTV again does not download the
+  playlist while the saved one is younger than the refresh interval: **Refresh now** does.
 - **The playlist in use cannot be deleted**: put another one in use first.
 - Playback trouble never switches playlists by itself; FluxTV keeps retrying the one in use. A
   channel the provider keeps refusing or no longer has does get the playlist in use reloaded (at

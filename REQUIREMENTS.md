@@ -151,7 +151,13 @@ sections) is met in this implementation.
   as one string. The interval chosen in Preferences survives restarts. Repeated values (group titles,
   logos, tvg-ids) share one copy, and a playlist too large for the TV's memory fails the refresh,
   keeping the channels already loaded, instead of closing FluxTV.
-- **REQ-PL-005** — `ChannelRepository.refresh` keeps the previous list on failure.
+- **REQ-PL-005** — `ChannelRepository.refresh` keeps the previous list on failure, and on what is not
+  a playlist: `M3uParser` takes only stream addresses for channels (`isStreamAddress`), so a web page
+  or a message sent with a 200 loads nothing. A list lacking more than a third of 20 or more channels
+  is held back (`holdBack`) until a refresh at least an hour later brings the same one, remembered
+  across restarts (`PlaylistCache.saveHeldBack`); *Refresh now* (`manual`) puts it in use at once.
+  Each refresh leaves a line in Diagnostics (`refreshLogLine`, without the link), and Settings shows
+  a later failed or held-back one beside *Updated* (`ChannelRepository.lastProblem`).
 - **REQ-PL-006/007** — tolerant parser skips malformed entries; exact repeats (same tvg-id, name and
   address) are dropped, while versions of a channel that share a tvg-id (HD, FHD, SD) are all kept.
   Names keep their commas ("Sport 1, HD"): the title starts at the first comma outside a quoted
@@ -161,7 +167,9 @@ sections) is met in this implementation.
   read before names kept their commas (`M3uEntry.idName`), so no identity changed with that fix.
   A channel whose address changed (the provider moved server, or new account details) keeps its
   identity, so its number and favorite: `ChannelRepository.recognizeMoved` matches it to the old
-  channel with the same name and address apart from the server, else the same name and group. Only
+  channel with the same name and address apart from the server, else the same name and group, else
+  (a renamed channel) the same address, when only one old channel and one entry have it. Versions
+  sharing a tvg-id keep their own identities whatever their order (`stableId`). Only
   channels the provider added get new numbers, after the last one. *Change link* keeps the numbers
   too, unless the new list is mostly another one (fewer than half of either list in common);
   switching to another saved playlist numbers its channels afresh. The channel on screen follows

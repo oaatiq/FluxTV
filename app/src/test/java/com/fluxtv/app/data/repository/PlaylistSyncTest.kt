@@ -1,0 +1,393 @@
+package com.fluxtv.app.data.repository
+
+import com.fluxtv.app.data.cache.PlaylistCache
+import com.fluxtv.app.data.model.Channel
+import com.fluxtv.app.data.remote.PlaylistFetcher
+import com.fluxtv.app.data.settings.SavedPlaylist
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+
+/**
+ * How a refresh follows the playlist's own changes: channels added, changed and removed at the
+ * source, and what a server sends in place of its playlist. Each test serves the playlist from a
+ * file, as a playlist saved as a file on the TV is read, through the same fetcher, parser and merge
+ * as a link.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class PlaylistSyncTest {
+
+    private val context = RuntimeEnvironment.getApplication()
+    private val source = File(context.filesDir, "source.m3u")
+    private val playlist = SavedPlaylist(id = "p1", name = "Home", url = source.absolutePath, type = "file")
+    private var now = 1_800_000_000_000L
+    private val log = ArrayList<String>()
+
+    private class E(val name: String, val url: String, val tvgId: String? = null, val group: String? = null, val logo: String? = null)
+
+    private fun serve(vararg entries: E) = serve(entries.toList())
+
+    private fun serve(entries: List<E>) {
+        source.writeText(
+            "#EXTM3U\n" + entries.joinToString("") { e ->
+                val attrs = listOfNotNull(
+                    e.tvgId?.let { "tvg-id=\"$it\"" },
+                    e.logo?.let { "tvg-logo=\"$it\"" },
+                    e.group?.let { "group-title=\"$it\"" }
+                ).joinToString(" ")
+                "#EXTINF:-1 $attrs,${e.name}\n${e.url}\n"
+            }
+        )
+    }
+
+    private fun repository() = ChannelRepository(PlaylistCache(context), PlaylistFetcher(context), log = { log += it }, clock = { now })
+
+    private fun ChannelRepository.update(manual: Boolean = false) = runBlocking { refresh(playlist, manual = manual) }
+
+    private fun ChannelRepository.named(name: String): Channel? = channels.value.firstOrNull { it.name == name }
+
+    private fun ChannelRepository.ids() = channels.value.associate { it.name to it.stableId }
+
+    private val sport = E("Sport", "http://p.example/live/u/p/2.ts", group = "Sports")
+    private val base = listOf(
+        E("News", "http://p.example/live/u/p/1.ts", tvgId = "news.fr", group = "News"),
+        sport,
+        E("Cinema", "http://p.example/live/u/p/3.ts", group = "Films"),
+        E("Music HD", "http://p.example/live/u/p/4.ts", tvgId = "music.fr", group = "Music"),
+        E("Music SD", "http://p.example/live/u/p/5.ts", tvgId = "music.fr", group = "Music")
+    )
+
+    /** [count] channels without tvg-ids, named and numbered from [from]. */
+    private fun many(count: Int, from: Int = 1) = (from until from + count).map { E("Channel $it", "http://p.example/live/u/p/$it.ts", group = "All") }
+
+    @Before
+    fun startClean() {
+        context.filesDir.listFiles()?.forEach { it.delete() }
+    }
+
+    // ---- added, changed, removed ----
+
+    @Test
+    fun anAddedChannelComesWithItsDetailsAfterTheLastNumber() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        serve(base.take(1) + E("Docs", "http://p.example/live/u/p/9.ts", tvgId = "docs.fr", group = "Docs", logo = "http://l.example/d.png") + base.drop(1))
+        val outcome = repo.update() as RefreshOutcome.Success
+        assertEquals(1, outcome.added)
+        assertEquals(0, outcome.removed)
+        val docs = repo.named("Docs")!!
+        assertEquals(6, docs.number)
+        assertEquals("http://p.example/live/u/p/9.ts", docs.url)
+        assertEquals("Docs", docs.group)
+        assertEquals("docs.fr", docs.tvgId)
+        assertEquals("http://l.example/d.png", docs.logoUrl)
+    }
+
+    @Test
+    fun aRemovedChannelIsGoneAfterTheRefresh() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        serve(base - sport)
+        val outcome = repo.update() as RefreshOutcome.Success
+        assertNull(repo.named("Sport"))
+        assertEquals(1, outcome.removed)
+        // And from the list saved for the next start.
+        val later = repository().apply { loadFromCache("p1") }
+        assertNull(later.named("Sport"))
+    }
+
+    @Test
+    fun aChannelRenamedAtTheSameAddressKeepsItsIdentityAndNumber() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val before = repo.named("Sport")!!
+        serve(base.map { if (it === sport) E("Sport HD", it.url, group = it.group) else it })
+        val outcome = repo.update() as RefreshOutcome.Success
+        val renamed = repo.named("Sport HD")!!
+        assertEquals(before.stableId, renamed.stableId)
+        assertEquals(before.number, renamed.number)
+        assertEquals(0, outcome.added)
+        assertEquals(0, outcome.removed)
+        assertEquals(base.size, repo.channels.value.size)
+    }
+
+    @Test
+    fun aChannelRenamedWithANewGuideIdAtTheSameAddressKeepsItsIdentity() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val before = repo.named("News")!!
+        serve(base.map { if (it.name == "News") E("News 24", it.url, tvgId = "news24.fr", group = it.group) else it })
+        repo.update()
+        val renamed = repo.named("News 24")!!
+        assertEquals(before.stableId, renamed.stableId)
+        assertEquals("news24.fr", renamed.tvgId)
+    }
+
+    @Test
+    fun twoChannelsThatSwappedAddressesEachKeepTheirOwnIdentity() {
+        val a = E("A", "http://p.example/live/u/p/10.ts", group = "G")
+        val b = E("B", "http://p.example/live/u/p/11.ts", group = "G")
+        serve(a, b)
+        val repo = repository()
+        repo.update()
+        val ids = repo.ids()
+        serve(E("A", b.url, group = "G"), E("B", a.url, group = "G"))
+        repo.update()
+        assertEquals(ids, repo.ids())
+        assertEquals(b.url, repo.named("A")!!.url)
+    }
+
+    @Test
+    fun anAddressSeveralChannelsShareGivesNoneOfThemAnotherIdentity() {
+        val offline = "http://p.example/offline.ts"
+        serve(E("A", offline, group = "G"), E("B", offline, group = "G"))
+        val repo = repository()
+        repo.update()
+        val before = repo.ids().values.toSet()
+        serve(E("C", offline, group = "H"), E("D", offline, group = "H"))
+        repo.update()
+        assertTrue(repo.ids().values.none { it in before })
+    }
+
+    @Test
+    fun aChangedAddressLogoAndGroupReachTheChannelWithoutADuplicate() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val before = repo.named("News")!!
+        serve(base.map { if (it.name == "News") E("News", "http://q.example/live/u/p/1.ts", tvgId = "news.fr", group = "Info", logo = "http://l.example/n2.png") else it })
+        repo.update()
+        val after = repo.named("News")!!
+        assertEquals(before.stableId, after.stableId)
+        assertEquals(before.number, after.number)
+        assertEquals("http://q.example/live/u/p/1.ts", after.url)
+        assertEquals("Info", after.group)
+        assertEquals("http://l.example/n2.png", after.logoUrl)
+        assertEquals(base.size, repo.channels.value.size)
+    }
+
+    // ---- versions that share a tvg-id ----
+
+    @Test
+    fun versionsOfOneGuideIdKeepTheirIdentitiesWhenListedTheOtherWayRound() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val before = repo.channels.value.associate { it.name to (it.stableId to it.number) }
+        serve(base.filter { !it.name.startsWith("Music") } + base.filter { it.name == "Music SD" } + base.filter { it.name == "Music HD" })
+        repo.update()
+        assertEquals(before, repo.channels.value.associate { it.name to (it.stableId to it.number) })
+        assertEquals("id:music.fr", repo.named("Music HD")!!.stableId)
+    }
+
+    @Test
+    fun aVersionLeftOutDoesNotHandItsIdentityToTheOther() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val sd = repo.named("Music SD")!!
+        serve(base.filter { it.name != "Music HD" })
+        repo.update()
+        assertEquals(sd.stableId, repo.named("Music SD")!!.stableId)
+        assertEquals(sd.number, repo.named("Music SD")!!.number)
+        // Back again, it is the channel it was.
+        serve(base)
+        repo.update()
+        assertEquals("id:music.fr", repo.named("Music HD")!!.stableId)
+        assertEquals(sd.stableId, repo.named("Music SD")!!.stableId)
+    }
+
+    @Test
+    fun anUnchangedListKeepsEveryIdentityItWasFirstGiven() {
+        // Names with commas, and versions of one tvg-id: the identities a first load gives are those
+        // every earlier version gave, which favorites are stored under.
+        val list = base + E("Sport 1, HD", "http://p.example/live/u/p/7.ts", tvgId = "sport1.fr") +
+            E("Sport 1, SD", "http://p.example/live/u/p/8.ts", tvgId = "sport1.fr")
+        serve(list)
+        val repo = repository()
+        repo.update()
+        val first = repo.channels.value.map { it.stableId to it.number }
+        repeat(2) { repo.update() }
+        assertEquals(first, repo.channels.value.map { it.stableId to it.number })
+        assertEquals("id:sport1.fr", repo.named("Sport 1, HD")!!.stableId)
+    }
+
+    // ---- what a server sends in place of its playlist ----
+
+    @Test
+    fun aWebPageInPlaceOfThePlaylistLeavesTheChannelsAsTheyWere() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val before = repo.channels.value
+        source.writeText("<!DOCTYPE html>\n<html>\n<body>\n<h1>Temporarily down</h1>\n</body>\n</html>\n")
+        val outcome = repo.update() as RefreshOutcome.Failed
+        assertTrue(outcome.noChannels)
+        assertTrue(outcome.keptExisting)
+        assertTrue(outcome.reason, outcome.reason.startsWith("not a playlist"))
+        assertEquals(before, repo.channels.value)
+        assertEquals(before, repository().apply { loadFromCache("p1") }.channels.value)
+    }
+
+    @Test
+    fun aMessageInPlaceOfThePlaylistLeavesTheChannelsAsTheyWere() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val before = repo.channels.value
+        source.writeText("Account expired\n")
+        assertTrue((repo.update() as RefreshOutcome.Failed).noChannels)
+        assertEquals(before, repo.channels.value)
+    }
+
+    // ---- a list lacking most of the channels ----
+
+    @Test
+    fun aListLackingMostChannelsIsHeldBackUntilALaterRefreshFindsTheSame() {
+        serve(many(30))
+        val repo = repository()
+        repo.update()
+        val numbers = repo.channels.value.associate { it.stableId to it.number }
+        serve(many(10))
+
+        val held = repo.update() as RefreshOutcome.Failed
+        assertEquals(HeldBack(before = 30, after = 10, kept = 10), held.heldBack)
+        assertTrue(held.keptExisting)
+        assertEquals(30, repo.channels.value.size)
+        assertEquals(RefreshProblem(now, "p1", heldBack = true), repo.lastProblem.value)
+
+        now += SHRINK_CONFIRM_MS / 2
+        assertNotNull((repo.update() as RefreshOutcome.Failed).heldBack)
+        assertEquals(30, repo.channels.value.size)
+
+        now += SHRINK_CONFIRM_MS / 2
+        val done = repo.update() as RefreshOutcome.Success
+        assertEquals(20, done.removed)
+        assertEquals(10, repo.channels.value.size)
+        assertNull(repo.lastProblem.value)
+        assertTrue(repo.channels.value.all { numbers[it.stableId] == it.number })
+        assertNull("nothing is waited for any more", PlaylistCache(context).loadHeldBack())
+    }
+
+    @Test
+    fun aHeldBackListIsRememberedWhenFluxTvStartsAgain() {
+        serve(many(30))
+        repository().update()
+        serve(many(10))
+        assertNotNull((repository().apply { loadFromCache("p1") }.update() as RefreshOutcome.Failed).heldBack)
+
+        now += SHRINK_CONFIRM_MS
+        val restarted = repository().apply { loadFromCache("p1") }
+        assertTrue(restarted.update() is RefreshOutcome.Success)
+        assertEquals(10, restarted.channels.value.size)
+    }
+
+    @Test
+    fun anotherPartOfTheListStartsTheWaitAgain() {
+        serve(many(30))
+        val repo = repository()
+        repo.update()
+        serve(many(10))
+        repo.update()
+        now += SHRINK_CONFIRM_MS
+        // Cut short at another place: not the list seen an hour ago.
+        serve(many(12))
+        assertNotNull((repo.update() as RefreshOutcome.Failed).heldBack)
+        now += SHRINK_CONFIRM_MS
+        serve(many(12))
+        assertTrue(repo.update() is RefreshOutcome.Success)
+        assertEquals(12, repo.channels.value.size)
+    }
+
+    @Test
+    fun refreshNowPutsASmallerListInUseAtOnce() {
+        serve(many(30))
+        val repo = repository()
+        repo.update()
+        serve(many(10))
+        val outcome = repo.update(manual = true) as RefreshOutcome.Success
+        assertEquals(20, outcome.removed)
+        assertEquals(10, repo.channels.value.size)
+    }
+
+    @Test
+    fun aListLosingAThirdOrLessIsPutInUseAtOnce() {
+        serve(many(30))
+        val repo = repository()
+        repo.update()
+        serve(many(20))
+        assertTrue(repo.update() is RefreshOutcome.Success)
+        assertEquals(20, repo.channels.value.size)
+    }
+
+    @Test
+    fun aSmallListMayLoseMostOfItsChannelsAtOnce() {
+        serve(many(SHRINK_GUARD_MIN_CHANNELS - 1))
+        val repo = repository()
+        repo.update()
+        serve(many(2))
+        assertTrue(repo.update() is RefreshOutcome.Success)
+        assertEquals(2, repo.channels.value.size)
+    }
+
+    @Test
+    fun aListWhoseChannelsAllMovedServerIsNotHeldBack() {
+        serve(many(30))
+        val repo = repository()
+        repo.update()
+        val ids = repo.channels.value.map { it.stableId }
+        serve(many(30).map { E(it.name, it.url.replace("p.example", "q.example"), group = it.group) })
+        assertTrue(repo.update() is RefreshOutcome.Success)
+        assertEquals(ids, repo.channels.value.map { it.stableId })
+    }
+
+    // ---- what Diagnostics is told ----
+
+    @Test
+    fun eachRefreshLeavesALineSayingWhatItChanged() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        repo.update()
+        serve(base.drop(1) + E("Docs", "http://p.example/live/u/p/9.ts"))
+        repo.update()
+        source.delete()
+        repo.update()
+        assertEquals(4, log.size)
+        assertEquals("Playlist “Home” updated: 5 channels", log[0])
+        assertEquals("Playlist “Home” updated: 5 channels, none new or gone", log[1])
+        assertEquals("Playlist “Home” updated: 5 channels (1 new, 1 gone)", log[2])
+        assertTrue(log[3], log[3].startsWith("Playlist “Home” could not be updated: "))
+        assertTrue(log[3], log[3].endsWith(". Keeping its 5 channels"))
+        assertTrue("never the link", log.none { source.absolutePath in it })
+        assertEquals(RefreshProblem(now, "p1", heldBack = false), repo.lastProblem.value)
+    }
+
+    @Test
+    fun aHeldBackListIsSaidAsSuch() {
+        serve(many(30))
+        val repo = repository()
+        repo.update()
+        serve(many(10))
+        repo.update()
+        assertEquals(
+            "Playlist “Home” not updated: the new list has only 10 of the 30 channels there are. They stay " +
+                "until an update an hour or more later finds the same list, or until Refresh now in Settings",
+            log.last()
+        )
+    }
+}

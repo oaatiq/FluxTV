@@ -18,12 +18,14 @@ sealed class FetchResult {
     /**
      * [guideUrls]: the programme guides the playlist names (see [M3uPlaylist]). [account]: for an
      * account with a provider, how the provider described it on signing in; null for any other
-     * playlist, and when the provider's server does not say.
+     * playlist, and when the provider's server does not say. [notAddresses]: lines left out for being
+     * no stream's address (see [M3uPlaylist.notAddresses]).
      */
     data class Success(
         val entries: List<M3uEntry>,
         val guideUrls: List<String>,
-        val account: XtreamAccount? = null
+        val account: XtreamAccount? = null,
+        val notAddresses: Int = 0
     ) : FetchResult()
     /**
      * [httpCode]: the provider's server answered, with this error. [account]: the playlist is an
@@ -123,5 +125,6 @@ class PlaylistFetcher(
         FetchResult.Failure(e.message ?: e.javaClass.simpleName)
     }
 
-    private fun success(playlist: M3uPlaylist) = FetchResult.Success(playlist.entries, playlist.guideUrls)
+    private fun success(playlist: M3uPlaylist) =
+        FetchResult.Success(playlist.entries, playlist.guideUrls, notAddresses = playlist.notAddresses)
 }

@@ -41,6 +41,10 @@ class PlaylistRefreshWorker(
             // Too large for this TV: trying again within minutes would only run it out of memory
             // again, so it waits for the next scheduled refresh.
             outcome is RefreshOutcome.Failed && outcome.tooLarge -> Result.success()
+            // A list held back for lacking most of the channels is only put in use by a refresh an
+            // hour or more later (ChannelRepository.refresh): retries within minutes would download
+            // the whole list again for nothing. The next scheduled refresh is that later one.
+            outcome is RefreshOutcome.Failed && outcome.heldBack != null -> Result.success()
             else -> Result.retry()
         }
     }

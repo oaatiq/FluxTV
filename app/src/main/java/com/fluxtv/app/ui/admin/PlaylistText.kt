@@ -1,5 +1,6 @@
 package com.fluxtv.app.ui.admin
 
+import com.fluxtv.app.data.repository.RefreshProblem
 import com.fluxtv.app.data.settings.AccountNote
 import com.fluxtv.app.data.settings.SavedPlaylist
 import com.fluxtv.app.data.xtream.FoundSignIn
@@ -80,6 +81,27 @@ internal fun updatedText(
     time: (Long) -> String = ::shortTime,
     date: (Long) -> String = ::mediumDate
 ): String = "Updated " + whenText(updatedMs, nowMs, zone, time, date)
+
+/**
+ * [updatedText] for the playlist in use, followed, when its last refresh since put no list in use
+ * ([problem], for this playlist), by when that was: "Updated today 04:38 · last update failed today
+ * 09:12", or "… · last update held back …" for a list lacking most of the channels. A refresh nobody
+ * waited for used to fail without a word, and "Updated" alone could not tell an hour-old list that
+ * is current from one the provider's server has been refusing to send since.
+ */
+internal fun updatedText(
+    updatedMs: Long,
+    nowMs: Long,
+    problem: RefreshProblem?,
+    zone: TimeZone = TimeZone.getDefault(),
+    time: (Long) -> String = ::shortTime,
+    date: (Long) -> String = ::mediumDate
+): String {
+    val updated = updatedText(updatedMs, nowMs, zone, time, date)
+    if (problem == null) return updated
+    val what = if (problem.heldBack) "last update held back" else "last update failed"
+    return "$updated · $what ${whenText(problem.atMs, nowMs, zone, time, date)}"
+}
 
 /**
  * A moment as a person says it, for Settings: "today 04:38", "yesterday 22:10", "12 Mar 2027, 04:38",

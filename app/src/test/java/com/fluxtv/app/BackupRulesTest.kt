@@ -31,7 +31,7 @@ class BackupRulesTest {
     fun theCachesAndLogsStayOnTheDeviceUnderEveryAndroid() {
         assertEquals("Android 12 backup", legacy, excluded("data_extraction_rules.xml", "cloud-backup"))
         assertEquals("Android 12 move to a new device", legacy, excluded("data_extraction_rules.xml", "device-transfer"))
-        for (name in listOf("playlist_cache.json", "guide_cache.json", "diagnostics.jsonl")) {
+        for (name in listOf("playlist_cache.json", "playlist_held_back.json", "guide_cache.json", "diagnostics.jsonl")) {
             assertTrue(name, name in legacy)
             assertTrue("$name as AtomicFile writes it", "$name.new" in legacy && "$name.bak" in legacy)
         }

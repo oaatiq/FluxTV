@@ -22,6 +22,7 @@ import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.data.model.DiagnosticsEvent
 import com.fluxtv.app.data.remote.LoadStep
 import com.fluxtv.app.data.repository.RefreshOutcome
+import com.fluxtv.app.data.repository.RefreshProblem
 import com.fluxtv.app.data.repository.accountNote
 import com.fluxtv.app.data.settings.AccountNote
 import com.fluxtv.app.data.settings.DEFAULT_PLAYLIST_NAME
@@ -210,6 +211,12 @@ data class UiState(
     val settings: FluxSettings = FluxSettings(),
     val startupMessage: String = "Starting television…",
     val lastUpdatedMs: Long = 0L,
+    /**
+     * The last refresh of the playlist in use, when it put no list in use (it could not load, or the
+     * list it brought was held back), for Settings → Playlists to say beside "Updated"; null after
+     * one that did.
+     */
+    val refreshProblem: RefreshProblem? = null,
     val isRefreshing: Boolean = false,
     /**
      * Where the playlist load a screen waits on is (Settings, the first start, Easy Mode with no
@@ -458,6 +465,9 @@ class AppViewModel(
             container.channelRepository.lastUpdatedMs.collect { t -> _state.update { it.copy(lastUpdatedMs = t) } }
         }
         viewModelScope.launch {
+            container.channelRepository.lastProblem.collect { p -> _state.update { it.copy(refreshProblem = p) } }
+        }
+        viewModelScope.launch {
             container.settingsRepository.settings.collect { s ->
                 _state.update { it.copy(settings = s, favorites = s.favorites, favoritesOnly = s.favoritesOnly) }
                 container.playerController.setMaxVideoHeight(s.maxVideoHeight)
@@ -677,10 +687,13 @@ class AppViewModel(
         val result = when (outcome) {
             is RefreshOutcome.Success -> "Playlist reloaded: ${channelsText(outcome.count)}" +
                 (outcome.account?.let { " (${XtreamClient.describe(it)})" } ?: "")
-            is RefreshOutcome.Failed -> "Playlist reload failed" +
+            is RefreshOutcome.Failed -> outcome.heldBack?.let { held ->
+                "Playlist reload held back: the new list has only ${held.kept} of the " +
+                    "${channelsText(held.before)} there are; keeping them"
+            } ?: ("Playlist reload failed" +
                 (outcome.httpCode?.let { " (HTTP $it)" } ?: "") +
                 (outcome.account?.let { " (${XtreamClient.describe(it)})" } ?: "") +
-                if (outcome.keptExisting) ": keeping the channels there are" else ""
+                if (outcome.keptExisting) ": keeping the channels there are" else "")
         }
         // What the sign-in said of the account tells the refusal screen why, where the channel's own
         // answer (403, mostly) could not.
@@ -1517,7 +1530,9 @@ class AppViewModel(
         viewModelScope.launch {
             _state.update { it.copy(isRefreshing = true, lastRefreshMessage = null) }
             val outcome = withLoadProgress { onProgress ->
-                container.channelRepository.refresh(playlist, _state.value.settings.effectiveUserAgent, onProgress)
+                // Asked for here, with the result on screen: a list lacking most of the channels is put
+                // in use at once, rather than held back as one nobody waits for is.
+                container.channelRepository.refresh(playlist, _state.value.settings.effectiveUserAgent, onProgress, manual = true)
             }
             _state.update { it.copy(isRefreshing = false, lastRefreshMessage = describe(outcome)) }
             // Whatever the refresh found, the account line follows it.
@@ -1794,9 +1809,22 @@ class AppViewModel(
             "to the internet."
     }
 
+    /**
+     * What a refresh changed, said after "Loaded N channels.": " 3 new, 2 gone.". Nothing for a list
+     * with nothing new or gone, nor for a first load, all of whose channels are new.
+     */
+    private fun changesText(outcome: RefreshOutcome.Success): String = when {
+        outcome.added == 0 && outcome.removed == 0 -> ""
+        outcome.added == outcome.count && outcome.removed == 0 -> ""
+        else -> " ${outcome.added} new, ${outcome.removed} gone."
+    }
+
     private fun describe(outcome: RefreshOutcome): String = when (outcome) {
-        is RefreshOutcome.Success -> "Loaded ${channelsText(outcome.count)}."
+        is RefreshOutcome.Success -> "Loaded ${channelsText(outcome.count)}." + changesText(outcome)
         is RefreshOutcome.Failed -> when {
+            outcome.heldBack != null ->
+                "The new list has only ${outcome.heldBack.kept} of the ${channelsText(outcome.heldBack.before)} there are. " +
+                    "Keeping them until a later update finds the same list."
             // The provider said why: an ended subscription, a changed password…
             outcome.account != null ->
                 accountProblemText(outcome.account) + if (outcome.keptExisting) " Keeping the existing channels." else ""

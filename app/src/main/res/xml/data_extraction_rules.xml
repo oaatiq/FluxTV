@@ -8,6 +8,9 @@
         <exclude domain="file" path="playlist_cache.json" />
         <exclude domain="file" path="playlist_cache.json.new" />
         <exclude domain="file" path="playlist_cache.json.bak" />
+        <exclude domain="file" path="playlist_held_back.json" />
+        <exclude domain="file" path="playlist_held_back.json.new" />
+        <exclude domain="file" path="playlist_held_back.json.bak" />
         <exclude domain="file" path="guide_cache.json" />
         <exclude domain="file" path="guide_cache.json.new" />
         <exclude domain="file" path="guide_cache.json.bak" />
@@ -21,6 +24,9 @@
         <exclude domain="file" path="playlist_cache.json" />
         <exclude domain="file" path="playlist_cache.json.new" />
         <exclude domain="file" path="playlist_cache.json.bak" />
+        <exclude domain="file" path="playlist_held_back.json" />
+        <exclude domain="file" path="playlist_held_back.json.new" />
+        <exclude domain="file" path="playlist_held_back.json.bak" />
         <exclude domain="file" path="guide_cache.json" />
         <exclude domain="file" path="guide_cache.json.new" />
         <exclude domain="file" path="guide_cache.json.bak" />

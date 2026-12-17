@@ -199,7 +199,15 @@ internal fun PlaylistsSection(
                             inUse = inUse,
                             channels = state.channels.size.takeIf { inUse },
                             nowMs = now,
-                            updated = if (inUse && state.lastUpdatedMs > 0) updatedText(state.lastUpdatedMs, System.currentTimeMillis()) else null,
+                            updated = if (inUse && state.lastUpdatedMs > 0) {
+                                updatedText(
+                                    state.lastUpdatedMs,
+                                    System.currentTimeMillis(),
+                                    state.refreshProblem?.takeIf { it.playlistId == playlist.id }
+                                )
+                            } else {
+                                null
+                            },
                             refreshing = inUse && state.isRefreshing,
                             onOpen = { onOpen(playlist.id) },
                             onRefresh = if (inUse) vm::refreshNow else null,

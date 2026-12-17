@@ -26,6 +26,20 @@ data class CachedPlaylist(
 )
 
 /**
+ * A refresh held back because the list it brought lacks most of the channels there are (see
+ * ChannelRepository's refresh): the playlist, the channels of it that the list still had ([keptHash],
+ * [keptCount]), and when that was first seen. Another refresh that brings the same, an hour or more
+ * later, puts the list in use: the provider did remove them.
+ */
+@Serializable
+data class HeldBackList(
+    val playlistId: String,
+    val keptHash: Long,
+    val keptCount: Int,
+    val firstSeenMs: Long
+)
+
+/**
  * Persists the last successfully parsed playlist to disk so FluxTV starts instantly and keeps
  * working offline / when a refresh fails (REQ-START-004, REQ-PL-005).
  *
@@ -38,6 +52,12 @@ data class CachedPlaylist(
 class PlaylistCache(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val file = AtomicFile(File(context.filesDir, "playlist_cache.json"))
+
+    /**
+     * The held-back list ([HeldBackList]), in a file of its own: a few bytes, where the playlist's is
+     * megabytes. Kept on disk because the refresh that confirms it can come after the TV was off.
+     */
+    private val heldBackFile = AtomicFile(File(context.filesDir, "playlist_held_back.json"))
 
     /** Called where reading or writing takes the most memory, so tests can run out of it there. */
     internal var allocating: (step: String) -> Unit = {}
@@ -76,6 +96,35 @@ class PlaylistCache(context: Context) {
         } catch (_: OutOfMemoryError) {
             // The same: a half-written file is dropped, the previous one stays.
             if (stream != null) file.failWrite(stream)
+        }
+    }
+
+    /** The list a refresh held back, or null: none, or a file that cannot be read. */
+    @Synchronized
+    fun loadHeldBack(): HeldBackList? = try {
+        if (!heldBackFile.baseFile.exists()) null
+        else heldBackFile.openRead().buffered().use { json.decodeFromStream<HeldBackList>(it) }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Remembers [heldBack]; null forgets it (a refresh has put a list in use). */
+    @Synchronized
+    fun saveHeldBack(heldBack: HeldBackList?) {
+        if (heldBack == null) {
+            if (heldBackFile.baseFile.exists()) heldBackFile.delete()
+            return
+        }
+        var stream: FileOutputStream? = null
+        try {
+            stream = heldBackFile.startWrite()
+            val out = stream.buffered()
+            json.encodeToStream(heldBack, out)
+            out.flush()
+            heldBackFile.finishWrite(stream)
+        } catch (_: Exception) {
+            // Only a reminder: without it, the next refresh holds the list back again.
+            if (stream != null) heldBackFile.failWrite(stream)
         }
     }
 
