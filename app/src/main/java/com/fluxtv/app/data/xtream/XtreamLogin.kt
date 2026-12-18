@@ -34,6 +34,15 @@ class XtreamLogin private constructor(
         .build()
         .toString()
 
+    /**
+     * The playlist link to read this account's live channels from when its player interface could
+     * not be used: [given] when it already is a playlist, else this account's own ([link]) — a
+     * player_api.php address pasted in place of the playlist answers with JSON, which is no playlist.
+     * The address's stream format ([output]) is kept.
+     */
+    fun m3uLink(given: String): String =
+        if (given.substringBefore('?').substringAfterLast('/').lowercase() == "player_api.php") link() else given
+
     /** The player interface, for [action] ("get_live_streams"), or the sign-in itself without one. */
     fun api(action: String? = null): HttpUrl = file("player_api.php")
         .addQueryParameter("username", username)

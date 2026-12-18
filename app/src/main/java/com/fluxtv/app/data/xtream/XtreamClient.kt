@@ -186,9 +186,10 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
     /**
      * [login]'s live channels, as a playlist for [PlaylistFetcher][com.fluxtv.app.data.remote.PlaylistFetcher],
      * with the account's programme guide. When the server has no player interface, or it fails, or
-     * lists no live channels, the account's get.php [link] is read instead, through [m3u], without
-     * its films and series. A server that cannot be reached, or an account the panel refuses, is not
-     * asked for get.php as well: it would only take as long again to fail.
+     * lists no live channels, the account's get.php playlist is read instead, through [m3u]: that is
+     * [m3uLink] of [link], so a player_api.php address pasted as the playlist falls back to get.php,
+     * not to itself. A server that cannot be reached, or an account the panel refuses, is not asked
+     * for get.php as well: it would only take as long again to fail.
      *
      * [progress]: signing in, the categories, then the channels counted as they arrive. [m3u] reports
      * its own, for get.php.
@@ -200,18 +201,19 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
         progress: LoadProgress = LoadProgress.NONE,
         m3u: (String) -> FetchResult
     ): FetchResult {
+        val m3uLink = login.m3uLink(link)
         progress.step(LoadStep.SigningIn)
         val account = when (val signIn = signIn(login, userAgent)) {
             is SignIn.Accepted -> signIn.account
             is SignIn.Refused -> return FetchResult.Failure(describe(signIn.problem), account = signIn.problem)
             is SignIn.Unreachable -> return FetchResult.Failure(signIn.reason, account = AccountProblem.Unreachable)
-            is SignIn.NoInterface -> return fromM3u(login, link, m3u)
+            is SignIn.NoInterface -> return fromM3u(login, m3uLink, m3u)
         }
         return when (val live = liveChannels(login, streamExtension(login.output, account.outputs), userAgent, progress)) {
             is LiveList.Unreachable -> FetchResult.Failure(live.reason, account = AccountProblem.Unreachable)
-            is LiveList.NoInterface -> fromM3u(login, link, m3u, account)
+            is LiveList.NoInterface -> fromM3u(login, m3uLink, m3u, account)
             is LiveList.Channels -> when {
-                live.listed == 0 -> fromM3u(login, link, m3u, account)
+                live.listed == 0 -> fromM3u(login, m3uLink, m3u, account)
                 live.entries.isEmpty() -> FetchResult.Failure("only adult channels", account = AccountProblem.NoLiveChannels)
                 else -> FetchResult.Success(live.entries, listOf(login.guideUrl()), account)
             }
@@ -222,8 +224,8 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
      * get.php without the account's films and series, which it lists after the live channels.
      * [account]: how the provider described the account, when it did.
      */
-    private fun fromM3u(login: XtreamLogin, link: String, m3u: (String) -> FetchResult, account: XtreamAccount? = null): FetchResult =
-        when (val result = m3u(link)) {
+    private fun fromM3u(login: XtreamLogin, m3uLink: String, m3u: (String) -> FetchResult, account: XtreamAccount? = null): FetchResult =
+        when (val result = m3u(m3uLink)) {
             is FetchResult.Failure -> result
             is FetchResult.Success -> {
                 val live = result.entries.filterNot { isFilmOrEpisode(it.url, login.username) }

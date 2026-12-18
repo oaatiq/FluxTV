@@ -307,9 +307,60 @@ class XtreamClientTest {
         assertEquals(listOf(LoadStep.SigningIn), steps)
     }
 
+    // ---- a player_api.php address pasted as the playlist (MTV-011) ----
+
+    @Test
+    fun aPastedPlayerApiLinkFallsBackToGetPhpNotToItself() {
+        // A player_api.php answer is JSON, which is no playlist: the fallback must read the
+        // account's get.php instead.
+        val api = "$base/player_api.php?username=$USER&password=$PASSWORD"
+        signIn = { MockResponse().setResponseCode(404) }
+        val result = client.playlist(login, api, "FluxTV/test") { download(it) } as FetchResult.Success
+        assertEquals(1, m3uDownloads)
+        assertEquals(CHANNELS.size, result.entries.size)
+        assertEquals(requestUrlsOf("/get.php"), listOf("$base/get.php?username=$USER&password=$PASSWORD&type=m3u_plus&output=ts"))
+    }
+
+    @Test
+    fun aGetPhpPlaylistFallsBackToTheLinkItWasGiven() {
+        signIn = { MockResponse().setResponseCode(404) }
+        val result = playlist() as FetchResult.Success
+        assertEquals(1, m3uDownloads)
+        assertEquals(login.link(), requests.filter { it.requestUrl!!.encodedPath == "/get.php" }.single().requestUrl!!.toString())
+        assertEquals(CHANNELS.size, result.entries.size)
+    }
+
+    @Test
+    fun aPastedPlayerApiLinkWithAnOutputKeepsTheFormatTheLinkAskedFor() {
+        // The fallback playlist is asked for in the format the pasted address names.
+        val api = "$base/player_api.php?username=$USER&password=$PASSWORD&output=hls"
+        val login = XtreamLogin.fromLink(api)!!
+        signIn = { MockResponse().setResponseCode(404) }
+        client.playlist(login, api, "FluxTV/test") { download(it) }
+        val asked = requests.filter { it.requestUrl!!.encodedPath == "/get.php" }.single().requestUrl!!
+        assertEquals("m3u8", asked.queryParameter("output"))
+        assertEquals(login.link(), asked.toString())
+    }
+
+    @Test
+    fun aRefusedOrUnreachableAccountWithAPastedApiLinkIsNotAskedForGetPhp() {
+        val api = "$base/player_api.php?username=$USER&password=$PASSWORD"
+        val wrong = XtreamLogin.fromParts(base, USER, "nope")!!
+        val failure = client.playlist(wrong, api, "FluxTV/test") { m3uDownloads++; FetchResult.Success(emptyList(), emptyList()) }
+        assertEquals(AccountProblem.WrongLogin, (failure as FetchResult.Failure).account)
+        val gone = login
+        server.shutdown()
+        val unreachable = client.playlist(gone, api, "FluxTV/test") { m3uDownloads++; FetchResult.Failure("x") }
+        assertEquals(AccountProblem.Unreachable, (unreachable as FetchResult.Failure).account)
+        assertEquals("no get.php download on refusal or unreachability", 0, m3uDownloads)
+    }
+
     // ---- helpers ----
 
     private fun playlist(): FetchResult = client.playlist(login, login.link(), "FluxTV/test") { download(it) }
+
+    private fun requestUrlsOf(path: String): List<String> =
+        requests.filter { it.requestUrl!!.encodedPath == path }.map { it.requestUrl!!.toString() }
 
     /** What PlaylistFetcher does with a link that is not an account's. */
     private fun download(url: String): FetchResult {
