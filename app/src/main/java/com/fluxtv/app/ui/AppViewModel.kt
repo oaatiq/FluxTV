@@ -34,6 +34,8 @@ import com.fluxtv.app.data.xtream.LibraryKind
 import com.fluxtv.app.data.xtream.SignIn
 import com.fluxtv.app.data.xtream.XtreamClient
 import com.fluxtv.app.data.xtream.XtreamLogin
+import com.fluxtv.app.playback.BootSteps
+import com.fluxtv.app.playback.BootTimeline
 import com.fluxtv.app.playback.FluxPlayerController
 import com.fluxtv.app.playback.NetworkStatus
 import com.fluxtv.app.playback.PlaybackPhase
@@ -552,6 +554,7 @@ class AppViewModel(
             // The next look for updates, once the first channel has had its time.
             container.updateManager.onAppStarted()
             val s = container.settingsRepository.settings.first()
+            BootSteps.mark(BootTimeline.Phase.SETTINGS)
             _state.update {
                 it.copy(
                     settings = s,
@@ -561,6 +564,7 @@ class AppViewModel(
                 )
             }
             withContext(Dispatchers.IO) { container.channelRepository.loadFromCache(s.activePlaylistId) }
+            BootSteps.mark(BootTimeline.Phase.CACHE_READ)
             // The saved guide is read alongside: the banner of the first channel can do without it.
             launch { container.guideRepository.loadFromCache(s.activePlaylistId) }
             keepGuideCurrent()
@@ -593,6 +597,7 @@ class AppViewModel(
             }
 
             val sorted = withContext(Dispatchers.Default) { container.channelRepository.channels.value.sortedBy { it.number } }
+            BootSteps.mark(BootTimeline.Phase.SORTED)
 
             // Settings may have been opened during a long first load; it is left open.
             _state.update { if (it.mode == AppMode.STARTING) it.copy(mode = AppMode.EASY) else it }
@@ -620,6 +625,7 @@ class AppViewModel(
         val lineup = lineupOf(sorted, s.favorites, s.favoritesOnly)
         val chosen = if (opening) chosenStartChannelId(s) else null
         val target = startChannelOf(lineup, s.lastChannelStableId, chosen) ?: return
+        if (opening) BootSteps.mark(BootTimeline.Phase.START_CHANNEL)
         if (resumed && _state.value.mode == AppMode.EASY) tuneTo(target) else tuneWhenBack(target)
     }
 
@@ -2034,6 +2040,7 @@ class AppViewModel(
 
     /** The video surface has been (re)created, so the player has somewhere to put the picture. */
     fun onVideoSurfaceReady() {
+        BootSteps.mark(BootTimeline.Phase.SURFACE)
         videoSurfaceReady = true
         surfaceWatchJob?.cancel()
         retuneIfReturning()

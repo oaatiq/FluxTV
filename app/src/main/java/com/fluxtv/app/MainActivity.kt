@@ -21,6 +21,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.fluxtv.app.data.model.DiagnosticsEvent
+import com.fluxtv.app.playback.BootSteps
+import com.fluxtv.app.playback.BootTimeline
 import com.fluxtv.app.playback.FrameRateController
 import com.fluxtv.app.playback.keepsPhoneScreenOn
 import com.fluxtv.app.ui.AppMode
@@ -89,6 +91,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BootSteps.mark(BootTimeline.Phase.ACTIVITY)
         // Drawn under the system bars, which are see-through with light icons over the black of the
         // screens (the layouts keep their buttons clear of them and of a camera cut-out). Android's
         // own way, on every version: Android 15 no longer takes bar colours from an app, and Google
@@ -128,6 +131,7 @@ class MainActivity : ComponentActivity() {
                 onPictureBounds = onPictureBounds
             )
         }
+        BootSteps.markFirstDraw(window.decorView)
 
         // The last resort when Android gives the video view no surface back after a wake, even
         // once the view has been rebuilt: a new activity, whose window comes with a new one.

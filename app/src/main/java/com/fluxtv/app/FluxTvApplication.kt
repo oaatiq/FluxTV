@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import com.fluxtv.app.playback.BootSteps
+import com.fluxtv.app.playback.BootTimeline
 import com.fluxtv.app.update.UpdateWorker
 import com.fluxtv.app.work.PlaylistRefreshWorker
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +32,8 @@ class FluxTvApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         BootTrace.applicationStartedMs = SystemClock.elapsedRealtime()
+        BootSteps.markAt(BootTimeline.Phase.PROCESS, android.os.Process.getStartElapsedRealtime())
+        BootSteps.markAt(BootTimeline.Phase.APP_CREATE, BootTrace.applicationStartedMs)
         // Before anything says "this TV" (or "this phone"): see thisDevice.
         learnDevice(this)
         // First, so that a crash anywhere after this leaves a note in the Diagnostics history.
@@ -65,6 +69,7 @@ class FluxTvApplication : Application(), ImageLoaderFactory {
             PlaylistRefreshWorker.schedule(this@FluxTvApplication, hours)
         }
         BootTrace.applicationReadyMs = SystemClock.elapsedRealtime()
+        BootSteps.markAt(BootTimeline.Phase.APP_READY, BootTrace.applicationReadyMs)
     }
 
     /**

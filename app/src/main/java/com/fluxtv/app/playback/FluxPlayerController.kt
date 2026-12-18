@@ -419,6 +419,10 @@ class FluxPlayerController(
         // A channel left before its picture showed is not counted: only the waits seen to their end.
         if (BuildConfig.PICTURE_TIMING) pictureAskedAtMs = prepareStartMs
         startTimeline?.tune(prepareStartMs, newPlayer = playerIsNew)
+        // A first channel that played but is left before its picture came is told without it, so
+        // that the next channel's picture is not taken for its.
+        if (BootSteps.timeline?.told == false) tellBootSteps(needPicture = false)
+        BootSteps.markAt(BootTimeline.Phase.TUNE, prepareStartMs)
         playerIsNew = false
         nextLoadReason = null
 
@@ -955,6 +959,7 @@ class FluxPlayerController(
         )
         p.prepare()
         startTimeline?.prepared(SystemClock.elapsedRealtime())
+        BootSteps.mark(BootTimeline.Phase.HANDED_OVER)
         // The load this one replaces lets go of the provider now, not when a silent read times out
         // (PlayerFactory.ChannelCalls).
         if (thisLoad != null) calls?.closeOlder(thisLoad)
@@ -1763,6 +1768,22 @@ class FluxPlayerController(
         Log.i("FluxTV", "[startsteps] $line")
     }
 
+    /**
+     * The app's own cold start, phase by phase ([BootSteps]), once its first channel plays and its
+     * picture is in (at once for a channel with no picture, or when [needPicture] is false: the
+     * channel is being left before its picture came). Once per process; the player is only looked at
+     * while the start is still to be told, so builds without start steps do nothing here.
+     */
+    private fun tellBootSteps(needPicture: Boolean? = null) {
+        val timeline = BootSteps.timeline ?: return
+        if (timeline.told) return
+        val line = timeline.takeLine(
+            needPicture ?: (bundle?.player?.currentTracks?.isTypeSelected(C.TRACK_TYPE_VIDEO) == true)
+        ) ?: return
+        logEvent("startup", line)
+        Log.i("FluxTV", "[startsteps] $line")
+    }
+
     /** Whether the current load's master playlist was answered from memory ([rememberedPlaylists]). */
     private fun playlistFromMemory(): Boolean = loadedAddress?.let(rememberedPlaylists::servedThisLoad) == true
 
@@ -1926,6 +1947,8 @@ class FluxPlayerController(
                         logEvent("startup", "Ready in $startup ms" + fromMemoryNote())
                         startTimeline?.playing(SystemClock.elapsedRealtime())
                         tellStartSteps()
+                        BootSteps.mark(BootTimeline.Phase.PLAYING)
+                        tellBootSteps()
                     }
                     if (BootTrace.awaitingFirstPlay) {
                         BootTrace.awaitingFirstPlay = false
@@ -1956,6 +1979,8 @@ class FluxPlayerController(
                 it.picture(SystemClock.elapsedRealtime())
                 tellStartSteps()
             }
+            BootSteps.mark(BootTimeline.Phase.PICTURE)
+            tellBootSteps()
         }
 
         override fun onPlayerError(error: PlaybackException) {
