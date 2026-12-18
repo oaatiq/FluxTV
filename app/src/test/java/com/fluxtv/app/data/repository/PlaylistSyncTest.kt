@@ -489,6 +489,74 @@ class PlaylistSyncTest {
         assertEquals(10, repo.channels.value.size)
     }
 
+    // ---- a switch staged until the settings have taken it (MTV-009) ----
+
+    /** Another playlist's list, three channels long, for a switch away from [playlist]. */
+    private fun otherPlaylist(): Pair<SavedPlaylist, File> {
+        val file = File(context.filesDir, "other.m3u")
+        file.writeText(
+            "#EXTM3U\n" + many(3).joinToString("") { e ->
+                "#EXTINF:-1 group-title=\"All\",${e.name}\n${e.url}\n"
+            }
+        )
+        return playlist.copy(id = "p2", name = "Other", url = file.absolutePath) to file
+    }
+
+    @Test
+    fun aStagedActivationLeavesTheSavedListAloneUntilItIsCommitted() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val (other, _) = otherPlaylist()
+        // The switch loads and puts its channels on TV at once.
+        assertTrue(runBlocking { repo.activate(other, stageCache = true) } is RefreshOutcome.Success)
+        assertEquals("p2", repo.playlistId)
+        assertEquals(3, repo.channels.value.size)
+        // On disk, though, the list saved for the next start is still the playlist the settings
+        // name: the save that puts the new one in the settings has not happened yet.
+        assertEquals("p1", PlaylistCache(context).load()!!.playlistId)
+        assertEquals(5, PlaylistCache(context).load()!!.channels.size)
+        // The settings would not take the playlist: the staged list is forgotten, the saved one stays.
+        runBlocking { repo.settleStagedCache(commit = false) }
+        val disk = PlaylistCache(context).load()!!
+        assertEquals("p1", disk.playlistId)
+        assertEquals(5, disk.channels.size)
+    }
+
+    @Test
+    fun aCommittedActivationKeepsItsChannelsForTheNextStart() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val (other, _) = otherPlaylist()
+        assertTrue(runBlocking { repo.activate(other, stageCache = true) } is RefreshOutcome.Success)
+        // The settings took the playlist: its channels are saved for the next start.
+        runBlocking { repo.settleStagedCache(commit = true) }
+        val disk = PlaylistCache(context).load()!!
+        assertEquals("p2", disk.playlistId)
+        assertEquals(3, disk.channels.size)
+        assertEquals("Other", disk.sourceName)
+        // A later start reads them as the playlist in use.
+        val later = repository().apply { loadFromCache("p2") }
+        assertEquals(3, later.channels.value.size)
+    }
+
+    @Test
+    fun anActivationThatFailedStagesNothing() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val (other, otherFile) = otherPlaylist()
+        otherFile.delete()
+        assertTrue(runBlocking { repo.activate(other, stageCache = true) } is RefreshOutcome.Failed)
+        assertEquals("p1", repo.playlistId)
+        // Nothing was staged, and committing (or not) leaves the saved list as it was.
+        runBlocking { repo.settleStagedCache(commit = true) }
+        val disk = PlaylistCache(context).load()!!
+        assertEquals("p1", disk.playlistId)
+        assertEquals(5, disk.channels.size)
+    }
+
     // ---- what Diagnostics is told ----
 
     @Test

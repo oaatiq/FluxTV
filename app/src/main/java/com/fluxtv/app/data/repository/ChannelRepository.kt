@@ -205,6 +205,18 @@ class ChannelRepository(
     private val publishLock = Any()
 
     /**
+     * A load of [activate] whose cache write waits for its caller: the playlist has to be kept in the
+     * settings first, and one the settings would not take must leave the cache with the playlist the
+     * settings still name, so the next start shows one config, old or new, not half of each. Stages
+     * are set inside [refreshLock] and settled outside it, hence [stagingLock].
+     */
+    private val stagingLock = Any()
+    private var stagedCache: StagedCache? = null
+
+    /** A staged load's result: the cache to write once it is committed, and whether it retires a held-back record. */
+    private class StagedCache(val playlist: CachedPlaylist, val clearsHeldBack: Boolean = true)
+
+    /**
      * Starts from the saved channels if they are [activeId]'s. A switch to another playlist that the
      * power cut short can leave the other one's channels in the cache, and those are not shown.
      *
@@ -251,6 +263,24 @@ class ChannelRepository(
                 tvgId = shared(it.tvgId),
                 tvgName = shared(it.tvgName)
             )
+        }
+    }
+
+    /**
+     * Puts a staged activation's cache away, once its caller knows whether the settings kept the
+     * playlist: [commit] writes it for the next start, else it is forgotten and the cache keeps the
+     * playlist the settings still name. Nothing staged, nothing happens. Called outside
+     * [refreshLock] — the settings save must neither wait for a load nor be waited on by one — and
+     * off the caller's thread, as a cache write is.
+     */
+    suspend fun settleStagedCache(commit: Boolean) = withContext(Dispatchers.IO) {
+        synchronized(stagingLock) {
+            val staged = stagedCache ?: return@withContext
+            stagedCache = null
+            if (commit) {
+                cache.save(staged.playlist)
+                if (staged.clearsHeldBack) cache.saveHeldBack(null)
+            }
         }
     }
 
@@ -318,14 +348,18 @@ class ChannelRepository(
      * loaded leaves them as they are. Its channels are numbered afresh, not after the last number of
      * another provider's list, unless [keepNumbers]: the same playlist at a new link, whose channels
      * keep their numbers. A new link to a list that is mostly another one is numbered afresh anyway.
+     *
+     * [stageCache]: the playlist is kept on disk only once the caller has kept it in the settings —
+     * see [settleStagedCache]; the channels themselves go on TV as before.
      */
     suspend fun activate(
         playlist: SavedPlaylist,
         keepNumbers: Boolean = false,
         userAgent: String = DEFAULT_USER_AGENT,
-        onProgress: ((LoadStep) -> Unit)? = null
+        onProgress: ((LoadStep) -> Unit)? = null,
+        stageCache: Boolean = false
     ): RefreshOutcome = refreshLock.withLock {
-        load(playlist, keepNumbers, userAgent, renumberIfMostlyNew = keepNumbers, progress = LoadProgress(onProgress))
+        load(playlist, keepNumbers, userAgent, renumberIfMostlyNew = keepNumbers, progress = LoadProgress(onProgress), stageCache = stageCache)
     }
 
     /** Fetches [source] to see that it loads, and how many channels it holds, without using it. */
@@ -345,7 +379,8 @@ class ChannelRepository(
     /**
      * [userAgent]: the player name the provider gets (FluxSettings.effectiveUserAgent).
      * [inBackground]: see [refresh]. [guardShrink]: a list that lacks most of the channels there are
-     * is held back (see [refresh]).
+     * is held back (see [refresh]). [stageCache]: the cache write waits for [settleStagedCache]
+     * instead, for an activation the caller keeps in the settings only after it has loaded.
      */
     private suspend fun load(
         playlist: SavedPlaylist,
@@ -354,7 +389,8 @@ class ChannelRepository(
         renumberIfMostlyNew: Boolean = false,
         progress: LoadProgress = LoadProgress.NONE,
         inBackground: Boolean = false,
-        guardShrink: Boolean = false
+        guardShrink: Boolean = false,
+        stageCache: Boolean = false
     ): RefreshOutcome =
         withContext(Dispatchers.IO) {
             // Only around what does not suspend ([atBackgroundPriority]): the account's note does.
@@ -375,6 +411,7 @@ class ChannelRepository(
             }
             if (outcome !is RefreshOutcome.Success) return@withContext outcome
             val merged = fetched.channels!!
+            val saved = CachedPlaylist(merged, now, playlist.name, playlist.id, fetched.guideUrls)
             synchronized(publishLock) {
                 playlistId = playlist.id
                 _channels.value = merged
@@ -382,9 +419,18 @@ class ChannelRepository(
                 _lastUpdatedMs.value = now
                 _lastProblem.value = null
             }
-            gently { cache.save(CachedPlaylist(merged, now, playlist.name, playlist.id, fetched.guideUrls)) }
-            // A list held back before is no longer waited for: this one is in use.
-            cache.saveHeldBack(null)
+            if (stageCache) {
+                // The cache waits for [settleStagedCache]: until the settings keep this playlist, they
+                // still name the one whose channels the cache must hold for the next start.
+                synchronized(stagingLock) { stagedCache = StagedCache(saved) }
+            } else {
+                // A save of its own supersedes one staged earlier and never settled (its caller died
+                // before it could): the stage would only put a stale list back over this one.
+                synchronized(stagingLock) { stagedCache = null }
+                gently { cache.save(saved) }
+                // A list held back before is no longer waited for: this one is in use.
+                cache.saveHeldBack(null)
+            }
             outcome
         }
 

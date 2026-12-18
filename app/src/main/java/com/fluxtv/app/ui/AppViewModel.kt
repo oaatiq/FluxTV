@@ -1382,7 +1382,7 @@ class AppViewModel(
         )
         val first = s.activePlaylist == null
         val outcome = withLoadProgress { onProgress ->
-            if (first) container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent, onProgress = onProgress)
+            if (first) container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent, onProgress = onProgress, stageCache = true)
             else container.channelRepository.check(link, type, s.effectiveUserAgent, onProgress)
         }
         if (outcome !is RefreshOutcome.Success) {
@@ -1392,10 +1392,13 @@ class AppViewModel(
         }
         // With what the provider said about the account, for Settings → Playlists. If this TV's
         // storage would not take it, the loaded channels still play, and the Viewer is told to save
-        // again; nothing is assumed saved that was not.
+        // again; nothing is assumed saved that was not. Only once the settings hold the playlist may
+        // its channels be written for the next start, so a save that fails leaves the cache with what
+        // the settings still name.
         val kept = saved("“${playlist.name}”") {
             container.settingsRepository.addPlaylist(playlist.copy(account = outcome.accountNote()), activate = first)
         }
+        if (first) container.channelRepository.settleStagedCache(kept)
         if (!kept) {
             log("Loaded “${playlist.name}”, but could not save it")
             return AddStatus.Failed("“${playlist.name}” loaded, but could not be saved on this TV. Try again.")
@@ -1463,16 +1466,18 @@ class AppViewModel(
      */
     private suspend fun switchTo(playlist: SavedPlaylist, s: FluxSettings): RefreshOutcome {
         val outcome = withLoadProgress { onProgress ->
-            container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent, onProgress = onProgress)
+            container.channelRepository.activate(playlist, userAgent = s.effectiveUserAgent, onProgress = onProgress, stageCache = true)
         }
         when (outcome) {
             is RefreshOutcome.Success -> {
                 // The channels are already on TV and keep playing; only this TV's record of which
                 // playlist is in use is at risk. If it will not hold, the Viewer is told to save
-                // again rather than the choice quietly vanishing on the next start.
+                // again rather than the choice quietly vanishing on the next start — and its cache
+                // keeps the playlist the settings still name, so the next start shows that one.
                 val kept = saved("“${playlist.name}” as the playlist in use") {
                     container.settingsRepository.setActivePlaylist(playlist.id)
                 }
+                container.channelRepository.settleStagedCache(kept)
                 container.playerController.playlistChanged()
                 if (kept) log("Now using “${playlist.name}” (${channelsText(outcome.count)})")
                 tuneActivePlaylist()
@@ -1531,16 +1536,18 @@ class AppViewModel(
                 val edited = playlist.copy(url = newLink, type = type)
                 // The same provider's list at a new link: its channels keep their numbers.
                 val outcome = withLoadProgress { onProgress ->
-                    if (inUse) container.channelRepository.activate(edited, keepNumbers = true, userAgent = s.effectiveUserAgent, onProgress = onProgress)
+                    if (inUse) container.channelRepository.activate(edited, keepNumbers = true, userAgent = s.effectiveUserAgent, onProgress = onProgress, stageCache = true)
                     else container.channelRepository.check(newLink, type, s.effectiveUserAgent, onProgress)
                 }
                 val message = when (outcome) {
                     is RefreshOutcome.Success -> {
                         // The new channels are already in use if it was the one on TV; the save that
-                        // keeps them for the next start is told of if this TV would not take it.
+                        // keeps them for the next start is told of if this TV would not take it —
+                        // and its cache then keeps the link the settings still name.
                         val kept = saved("the new link") {
                             container.settingsRepository.setPlaylistLink(id, newLink, type, outcome.accountNote())
                         }
+                        if (inUse) container.channelRepository.settleStagedCache(kept)
                         if (inUse) container.playerController.playlistChanged()
                         log("New link for “${playlist.name}” (${channelsText(outcome.count)})")
                         when {
