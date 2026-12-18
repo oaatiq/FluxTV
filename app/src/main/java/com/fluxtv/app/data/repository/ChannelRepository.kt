@@ -102,6 +102,8 @@ internal fun refreshLogLine(name: String, outcome: RefreshOutcome, before: Int):
 /**
  * A fetched playlist: its channels and the programme guides it names, or why there are none.
  * [kept]: how many of the channels loaded before it still has; [keptHash]: which (see [Merged]).
+ * [incomingHash]: a hash of the list itself, in any order, of an identity that does not change when
+ * the transport parameters at the end of an address are renewed (see [ChannelRepository.merge]).
  */
 private class Fetched(
     val channels: List<Channel>?,
@@ -109,14 +111,15 @@ private class Fetched(
     val guideUrls: List<String> = emptyList(),
     val account: XtreamAccount? = null,
     val kept: Int = 0,
-    val keptHash: Long = 0L
+    val keptHash: Long = 0L,
+    val incomingHash: Long = 0L
 )
 
 /**
  * [ChannelRepository.merge]'s channels, with how many of the old ones they still have ([kept]) and a
  * hash of which ([keptHash]): the same old channels give the same hash, in any order.
  */
-private class Merged(val channels: List<Channel>, val kept: Int, val keptHash: Long)
+private class Merged(val channels: List<Channel>, val kept: Int, val keptHash: Long, val incomingHash: Long)
 
 /** How many old channels of one name a channel at a new address is compared with, at most. */
 private const val MAX_SAME_NAME_LOOKED_AT = 500
@@ -380,18 +383,28 @@ class ChannelRepository(
      * and is to wait (see [refresh]); null when it is put in use: it lacks fewer, or the same list was
      * held back at least [SHRINK_CONFIRM_MS] ago. The first time a list is held back is remembered on
      * disk, as the next refresh can come after the TV was off.
+     *
+     * "The same" is the list itself, not just the old channels it still has: two lists of only
+     * channels new to the playlist both keep none of them, and the second would be taken for the
+     * first were it not for the signature of its incoming identities ([Fetched.incomingHash]), which
+     * does not change when the transport parameters at the end of an address are renewed. A record
+     * saved before there was a signature does not confirm anything (see [HeldBackList]).
      */
     private fun holdBack(playlistId: String, before: Int, fetched: Fetched, nowMs: Long): RefreshOutcome.Failed? {
         val after = fetched.channels?.size ?: return null
         if (before < SHRINK_GUARD_MIN_CHANNELS || 3L * fetched.kept >= 2L * before) return null
         val seen = cache.loadHeldBack()
         val same = seen != null && seen.playlistId == playlistId &&
-            seen.keptHash == fetched.keptHash && seen.keptCount == fetched.kept
+            seen.keptHash == fetched.keptHash && seen.keptCount == fetched.kept &&
+            seen.incomingCount > 0 && seen.incomingHash == fetched.incomingHash &&
+            seen.incomingCount == fetched.channels.size
         val age = if (same) nowMs - seen!!.firstSeenMs else -1L
         if (age >= SHRINK_CONFIRM_MS) return null
         // First seen now; or again, too soon, which keeps the time it was first seen. A time to come
         // (the TV's clock was wrong when it was seen) starts again from now.
-        if (!same || age < 0) cache.saveHeldBack(HeldBackList(playlistId, fetched.keptHash, fetched.kept, nowMs))
+        if (!same || age < 0) cache.saveHeldBack(
+            HeldBackList(playlistId, fetched.keptHash, fetched.kept, nowMs, fetched.incomingHash, fetched.channels.size)
+        )
         return RefreshOutcome.Failed(
             "the new list has only ${fetched.kept} of the $before channels there are, among $after",
             keptExisting = true,
@@ -424,7 +437,7 @@ class ChannelRepository(
                     } else {
                         progress.step(LoadStep.Saving(result.entries.size))
                         val merged = merge(old, result.entries, renumberIfMostlyNew)
-                        Fetched(merged.channels, null, result.guideUrls, result.account, merged.kept, merged.keptHash)
+                                        Fetched(merged.channels, null, result.guideUrls, result.account, merged.kept, merged.keptHash, merged.incomingHash)
                     }
             }
         } catch (_: OutOfMemoryError) {
@@ -548,11 +561,16 @@ class ChannelRepository(
         var maxNumber = if (renumber) 0 else old.maxOfOrNull { it.number } ?: 0
         val result = ArrayList<Channel>(kept)
         var keptHash = 0L
+        var incomingHash = 0L
         for (i in parsed.indices) {
             val id = ids[i] ?: continue
             val e = parsed[i]
             val before = oldByStable[id]
             if (before != null) keptHash += spread(id.hashCode())
+            // The identity a refresh of the same list gives the entry again, whatever the transport
+            // parameters the provider renewed (see [withoutTransport]): an order-independent
+            // signature of the list itself, which the shrink safeguard confirms by.
+            incomingHash += spread((id + "|" + withoutTransport(e.url)).hashCode())
             val number = e.tvgChno ?: (if (renumber) null else before?.number) ?: (++maxNumber)
             if (number > maxNumber) maxNumber = number
             result.add(
@@ -571,7 +589,7 @@ class ChannelRepository(
                 )
             )
         }
-        return Merged(result, found, keptHash)
+        return Merged(result, found, keptHash, incomingHash)
     }
 
     /**
@@ -708,5 +726,14 @@ class ChannelRepository(
             if (ch == '/' || ch == '?' || ch == '#' || ch == '|') return k
         }
         return url.length
+    }
+
+    /**
+     * [url] without the transport parameters a provider renews (after "?" or ";"): the stream still
+     * sits at the address they leave, so a list with them renewed is the same list again.
+     */
+    private fun withoutTransport(url: String): String {
+        val i = url.indexOfAny(charArrayOf('?', ';'))
+        return if (i < 0) url else url.substring(0, i)
     }
 }

@@ -6,6 +6,7 @@ import android.util.AtomicFile
 import android.util.Xml
 import com.fluxtv.app.AppName
 import com.fluxtv.app.thisDevice
+import com.fluxtv.app.data.cache.commitAtomic
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.util.atBackgroundPriority
 import com.fluxtv.app.util.localFile
@@ -236,7 +237,8 @@ class GuideRepository(
 
     /** Opens [source] (a link, or a file on the TV), unpacking it when it is gzipped (".xml.gz"). */
     private fun <T> open(source: String, userAgent: String, read: (InputStream) -> T): T {
-        if (source.startsWith("/") || source.startsWith("file:")) {
+        // A drive-letter path ("C:\tv.xml") is a file too; only the JVM's tests write those.
+        if (source.startsWith("/") || source.startsWith("file:") || source.length > 2 && source[1] == ':') {
             return FileInputStream(localFile(source)).use { read(unpacked(it)) }
         }
         val request = Request.Builder().url(source).header("User-Agent", userAgent).build()
@@ -272,7 +274,7 @@ class GuideRepository(
             val out = stream.buffered()
             json.encodeToStream(cached, out)
             out.flush()
-            file.finishWrite(stream)
+            commitAtomic(stream, file.baseFile)
         } catch (_: Exception) {
             if (stream != null) file.failWrite(stream)
         } catch (_: OutOfMemoryError) {

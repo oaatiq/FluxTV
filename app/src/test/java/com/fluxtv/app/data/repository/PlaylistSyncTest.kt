@@ -383,6 +383,43 @@ class PlaylistSyncTest {
     }
 
     @Test
+    fun aListOnlyOfNewChannelsDoesNotConfirmTheOtherOneSeenAnHourAgo() {
+        serve(many(30))
+        val repo = repository()
+        repo.update()
+        // Both keep none of the channels there are: without the list's own signature, the second
+        // would be taken for the first an hour later.
+        serve((11 until 21).map { E("Channel $it", "http://p.example/live/u/p/$it.ts", group = "All") })
+        assertNotNull((repo.update() as RefreshOutcome.Failed).heldBack)
+        now += SHRINK_CONFIRM_MS
+        serve((21 until 31).map { E("Channel $it", "http://p.example/live/u/p/$it.ts", group = "All") })
+        val again = repo.update() as RefreshOutcome.Failed
+        assertNotNull("a list never seen before is not the one seen an hour ago", again.heldBack)
+        assertEquals(30, repo.channels.value.size)
+        now += SHRINK_CONFIRM_MS
+        serve((21 until 31).map { E("Channel $it", "http://p.example/live/u/p/$it.ts", group = "All") })
+        assertTrue(repo.update() is RefreshOutcome.Success)
+        assertEquals(10, repo.channels.value.size)
+    }
+
+    @Test
+    fun aListWhoseTransportParametersWereRenewedIsConfirmedAsTheSame() {
+        serve(many(30))
+        val repo = repository()
+        repo.update()
+        serve(many(10))
+        repo.update()
+        now += SHRINK_CONFIRM_MS / 2
+        // The provider renewed what comes after the "?" of every address: the same list again.
+        serve(many(10).map { E(it.name, "${it.url}?token=renewed") })
+        assertNotNull((repo.update() as RefreshOutcome.Failed).heldBack)
+        now += SHRINK_CONFIRM_MS
+        serve(many(10).map { E(it.name, "${it.url}?token=renewed") })
+        assertTrue(repo.update() is RefreshOutcome.Success)
+        assertEquals(10, repo.channels.value.size)
+    }
+
+    @Test
     fun refreshNowPutsASmallerListInUseAtOnce() {
         serve(many(30))
         val repo = repository()

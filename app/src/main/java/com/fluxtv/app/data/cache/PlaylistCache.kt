@@ -28,15 +28,19 @@ data class CachedPlaylist(
 /**
  * A refresh held back because the list it brought lacks most of the channels there are (see
  * ChannelRepository's refresh): the playlist, the channels of it that the list still had ([keptHash],
- * [keptCount]), and when that was first seen. Another refresh that brings the same, an hour or more
- * later, puts the list in use: the provider did remove them.
+ * [keptCount]), a signature of the list itself ([incomingHash], [incomingCount]), and when that was
+ * first seen. Another refresh that brings the same list, an hour or more later, puts it in use: the
+ * provider did remove them. Records saved before the signature was kept have none (the defaults):
+ * they do not confirm anything — the next refresh starts the wait again.
  */
 @Serializable
 data class HeldBackList(
     val playlistId: String,
     val keptHash: Long,
     val keptCount: Int,
-    val firstSeenMs: Long
+    val firstSeenMs: Long,
+    val incomingHash: Long = 0L,
+    val incomingCount: Int = 0
 )
 
 /**
@@ -89,7 +93,7 @@ class PlaylistCache(context: Context) {
             allocating(WRITING)
             json.encodeToStream(playlist, out)
             out.flush()
-            file.finishWrite(stream)
+            commit(stream, file.baseFile)
         } catch (_: Exception) {
             // Non-fatal: an unwritable cache must never crash the app (REQ-REL). The previous one stays.
             if (stream != null) file.failWrite(stream)
@@ -98,6 +102,14 @@ class PlaylistCache(context: Context) {
             if (stream != null) file.failWrite(stream)
         }
     }
+
+    /**
+     * [AtomicFile.finishWrite]'s work, done so that it succeeds where a plain rename would not:
+     * the stream is closed first, and the new file replaces the old one even where [File.renameTo]
+     * refuses to (Windows, a base file that is already there; on Android rename(2) replaces it,
+     * atomically as before — a write cut short by the power leaves the previous file).
+     */
+    private fun commit(stream: FileOutputStream, base: File) = commitAtomic(stream, base)
 
     /** The list a refresh held back, or null: none, or a file that cannot be read. */
     @Synchronized
@@ -121,7 +133,7 @@ class PlaylistCache(context: Context) {
             val out = stream.buffered()
             json.encodeToStream(heldBack, out)
             out.flush()
-            heldBackFile.finishWrite(stream)
+            commit(stream, heldBackFile.baseFile)
         } catch (_: Exception) {
             // Only a reminder: without it, the next refresh holds the list back again.
             if (stream != null) heldBackFile.failWrite(stream)
