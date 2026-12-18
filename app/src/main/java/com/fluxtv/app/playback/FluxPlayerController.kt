@@ -2074,8 +2074,15 @@ class FluxPlayerController(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            if (tracks.isEmpty) return
+            // What this says of the picture and the sound is written under the channel now current:
+            // kept to the load that answers it, as tryAsHls, tryAsPlain and STATE_READY are. A late
+            // report of a load the Viewer has zapped away from would tag the new channel with
+            // "found no sound track" (or sound only) while its own sound plays.
+            val channel = currentChannel
+            val answersCurrentLoad = channel != null && loadedAddress == streamAddress(channel.url)
+            if (answersCurrentLoad && tracks.isEmpty) return
             startTimeline?.tracks(SystemClock.elapsedRealtime())
+            if (!answersCurrentLoad) return
             val video = tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, /* allowExceedsCapabilities = */ true)
             val audio = tracks.isTypeSupported(C.TRACK_TYPE_AUDIO, /* allowExceedsCapabilities = */ true)
             if (!video && !audio) {
@@ -2085,7 +2092,7 @@ class FluxPlayerController(
             } else if (!video && tracks.containsType(C.TRACK_TYPE_VIDEO)) {
                 // A black screen with sound looks broken: it is said in the middle of the picture.
                 if (_status.value.pictureProblem != PlaybackProblem.SOUND_ONLY) {
-                    logEvent("decoder", "This $thisDevice cannot decode the picture of ${currentChannel?.name}: sound only")
+                    logEvent("decoder", "This $thisDevice cannot decode the picture of ${channel.name}: sound only")
                 }
                 setPictureProblem(PlaybackProblem.SOUND_ONLY)
             } else {
@@ -2107,7 +2114,7 @@ class FluxPlayerController(
                 when (noSound) {
                     NoSound.NO_TRACK -> logEvent(
                         "decoder",
-                        "Found no sound track in ${currentChannel?.name}: picture only. The stream may have none, or " +
+                        "Found no sound track in ${channel?.name}: picture only. The stream may have none, or " +
                             "one Media3 does not recognise (a stream table it does not read, a sound type it does not know)"
                     )
                     NoSound.UNSUPPORTED -> {
@@ -2116,7 +2123,7 @@ class FluxPlayerController(
                             .mapNotNull { it.codecs ?: it.sampleMimeType }
                             .distinct()
                             .joinToString(", ")
-                        logEvent("decoder", "This $thisDevice cannot decode the sound of ${currentChannel?.name} ($formats): picture only")
+                        logEvent("decoder", "This $thisDevice cannot decode the sound of ${channel?.name} ($formats): picture only")
                     }
                     null -> {}
                 }
@@ -2323,6 +2330,14 @@ class FluxPlayerController(
             )
             if (output != lastSoundOutput) logEvent("decoder", "Sound output: $output")
             lastSoundOutput = output
+            // Sound is reaching the TV: proof against a "found no sound track" said of this start.
+            // Said before its tracks were read (a stream table read late), or of the load before in
+            // the instant before its guard came in, it goes; UNSUPPORTED stays, as this says the
+            // sound plays, not that this TV reads its format.
+            if (_status.value.noSound == NoSound.NO_TRACK) {
+                logEvent("decoder", "Sound plays after all: the no-sound notice was wrong")
+                _status.value = _status.value.copy(noSound = null)
+            }
         }
 
         /**
