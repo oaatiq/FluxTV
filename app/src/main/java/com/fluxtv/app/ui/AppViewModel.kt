@@ -881,7 +881,8 @@ class AppViewModel(
         lastChannelJob?.cancel()
         lastChannelJob = viewModelScope.launch {
             delay(delayMs)
-            container.settingsRepository.setLastChannel(playlistId, id)
+            // A channel that cannot be remembered does not disturb the Viewer; it is just not saved.
+            saved("the last channel") { container.settingsRepository.setLastChannel(playlistId, id) }
         }
     }
 
@@ -1012,7 +1013,13 @@ class AppViewModel(
         if (st.isRefreshing) return
         _state.update { it.copy(isRefreshing = true, playlistSwitch = PlaylistSwitch.Loading(id)) }
         viewModelScope.launch {
-            when (switchTo(playlist, s)) {
+            // A switch whose settings would not hold is told of apart: the playlist itself loaded.
+            val outcome = try {
+                switchTo(playlist, s)
+            } catch (e: SettingNotSaved) {
+                null
+            }
+            when (outcome) {
                 is RefreshOutcome.Success -> {
                     _state.update {
                         it.copy(
@@ -1028,6 +1035,15 @@ class AppViewModel(
                     val still = s.activePlaylist?.let { " Still watching “${it.name}”." } ?: ""
                     val message = "“${playlist.name}” could not be loaded just now.$still"
                     // In the panel while it is open; closed meanwhile, for a moment over the picture.
+                    val failed = PlaylistSwitch.Failed(id, message)
+                    _state.update {
+                        it.copy(isRefreshing = false, playlistSwitch = failed.takeIf { _ -> it.overlay == EasyOverlay.PLAYLISTS })
+                    }
+                    if (_state.value.overlay != EasyOverlay.PLAYLISTS) showTransient(message)
+                }
+                null -> {
+                    val still = s.activePlaylist?.let { " Still watching “${it.name}”." } ?: ""
+                    val message = "“${playlist.name}” is on, but could not be saved on this TV. Try again.$still"
                     val failed = PlaylistSwitch.Failed(id, message)
                     _state.update {
                         it.copy(isRefreshing = false, playlistSwitch = failed.takeIf { _ -> it.overlay == EasyOverlay.PLAYLISTS })
@@ -1133,7 +1149,10 @@ class AppViewModel(
             val name = "\u2068${channel.name}\u2069"
             showTransient(if (was) "$name removed from Favorites" else "$name added to Favorites")
         }
-        viewModelScope.launch { container.settingsRepository.toggleFavorite(playlistId, channel.stableId) }
+        viewModelScope.launch {
+            if (!saved("a favorite") { container.settingsRepository.toggleFavorite(playlistId, channel.stableId) })
+                settingNotSaved("Could not save Favorites just now. Try again.")
+        }
     }
 
     // ---------- recovery (REQ-REC-005) ----------
@@ -1278,6 +1297,9 @@ class AppViewModel(
             try {
                 val result = addPlaylist(link, name, type, fromPhone)
                 _state.update { it.copy(addStatus = result) }
+            } catch (e: IOException) {
+                log("Could not add a playlist: ${e.javaClass.simpleName}")
+                _state.update { it.copy(addStatus = AddStatus.Failed("Could not save the playlist on this TV just now. Try again.")) }
             } finally {
                 adding.set(false)
             }
@@ -1312,8 +1334,16 @@ class AppViewModel(
             log("Could not add “${playlist.name}”${if (fromPhone) " from a phone" else ""}: ${outcome.reason}")
             return AddStatus.Failed(problem)
         }
-        // With what the provider said about the account, for Settings → Playlists.
-        container.settingsRepository.addPlaylist(playlist.copy(account = outcome.accountNote()), activate = first)
+        // With what the provider said about the account, for Settings → Playlists. If this TV's
+        // storage would not take it, the loaded channels still play, and the Viewer is told to save
+        // again; nothing is assumed saved that was not.
+        val kept = saved("“${playlist.name}”") {
+            container.settingsRepository.addPlaylist(playlist.copy(account = outcome.accountNote()), activate = first)
+        }
+        if (!kept) {
+            log("Loaded “${playlist.name}”, but could not save it")
+            return AddStatus.Failed("“${playlist.name}” loaded, but could not be saved on this TV. Try again.")
+        }
         log(
             "Added “${playlist.name}”${if (fromPhone) " from a phone" else ""} (${channelsText(outcome.count)})" +
                 if (first) ", now in use" else ""
@@ -1347,7 +1377,13 @@ class AppViewModel(
         if (_state.value.isRefreshing || playlist.id == s.activePlaylistId) return
         _state.update { it.copy(isRefreshing = true, lastRefreshMessage = null, switched = null) }
         viewModelScope.launch {
-            when (val outcome = switchTo(playlist, s)) {
+            // A switch whose settings would not hold is told of apart: the playlist itself loaded.
+            val outcome = try {
+                switchTo(playlist, s)
+            } catch (e: SettingNotSaved) {
+                null
+            }
+            when (outcome) {
                 is RefreshOutcome.Success -> {
                     // Said by the card that offers to watch it (SwitchedCard), rather than in a line.
                     val done = Switched(playlist.id, playlist.name, outcome.count)
@@ -1357,6 +1393,9 @@ class AppViewModel(
                     val message = describeProblem(outcome, isAccountLink(playlist.url, playlist.type)) +
                         (s.activePlaylist?.let { " Still using “${it.name}”." } ?: "")
                     _state.update { it.copy(isRefreshing = false, lastRefreshMessage = message) }
+                }
+                null -> _state.update {
+                    it.copy(isRefreshing = false, lastRefreshMessage = "“${playlist.name}” loaded, but could not be put in use on this TV. Try again.")
                 }
             }
         }
@@ -1372,10 +1411,16 @@ class AppViewModel(
         }
         when (outcome) {
             is RefreshOutcome.Success -> {
-                container.settingsRepository.setActivePlaylist(playlist.id)
+                // The channels are already on TV and keep playing; only this TV's record of which
+                // playlist is in use is at risk. If it will not hold, the Viewer is told to save
+                // again rather than the choice quietly vanishing on the next start.
+                val kept = saved("“${playlist.name}” as the playlist in use") {
+                    container.settingsRepository.setActivePlaylist(playlist.id)
+                }
                 container.playerController.playlistChanged()
-                log("Now using “${playlist.name}” (${channelsText(outcome.count)})")
+                if (kept) log("Now using “${playlist.name}” (${channelsText(outcome.count)})")
                 tuneActivePlaylist()
+                if (!kept) throw SettingNotSaved()
             }
             is RefreshOutcome.Failed -> log("Could not switch to “${playlist.name}”: ${outcome.reason}")
         }
@@ -1387,7 +1432,14 @@ class AppViewModel(
      * Another playlist is not FluxTV opening, so not its chosen channel either.
      */
     private suspend fun tuneActivePlaylist() {
-        val s = container.settingsRepository.settings.first()
+        // The switch has already put its channels on the repository; a settings read that will not
+        // come must not end the switch as a crash. The last channel known to the state is tuned.
+        val s = try {
+            container.settingsRepository.settings.first()
+        } catch (e: IOException) {
+            log("Could not read the settings for tuning: ${e.javaClass.simpleName}")
+            null
+        } ?: return
         val sorted = withContext(Dispatchers.Default) { container.channelRepository.channels.value.sortedBy { it.number } }
         tuneStartChannel(s, sorted, opening = false)
     }
@@ -1395,7 +1447,10 @@ class AppViewModel(
     fun renamePlaylist(id: String, name: String) {
         val clean = name.trim()
         if (clean.isEmpty()) return
-        viewModelScope.launch { container.settingsRepository.renamePlaylist(id, clean) }
+        viewModelScope.launch {
+            if (!saved("a new name") { container.settingsRepository.renamePlaylist(id, clean) })
+                _state.update { it.copy(lastRefreshMessage = "Could not save the new name just now. Try again.") }
+        }
     }
 
     /**
@@ -1415,26 +1470,39 @@ class AppViewModel(
         }
         _state.update { it.copy(isRefreshing = true, lastRefreshMessage = null) }
         viewModelScope.launch {
-            val inUse = id == s.activePlaylistId
-            val edited = playlist.copy(url = newLink, type = type)
-            // The same provider's list at a new link: its channels keep their numbers.
-            val outcome = withLoadProgress { onProgress ->
-                if (inUse) container.channelRepository.activate(edited, keepNumbers = true, userAgent = s.effectiveUserAgent, onProgress = onProgress)
-                else container.channelRepository.check(newLink, type, s.effectiveUserAgent, onProgress)
-            }
-            val message = when (outcome) {
-                is RefreshOutcome.Success -> {
-                    container.settingsRepository.setPlaylistLink(id, newLink, type, outcome.accountNote())
-                    if (inUse) container.playerController.playlistChanged()
-                    log("New link for “${playlist.name}” (${channelsText(outcome.count)})")
-                    if (isAccountLink(newLink, type)) "Sign-in saved: ${channelsText(outcome.count)}."
-                    else "Link saved: ${channelsText(outcome.count)}."
+            try {
+                val inUse = id == s.activePlaylistId
+                val edited = playlist.copy(url = newLink, type = type)
+                // The same provider's list at a new link: its channels keep their numbers.
+                val outcome = withLoadProgress { onProgress ->
+                    if (inUse) container.channelRepository.activate(edited, keepNumbers = true, userAgent = s.effectiveUserAgent, onProgress = onProgress)
+                    else container.channelRepository.check(newLink, type, s.effectiveUserAgent, onProgress)
                 }
-                is RefreshOutcome.Failed ->
-                    if (isAccountLink(newLink, type)) describeProblem(outcome, signIn = true) + " The sign-in was not changed."
-                    else describeProblem(outcome) + " The link was not changed."
+                val message = when (outcome) {
+                    is RefreshOutcome.Success -> {
+                        // The new channels are already in use if it was the one on TV; the save that
+                        // keeps them for the next start is told of if this TV would not take it.
+                        val kept = saved("the new link") {
+                            container.settingsRepository.setPlaylistLink(id, newLink, type, outcome.accountNote())
+                        }
+                        if (inUse) container.playerController.playlistChanged()
+                        log("New link for “${playlist.name}” (${channelsText(outcome.count)})")
+                        when {
+                            !kept && isAccountLink(newLink, type) -> "The new sign-in loaded, but could not be saved on this TV. Try again."
+                            !kept -> "The new link loaded, but could not be saved on this TV. Try again."
+                            isAccountLink(newLink, type) -> "Sign-in saved: ${channelsText(outcome.count)}."
+                            else -> "Link saved: ${channelsText(outcome.count)}."
+                        }
+                    }
+                    is RefreshOutcome.Failed ->
+                        if (isAccountLink(newLink, type)) describeProblem(outcome, signIn = true) + " The sign-in was not changed."
+                        else describeProblem(outcome) + " The link was not changed."
+                }
+                _state.update { it.copy(isRefreshing = false, lastRefreshMessage = message) }
+            } finally {
+                // However this ends, the line under the form cannot stay busy.
+                if (_state.value.isRefreshing) _state.update { it.copy(isRefreshing = false) }
             }
-            _state.update { it.copy(isRefreshing = false, lastRefreshMessage = message) }
         }
     }
 
@@ -1510,16 +1578,31 @@ class AppViewModel(
     /** Deletes a saved playlist; the one in use cannot be, until another is put in use. */
     fun deletePlaylist(id: String) {
         viewModelScope.launch {
-            val playlist = container.settingsRepository.settings.first().playlists.firstOrNull { it.id == id }
-            val name = playlist?.name
-            if (container.settingsRepository.deletePlaylist(id)) {
+            val name = try {
+                container.settingsRepository.settings.first().playlists.firstOrNull { it.id == id }?.name
+            } catch (e: IOException) {
+                log("Could not read the playlists: ${e.javaClass.simpleName}")
+                null
+            }
+            // The delete and the forgetting below are one act for the Viewer: if the storage would not
+            // take the delete, nothing after it happens either.
+            val deleted = try {
+                container.settingsRepository.deletePlaylist(id)
+            } catch (e: IOException) {
+                log("Could not delete “${name ?: "the playlist"}”: ${e.javaClass.simpleName}")
+                false
+            }
+            if (deleted) {
                 // What was watched of its films and series goes with it, and what was kept of them.
                 container.watchProgress.forgetPlaylist(id)
+                val playlist = name?.let { n -> _state.value.settings.playlists.firstOrNull { it.name == n && it.id == id } }
                 playlist?.url?.let(XtreamLogin::fromLink)?.let { login ->
                     withContext(Dispatchers.IO) { container.catalogueStore.forget(login) }
                 }
                 log("Deleted “$name”")
                 _state.update { it.copy(lastRefreshMessage = "Deleted “$name”.") }
+            } else {
+                _state.update { it.copy(lastRefreshMessage = "Could not delete “${name ?: "the playlist"}” just now. Try again.") }
             }
         }
     }
@@ -1615,6 +1698,35 @@ class AppViewModel(
     }
 
     /**
+     * A setting written to this TV's storage: false, logged, if the storage would not take it. The
+     * Viewer keeps what works and is told what did not, instead of the app going down.
+     */
+    private suspend fun saved(what: String, block: suspend () -> Unit): Boolean =
+        try {
+            block()
+            true
+        } catch (e: IOException) {
+            log("Could not save $what: ${e.javaClass.simpleName}")
+            false
+        }
+
+    /** A setting changed from Settings, which is told when the TV could not keep it. */
+    private fun save(what: String, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            if (!saved(what, block)) settingNotSaved("Could not save the setting just now. Try again.")
+        }
+    }
+
+    /** A save that failed, wherever a line is read: Settings and, over the picture, Easy Mode. */
+    private fun settingNotSaved(text: String) {
+        _state.update { it.copy(lastRefreshMessage = text) }
+        showTransient(text)
+    }
+
+    /** [PlaylistRepository.activate] had loaded the channels, but the settings would not take them. */
+    private class SettingNotSaved : Exception()
+
+    /**
      * Runs a playlist load that someone waits on, with its steps in [UiState.loadProgress] while it
      * runs: [block] passes the listener to the repository. Two such loads can be asked for at once (a
      * refresh, and a playlist added from the phone); they take turns, and the one that ends clears
@@ -1644,30 +1756,30 @@ class AppViewModel(
     }
 
     fun setFavoritesOnly(value: Boolean) {
-        viewModelScope.launch { container.settingsRepository.setFavoritesOnly(value) }
+        save("Favorites only") { container.settingsRepository.setFavoritesOnly(value) }
     }
 
     fun setMaxVideoHeight(height: Int) {
-        viewModelScope.launch { container.settingsRepository.setMaxVideoHeight(height) }
+        save("the picture quality") { container.settingsRepository.setMaxVideoHeight(height) }
     }
 
     fun setAdminPin(pin: String) {
-        viewModelScope.launch { container.settingsRepository.setAdminPin(pin.trim()) }
+        save("the PIN") { container.settingsRepository.setAdminPin(pin.trim()) }
     }
 
     fun setRefreshHours(hours: Int) {
         viewModelScope.launch {
-            container.settingsRepository.setRefreshHours(hours)
-            PlaylistRefreshWorker.schedule(getApplication(), hours)
+            if (saved("the refresh hours") { container.settingsRepository.setRefreshHours(hours) })
+                PlaylistRefreshWorker.schedule(getApplication(), hours)
         }
     }
 
     fun setFrameRateMatching(value: Boolean) {
-        viewModelScope.launch { container.settingsRepository.setFrameRateMatching(value) }
+        save("frame-rate matching") { container.settingsRepository.setFrameRateMatching(value) }
     }
 
     fun setStartOnBoot(value: Boolean) {
-        viewModelScope.launch { container.settingsRepository.setStartOnBoot(value) }
+        save("starting when the TV turns on") { container.settingsRepository.setStartOnBoot(value) }
     }
 
     /**
@@ -1688,61 +1800,64 @@ class AppViewModel(
             null
         }
         viewModelScope.launch {
-            if (first != null && playlistId != null) repo.chooseStartChannel(playlistId, first.stableId)
-            else repo.setOpenOnChosenChannel(on)
+            val kept = saved("where MotionTV opens") {
+                if (first != null && playlistId != null) repo.chooseStartChannel(playlistId, first.stableId)
+                else repo.setOpenOnChosenChannel(on)
+            }
+            if (!kept) settingNotSaved("Could not save the setting just now. Try again.")
         }
     }
 
     /** Preferences → When MotionTV opens, a channel chosen in its list: MotionTV opens on [channel]. */
     fun chooseStartChannel(channel: Channel) {
         val playlistId = container.channelRepository.playlistId ?: return
-        viewModelScope.launch { container.settingsRepository.chooseStartChannel(playlistId, channel.stableId) }
+        save("the chosen channel") { container.settingsRepository.chooseStartChannel(playlistId, channel.stableId) }
     }
 
     /** The player name sent to the provider; blank goes back to FluxTV's own. */
     fun setUserAgent(value: String) {
-        viewModelScope.launch { container.settingsRepository.setUserAgent(value) }
+        save("the player name") { container.settingsRepository.setUserAgent(value) }
     }
 
     fun setTextSize(percent: Int) {
-        viewModelScope.launch { container.settingsRepository.setTextSize(percent) }
+        save("the text size") { container.settingsRepository.setTextSize(percent) }
     }
 
     fun setEvenVolume(value: Boolean) {
-        viewModelScope.launch { container.settingsRepository.setEvenVolume(value) }
+        save("even volume") { container.settingsRepository.setEvenVolume(value) }
     }
 
     /** Phone or tablet only: the sound plays on when the screen goes off. */
     fun setPlayWithScreenOff(value: Boolean) {
-        viewModelScope.launch { container.settingsRepository.setPlayWithScreenOff(value) }
+        save("playing with the screen off") { container.settingsRepository.setPlayWithScreenOff(value) }
     }
 
     fun setProgrammeInList(value: Boolean) {
-        viewModelScope.launch { container.settingsRepository.setProgrammeInList(value) }
+        save("the programme list") { container.settingsRepository.setProgrammeInList(value) }
     }
 
     fun setTidyNames(value: Boolean) {
-        viewModelScope.launch { container.settingsRepository.setTidyNames(value) }
+        save("tidy names") { container.settingsRepository.setTidyNames(value) }
     }
 
     fun setViewerSwitching(value: Boolean) {
-        viewModelScope.launch { container.settingsRepository.setViewerSwitching(value) }
+        save("switching by the Viewer") { container.settingsRepository.setViewerSwitching(value) }
     }
 
     /** Movies and Series: the languages left out (see LanguageTags). */
     fun setHiddenLanguages(languages: Set<String>) {
         library.setHiddenLanguages(languages)
-        viewModelScope.launch { container.settingsRepository.setHiddenLanguages(languages) }
+        save("the hidden languages") { container.settingsRepository.setHiddenLanguages(languages) }
     }
 
     /** Movies and Series: the order of a category's posters (a GridOrder). */
     fun setGridOrder(order: GridOrder) {
-        viewModelScope.launch { container.settingsRepository.setGridOrder(order.name) }
+        save("the poster order") { container.settingsRepository.setGridOrder(order.name) }
     }
 
     /** A programme guide link for a saved playlist; blank goes back to the ones the playlist names. */
     fun setGuideUrl(id: String, url: String) {
-        viewModelScope.launch { container.settingsRepository.setGuideUrl(id, url) }
+        save("the guide link") { container.settingsRepository.setGuideUrl(id, url) }
     }
 
     // ---------- updates (Settings → Updates) ----------
@@ -1758,12 +1873,12 @@ class AppViewModel(
     fun installUpdateNow() = container.updateManager.installNow()
 
     fun setAutoUpdate(value: Boolean) {
-        viewModelScope.launch { container.settingsRepository.setAutoUpdate(value) }
+        save("update checking") { container.settingsRepository.setAutoUpdate(value) }
     }
 
     /** Blank goes back to the address FluxTV was built with. */
     fun setUpdateUrl(value: String) {
-        viewModelScope.launch { container.settingsRepository.setUpdateUrl(value) }
+        save("the update address") { container.settingsRepository.setUpdateUrl(value) }
     }
 
     fun refreshDiagnostics() = container.playerController.refreshDiagnostics()

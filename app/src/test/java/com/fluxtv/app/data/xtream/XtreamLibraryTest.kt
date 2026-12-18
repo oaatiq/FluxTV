@@ -231,6 +231,27 @@ class XtreamLibraryTest {
         assertEquals(emptyList<LibraryItem>(), ok(library.search(login(), LibraryKind.MOVIES, "  ")))
     }
 
+    @Test
+    fun aFilmListedTwiceIsShownOnce() {
+        // Panels repeat a film or series in every category it is in, and some send one row again.
+        answers["get_vod_streams"] = {
+            json("""[
+                {"num":1,"name":"One","stream_id":1},
+                {"num":2,"name":"Two","stream_id":2},
+                {"num":3,"name":"One","stream_id":1},
+                {"num":4,"name":"One again","stream_id":1}
+                ]""")
+        }
+        answers["get_series"] = { json("""[{"num":1,"name":"A Show","series_id":5},{"name":"A Show","series_id":5}]""") }
+        assertEquals(listOf("One", "Two"), ok(library.items(login(), LibraryKind.MOVIES, "10")).map { it.name })
+        assertEquals(listOf("A Show"), ok(library.items(login(), LibraryKind.SERIES, "20")).map { it.name })
+        // The search's limit counts distinct ones, not repeats.
+        answers["get_vod_streams"] = {
+            json("""[{"num":1,"name":"Amelie","stream_id":1},{"num":2,"name":"Amelie","stream_id":1}]""")
+        }
+        assertEquals(listOf("Amelie"), ok(library.search(login(), LibraryKind.MOVIES, "amelie")).map { it.name })
+    }
+
     // ---- details ----
 
     @Test
@@ -330,6 +351,28 @@ class XtreamLibraryTest {
 
         answers["get_series_info"] = { json("[]") }
         assertEquals(LibraryProblem.NOT_FOUND, problem(library.seriesDetails(login(), "9")))
+    }
+
+    @Test
+    fun anEpisodeSentTwicePlaysOnce() {
+        // A panel that repeats an episode across its season lists, and again in a flat list, must
+        // not give a page two rows or one lazy-layout key twice.
+        answers["get_series_info"] = {
+            json("""{"info":{"name":"Repeated"},"episodes":{
+                "1":[{"id":"11","episode_num":1,"season":1,"title":"Pilot"},{"id":"11","episode_num":1,"season":1,"title":"Pilot"}],
+                "2":[{"id":"21","episode_num":1,"season":2,"title":"S2E1"},{"id":"21","episode_num":1,"season":2,"title":"S2E1"}]}}""")
+        }
+        val series = ok(library.seriesDetails(login(), "12"))
+        assertEquals(listOf("Pilot"), series.seasons[0].episodes.map { it.title })
+        assertEquals(listOf("S2E1"), series.seasons[1].episodes.map { it.title })
+
+        answers["get_series_info"] = {
+            json("""{"info":{"name":"Repeated flat"},"episodes":[
+                {"id":"31","episode_num":1,"season":1,"title":"Flat one"},
+                {"id":"31","episode_num":1,"season":1,"title":"Flat one"}]}""")
+        }
+        val flat = ok(library.seriesDetails(login(), "13"))
+        assertEquals(listOf("Flat one"), flat.seasons.single().episodes.map { it.title })
     }
 
     // ---- addresses ----

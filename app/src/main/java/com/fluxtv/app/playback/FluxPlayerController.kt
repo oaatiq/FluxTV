@@ -448,9 +448,17 @@ class FluxPlayerController(
         val previous = currentChannel ?: return
         if (previous.stableId != channel.stableId) return
         currentChannel = channel
-        if (channel.url != previous.url && slowRetryJob?.isActive == true) {
-            logEvent("recovery", "The reloaded playlist has a new address for ${channel.name}: trying it now")
-            scheduleHealRound(delayMs = 0)
+        if (channel.url != previous.url) {
+            // A new address is a new question about its format: what was tried for the old one
+            // (one try as HLS, one as it is) does not carry over to this source. This mirrors what
+            // playChannel derives for a tune.
+            loadAsHls = firstTryAsHls(channel.url)
+            hlsTried = loadAsHls
+            plainTried = !loadAsHls
+            if (slowRetryJob?.isActive == true) {
+                logEvent("recovery", "The reloaded playlist has a new address for ${channel.name}: trying it now")
+                scheduleHealRound(delayMs = 0)
+            }
         }
     }
 
@@ -999,6 +1007,8 @@ class FluxPlayerController(
     private fun tryAsHls(): Boolean {
         val channel = currentChannel ?: return false
         if (hlsTried || loadAsHls) return false
+        // Answer the load that failed, not one a refresh prepared meanwhile (as tryAsPlain checks).
+        if (loadedAddress != streamAddress(channel.url)) return false
         // An address that does say what it is (.m3u8, .mpd) was opened as that already.
         if (Util.inferContentType(Uri.parse(streamAddress(channel.url))) != C.CONTENT_TYPE_OTHER) return false
         hlsTried = true
@@ -1009,7 +1019,7 @@ class FluxPlayerController(
     }
 
     /**
-     * Whether a channel's first try opens it as HLS: one that played that way before, since FluxTV
+     * Whether [url]'s first try opens it as HLS: one that played that way before, since FluxTV
      * started or at an earlier start ([streamTypes]), and else as its address looks
      * ([looksLikeHlsList]). A wrong first try costs a failed one, a second or more, before the other
      * way is tried ([tryAsHls], [tryAsPlain]).
@@ -1032,10 +1042,20 @@ class FluxPlayerController(
      * Opened as HLS on its first try, and the answer is not an HLS playlist: the address is opened as
      * it is, straight away and without a message, and from the start next time. One that has played
      * as HLS before stays HLS, and its retries go on that way.
+     *
+     * The refusal is only honored when it answers the load actually prepared ([loadedAddress]): a
+     * learned "HLS" hint can be stale, and a refresh can have replaced the channel's address while
+     * the old load was still reporting. Either way, this load's hint is not this refusal's business.
      */
     private fun tryAsPlain(): Boolean {
         val channel = currentChannel ?: return false
-        if (!loadAsHls || channel.url in knownHls) return false
+        if (!loadAsHls) return false
+        if (loadedAddress != streamAddress(channel.url)) return false
+        if (channel.url in knownHls) {
+            // The hint this start trusted was wrong: forget it and let the address be tried as it is.
+            knownHls.remove(channel.url)
+            knownPlain.add(channel.url)
+        }
         loadAsHls = false
         knownPlain.add(channel.url)
         if (plainTried) return false  // opened as it is already, this start: the error stands
@@ -1613,6 +1633,11 @@ class FluxPlayerController(
      */
     private fun pictureReachedScreen() {
         noPictureViewRebuiltFor = null
+        // A frame of this load really showed: the no-picture episode is over. The next one — after an
+        // automatic reprepare, say — is a new episode, and gets its own fresh verdict (one rebuilt
+        // view, then said on screen), not this episode's silence. When no frame ever arrives this is
+        // never called, and the episode stays bounded as it is.
+        noPictureReported = false
         if (_status.value.pictureProblem == PlaybackProblem.SOUND_ONLY &&
             bundle?.player?.currentTracks?.isTypeSupported(C.TRACK_TYPE_VIDEO, /* allowExceedsCapabilities = */ true) == true
         ) setPictureProblem(null)
@@ -1889,12 +1914,17 @@ class FluxPlayerController(
                         if (SystemClock.elapsedRealtime() - stallStartedMs >= NOTICEABLE_STALL_MS) noteStall()
                         stallStartedMs = 0L
                     }
+                    // What learned this is the load the player prepared, not whichever channel is
+                    // current now: a refresh can have replaced the channel before the old load
+                    // reported. Only a load of the channel now current teaches its format.
                     currentChannel?.let {
-                        if (loadAsHls) {
-                            knownHls.add(it.url)
-                            knownPlain.remove(it.url)
+                        if (loadedAddress == streamAddress(it.url)) {
+                            if (loadAsHls) {
+                                knownHls.add(it.url)
+                                knownPlain.remove(it.url)
+                            }
+                            streamTypes.played(it.url, hls = loadAsHls, asAddressLooks = looksLikeHlsList(it.url))
                         }
-                        streamTypes.played(it.url, hls = loadAsHls, asAddressLooks = looksLikeHlsList(it.url))
                     }
                     if (healRound > 0) {
                         val tries = if (healRound == 1) "1 background try" else "$healRound background tries"

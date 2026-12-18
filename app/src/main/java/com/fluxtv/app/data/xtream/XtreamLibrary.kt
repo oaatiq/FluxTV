@@ -187,7 +187,7 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         return stream(listClient, url, userAgent, kind, calls) { item, num, _ ->
             found.add(Numbered(num, item))
             true
-        }.map { found.sortedBy { it.num }.map { it.item } }
+        }.map { found.sortedBy { it.num }.map { it.item }.distinctBy { it.id } }
     }
 
     /**
@@ -219,8 +219,11 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
         val wanted = searchKey(query)
         if (wanted.isEmpty()) return LibraryResult.Ok(emptyList())
         val found = ArrayList<LibraryItem>()
+        val seen = HashSet<String>()
         return stream(listClient, login.api(listAction(kind)), userAgent, kind, calls) { item, _, _ ->
-            if (matches(item, wanted)) found.add(item)
+            // Panels list a film or series once per category it is in; a match is taken once, so the
+            // limit counts distinct ones.
+            if (matches(item, wanted) && seen.add(item.id)) found.add(item)
             found.size < limit
         }.map { found }
     }
@@ -508,10 +511,13 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
          */
         fun episodesOf(element: JsonElement?): List<Episode> {
             val out = ArrayList<Episode>()
+            // Panels give the same episode again across season lists and flat repeats; the first
+            // copy is kept, so a row plays the episode it stands for rather than a second one.
+            val seen = HashSet<String>()
             fun addFrom(list: JsonElement, seasonKey: Int?) {
                 for (e in list.items()) {
                     when (e) {
-                        is JsonObject -> episodeOf(e, seasonKey)?.let { out.add(it) }
+                        is JsonObject -> episodeOf(e, seasonKey)?.let { if (seen.add(it.id)) out.add(it) }
                         is JsonArray -> addFrom(e, null)
                         else -> Unit
                     }
@@ -559,7 +565,7 @@ class XtreamLibrary(private val baseClient: () -> OkHttpClient) {
                 obj["name"].text()?.let { names[number] = it }
             }
             return episodes.groupBy { it.season }.toSortedMap().map { (number, list) ->
-                Season(number, names[number] ?: "Season $number", list.sortedBy { it.number })
+                Season(number, names[number] ?: "Season $number", list.distinctBy { it.id }.sortedBy { it.number })
             }
         }
     }

@@ -143,7 +143,9 @@ class CatalogueIndex private constructor(
     fun category(categoryId: String, stop: () -> Boolean = { false }): List<LibraryItem>? {
         val table = categories ?: return readThrough(categoryId, stop)
         val positions = table[categoryId] ?: return emptyList()
-        return records(positions)?.sortedBy { it.num }?.map { it.item }
+        // A panel's list can name one film or series twice; the category shows it once.
+        val seen = HashSet<String>()
+        return records(positions)?.sortedBy { it.num }?.map { it.item }?.filter { seen.add(it.id) }
     }
 
     /** [category] in a version 1 file, which does not say what each category holds: every one is read. */
@@ -157,7 +159,8 @@ class CatalogueIndex private constructor(
                 if (record.item.categoryId == categoryId || record.isAlsoIn(categoryId)) found.add(record)
             }
         }
-        found.sortedBy { it.num }.map { it.item }
+        val seen = HashSet<String>()
+        found.sortedBy { it.num }.map { it.item }.filter { seen.add(it.id) }
     } catch (_: IOException) {
         null
     }

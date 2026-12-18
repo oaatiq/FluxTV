@@ -169,6 +169,51 @@ fun VodPlayer(
         model.recordProgress(playable, position, if (duration == C.TIME_UNSET) 0 else duration)
     }
 
+    // Set to [watchStall] just below. The recovery jobs ask for a fresh look at the stall after their
+    // prepare(), which can have begun one that no later change of state would answer; the look needs
+    // [reconnectStall], which needs the jobs, so it is reached through here.
+    var recheckStall: () -> Unit = {}
+    // Set once [reconnectStall] is declared: the stall's own look reaches it through here, for it in
+    // turn needs the recovery jobs above it.
+    var doReconnectStall: (String, Boolean) -> Unit = { _, _ -> }
+
+    // A film stopped to load, on screen and with nothing else said: after a moment the screen says why
+    // ([stalled]), and one that fills up no further is reconnected. Looked at again at every change of
+    // the player's state — and asked again after a recovery's prepare() ([recheckStall]) — the look
+    // ends with the stall.
+    fun watchStall() {
+        val stalling = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady &&
+            error == null && recovery.retry?.isActive != true
+        if (!stalling) {
+            recovery.stall?.cancel()
+            recovery.stall = null
+            stalled = false
+            return
+        }
+        if (recovery.stall?.isActive == true) return
+        recovery.stall = scope.launch {
+            var buffered = player.totalBufferedDuration
+            var stuckMs = 0L
+            var windowMs = VodRecovery.STALL_NOTICE_MS
+            while (true) {
+                delay(windowMs)
+                if (!stalled) {
+                    stalled = true
+                    request.queue.getOrNull(player.currentMediaItemIndex)
+                        ?.let { model.logPlaybackEvent(it, "stopped to load for ${windowMs / 1000} s: said on screen") }
+                }
+                val now = player.totalBufferedDuration
+                stuckMs = VodRecovery.stuckAfter(stuckMs, now - buffered, windowMs)
+                buffered = now
+                if (stuckMs >= VodRecovery.STALL_RECONNECT_MS) {
+                    doReconnectStall("stopped to load for ${stuckMs / 1000} s without filling up", true)
+                    return@launch
+                }
+                windowMs = VodRecovery.STALL_CHECK_MS
+            }
+        }
+    }
+
     // Starts again where it stopped, once the pause is over or the network is back, and FluxTV is on
     // screen: a try while it is not would open a connection to the provider for nobody.
     fun recoverLater(playable: Playable, reason: String) {
@@ -193,6 +238,10 @@ fun VodPlayer(
             // Where it stopped, in the episode it stopped in.
             resumeAt?.let { (i, at) -> player.seekTo(i, at) }
             player.prepare()
+            // What prepare() told before this job ended: it can have started to buffer at once, and
+            // with no further change of state after it no listener says so (watchStall's look at the
+            // stall would then never start).
+            recheckStall()
         }
     }
 
@@ -217,6 +266,9 @@ fun VodPlayer(
             }
             resumeAt?.let { (i, at) -> player.seekTo(i, at) }
             player.prepare()
+            // What prepare() told before this job ended, as recoverLater above: a stall that began
+            // with it is watched for, with no further change of state needed.
+            recheckStall()
         }
     }
 
@@ -244,41 +296,10 @@ fun VodPlayer(
         }
     }
 
-    // A film stopped to load, on screen and with nothing else said: after a moment the screen says why
-    // ([stalled]), and one that fills up no further is reconnected. Looked at again at every change of
-    // the player's state; the look ends with the stall.
-    fun watchStall() {
-        val stalling = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady &&
-            error == null && recovery.retry?.isActive != true
-        if (!stalling) {
-            recovery.stall?.cancel()
-            recovery.stall = null
-            stalled = false
-            return
-        }
-        if (recovery.stall?.isActive == true) return
-        recovery.stall = scope.launch {
-            var buffered = player.totalBufferedDuration
-            var stuckMs = 0L
-            var windowMs = VodRecovery.STALL_NOTICE_MS
-            while (true) {
-                delay(windowMs)
-                if (!stalled) {
-                    stalled = true
-                    request.queue.getOrNull(player.currentMediaItemIndex)
-                        ?.let { model.logPlaybackEvent(it, "stopped to load for ${windowMs / 1000} s: said on screen") }
-                }
-                val now = player.totalBufferedDuration
-                stuckMs = VodRecovery.stuckAfter(stuckMs, now - buffered, windowMs)
-                buffered = now
-                if (stuckMs >= VodRecovery.STALL_RECONNECT_MS) {
-                    reconnectStall("stopped to load for ${stuckMs / 1000} s without filling up", usesATry = true)
-                    return@launch
-                }
-                windowMs = VodRecovery.STALL_CHECK_MS
-            }
-        }
-    }
+    // Set here to [watchStall]: the recovery jobs ask for a fresh look at the stall after their
+    // prepare(), and this is the first place it can be set after the look's whole path exists.
+    recheckStall = { watchStall() }
+    doReconnectStall = { reason, usesATry -> reconnectStall(reason, usesATry) }
 
     DisposableEffect(player) {
         // Films found to be HLS behind an address that does not say so, opened that way from then on.
@@ -461,6 +482,10 @@ fun VodPlayer(
         // What prepare() told before the listener was there.
         screenPlayerState = player.playbackState
         screenPlayWhenReady = player.playWhenReady
+        // prepare() can have started to buffer at once, before any listener could see the change of
+        // state: ask the stall watch whether one is already under way (the buffered bytes may keep
+        // coming without the film getting further, and no other event ever starts this).
+        watchStall()
         onDispose {
             recovery.cancel()
             save()
