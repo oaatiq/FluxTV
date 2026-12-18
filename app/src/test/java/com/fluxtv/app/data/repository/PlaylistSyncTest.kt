@@ -212,6 +212,75 @@ class PlaylistSyncTest {
     }
 
     @Test
+    fun aMovedVersionKeepsThePlainIdItHadWhenTheOtherIsListedFirst() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val hd = repo.named("Music HD")!!
+        val sd = repo.named("Music SD")!!
+        // Both move to another server, and the provider lists SD first: neither version sits at its
+        // old address, so neither keeps the identity an exact match would give.
+        serve(
+            base.filter { !it.name.startsWith("Music") } +
+                E("Music SD", "http://q.example/live/u/p/5.ts", tvgId = "music.fr", group = "Music") +
+                E("Music HD", "http://q.example/live/u/p/4.ts", tvgId = "music.fr", group = "Music")
+        )
+        repo.update()
+        assertEquals(hd.stableId, repo.named("Music HD")!!.stableId)
+        assertEquals("id:music.fr", hd.stableId)
+        assertEquals(sd.stableId, repo.named("Music SD")!!.stableId)
+        assertEquals(hd.number, repo.named("Music HD")!!.number)
+        assertEquals(sd.number, repo.named("Music SD")!!.number)
+    }
+
+    @Test
+    fun aMovedVersionRenamedWithTheMoveKeepsItsPlainIdWhenListedSecond() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val hd = repo.named("Music HD")!!
+        val sd = repo.named("Music SD")!!
+        // The same move, with HD renamed at the same time: the names now match the other way round.
+        serve(
+            base.filter { !it.name.startsWith("Music") } +
+                E("Music SD", "http://q.example/live/u/p/5.ts", tvgId = "music.fr", group = "Music") +
+                E("Music HD+", "http://q.example/live/u/p/4.ts", tvgId = "music.fr", group = "Music")
+        )
+        repo.update()
+        assertEquals(hd.stableId, repo.named("Music HD+")!!.stableId)
+        assertEquals(sd.stableId, repo.named("Music SD")!!.stableId)
+    }
+
+    @Test
+    fun aPlainIdNotToBeReclaimedStillGoesToTheFirstVersion() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        val sd = repo.named("Music SD")!!
+        // HD left out: SD is the only version left, and the plain id stays where it was.
+        serve(base.filter { !it.name.startsWith("Music") } + E("Music SD", "http://q.example/live/u/p/5.ts", tvgId = "music.fr", group = "Music"))
+        repo.update()
+        assertEquals(sd.stableId, repo.named("Music SD")!!.stableId)
+        // HD is back at its old address with the list reordered, and takes the plain id back; SD
+        // keeps the identity it first had.
+        serve(base.filter { !it.name.startsWith("Music") } + E("Music SD", "http://p.example/live/u/p/5.ts", tvgId = "music.fr", group = "Music") + base.filter { it.name == "Music HD" })
+        repo.update()
+        assertEquals("id:music.fr", repo.named("Music HD")!!.stableId)
+        assertEquals(sd.stableId, repo.named("Music SD")!!.stableId)
+    }
+
+    @Test
+    fun anUnmovedPairIsNotDisturbedByTheReclaim() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        // Reordered only: each version is recognised where it sits, and neither id changes.
+        serve(base.filter { !it.name.startsWith("Music") } + base.filter { it.name == "Music SD" } + base.filter { it.name == "Music HD" })
+        repo.update()
+        assertEquals("id:music.fr", repo.named("Music HD")!!.stableId)
+    }
+
+    @Test
     fun anUnchangedListKeepsEveryIdentityItWasFirstGiven() {
         // Names with commas, and versions of one tvg-id: the identities a first load gives are those
         // every earlier version gave, which favorites are stored under.

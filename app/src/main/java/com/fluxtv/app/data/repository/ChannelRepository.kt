@@ -453,8 +453,9 @@ class ChannelRepository(
      * version in the list, so a provider that listed SD before HD, or left HD out for a while, gave
      * HD's favorite and number to SD. A version new to the list (or whose name or address changed)
      * takes a plain id nobody kept: none came before ([oldPrimaries] has none for it), the first of them
-     * at once, as always; otherwise only once the list is read, if the version that had it is not in
-     * it, by [waiting], which holds the first such version of each tvg-id, or [CLAIMED].
+     * at once, as always; otherwise only once the list is read, by [waiting], which holds the first such
+     * version of each tvg-id, or [CLAIMED] — with [movedVersion] first given back to the version that
+     * is the one which had it, moved to another address.
      */
     private fun stableId(
         e: M3uEntry,
@@ -510,13 +511,39 @@ class ChannelRepository(
             ids[i] = id
             kept++
         }
-        // The plain ids that the version which had them did not come back for.
-        for ((tvgId, i) in waiting) {
-            if (i != CLAIMED && taken.add("id:$tvgId")) ids[i] = "id:$tvgId"
-        }
         var found = 0
         for (id in ids) if (id != null && id in oldByStable) found++
-        if (found < old.size && found < kept) found += recognizeMoved(old, parsed, ids, oldByStable, taken)
+        if (found < old.size && found < kept) recognizeMoved(old, parsed, ids, oldByStable, taken)
+        // The plain ids that the version which had them did not come back for. The move matching
+        // above has already given the versions it recognised back their identities, the one which
+        // had the plain id among them, so that an SD listed before a moved HD cannot take the HD's
+        // identity while it is matched. What is left of the versions new to the list: the one that
+        // is the version which had the plain id, moved in a way the matching missed, takes it back
+        // (movedVersion), and otherwise the first of them does, as before.
+        val fresh = HashMap<String, MutableList<Int>>()
+        for (j in parsed.indices) {
+            val id = ids[j] ?: continue
+            if (id in oldByStable) continue
+            val tvgId = parsed[j].tvgId ?: continue
+            if (id.startsWith("id:$tvgId|")) fresh.getOrPut(tvgId) { ArrayList() }.add(j)
+        }
+        for ((tvgId, i) in waiting) {
+            if (i == CLAIMED) continue
+            val primary = "id:$tvgId"
+            if (!taken.add(primary)) continue
+            val hadIt = oldPrimaries[tvgId] ?: continue
+            val versions = fresh[tvgId] ?: continue
+            val moved = movedVersion(parsed, versions, hadIt)
+            if (moved >= 0) {
+                ids[moved] = primary
+                continue
+            }
+            val current = ids[i] ?: continue
+            if (current in oldByStable) continue // the move matching found it: it keeps that identity
+            ids[i] = primary
+        }
+        found = 0
+        for (id in ids) if (id != null && id in oldByStable) found++
         val renumber = renumberIfMostlyNew && 2 * found < old.size && 2 * found < kept
         var maxNumber = if (renumber) 0 else old.maxOfOrNull { it.number } ?: 0
         val result = ArrayList<Channel>(kept)
@@ -565,7 +592,7 @@ class ChannelRepository(
         parsed: List<M3uEntry>,
         ids: Array<String?>,
         oldByStable: Map<String, Channel>,
-        taken: Set<String>
+        taken: MutableSet<String>
     ): Int {
         val left = old.filter { it.stableId !in taken }
         if (left.isEmpty()) return 0
@@ -611,7 +638,7 @@ class ChannelRepository(
                 val i = unknown[k]
                 val e = parsed[i]
                 val c = if (byAddress) take(e) { sameApartFromServer(it.url, e.url) } else take(e) { it.group == e.group }
-                if (c == null) unknown[still++] = i else { ids[i] = c.stableId; matched++ }
+                        if (c == null) unknown[still++] = i else { ids[i] = c.stableId; taken.add(c.stableId); matched++ }
             }
             count = still
         }
@@ -633,9 +660,36 @@ class ChannelRepository(
             if (j == SHARED) continue
             ids[i] = left[j].stableId
             used[j] = true
+            taken.add(left[j].stableId)
             matched++
         }
         return matched
+    }
+
+    /**
+     * Which of [fresh], the entries of one tvg-id whose identities are new to the list, is the
+     * former primary channel [hadIt] moved to an address it does not sit at any more: the one of
+     * the same name at an address like its old one apart from the server; failing that, of the
+     * same name (renamed "Sport" to "Sport HD" with the move); failing that, at the address
+     * [hadIt] moved to, when only one of [fresh] has it. -1 for none of them.
+     */
+    private fun movedVersion(parsed: List<M3uEntry>, fresh: List<Int>, hadIt: Channel): Int {
+        var byName = -1
+        var atAddress = -1
+        var addressUsed = false
+        for (i in fresh) {
+            val e = parsed[i]
+            if (sameApartFromServer(hadIt.url, e.url)) {
+                if (e.name == hadIt.name) return i
+                if (!addressUsed) {
+                    atAddress = i
+                    addressUsed = true
+                }
+            } else if (byName < 0 && e.name == hadIt.name) {
+                byName = i
+            }
+        }
+        return if (byName >= 0) byName else atAddress
     }
 
     /** Whether [a] and [b] are the same address but for the server ("http://host:port"). */
