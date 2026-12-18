@@ -34,6 +34,8 @@ import com.fluxtv.app.data.xtream.LibraryKind
 import com.fluxtv.app.data.xtream.SignIn
 import com.fluxtv.app.data.xtream.XtreamClient
 import com.fluxtv.app.data.xtream.XtreamLogin
+import com.fluxtv.app.playback.BootSteps
+import com.fluxtv.app.playback.BootTimeline
 import com.fluxtv.app.playback.FluxPlayerController
 import com.fluxtv.app.playback.NetworkStatus
 import com.fluxtv.app.playback.PlaybackPhase
@@ -292,7 +294,33 @@ data class UiState(
      */
     fun channelNumbered(number: Int): Channel? =
         lineup.firstOrNull { it.number == number } ?: channels.firstOrNull { it.number == number }
+
+    /**
+     * Whether the digits typed so far can only mean one channel, so number entry need not wait for
+     * more: a channel has that number and no longer number starts with them (with 1, 10 and 25, "25"
+     * is decided, "1" is not). Checked against every channel, as [channelNumbered] reaches any of
+     * them. A leading 0 always waits, and so does a number no channel has.
+     */
+    fun numberEntryDecided(entry: String): Boolean {
+        if (entry.isEmpty() || entry[0] == '0') return false
+        val typed = entry.toIntOrNull() ?: return false
+        var exists = false
+        for (channel in channels) {
+            var n = channel.number
+            if (n == typed) {
+                exists = true
+                continue
+            }
+            if (entry.length >= NUMBER_ENTRY_DIGITS) continue
+            while (n > typed) n /= 10
+            if (n == typed && channel.number > typed) return false
+        }
+        return exists
+    }
 }
+
+/** The most digits number entry takes; a fourth one ends it. */
+const val NUMBER_ENTRY_DIGITS = 4
 
 /**
  * Single source of UI truth and the Easy Mode state machine (§25).
@@ -526,6 +554,7 @@ class AppViewModel(
             // The next look for updates, once the first channel has had its time.
             container.updateManager.onAppStarted()
             val s = container.settingsRepository.settings.first()
+            BootSteps.mark(BootTimeline.Phase.SETTINGS)
             _state.update {
                 it.copy(
                     settings = s,
@@ -535,6 +564,7 @@ class AppViewModel(
                 )
             }
             withContext(Dispatchers.IO) { container.channelRepository.loadFromCache(s.activePlaylistId) }
+            BootSteps.mark(BootTimeline.Phase.CACHE_READ)
             // The saved guide is read alongside: the banner of the first channel can do without it.
             launch { container.guideRepository.loadFromCache(s.activePlaylistId) }
             keepGuideCurrent()
@@ -567,6 +597,7 @@ class AppViewModel(
             }
 
             val sorted = withContext(Dispatchers.Default) { container.channelRepository.channels.value.sortedBy { it.number } }
+            BootSteps.mark(BootTimeline.Phase.SORTED)
 
             // Settings may have been opened during a long first load; it is left open.
             _state.update { if (it.mode == AppMode.STARTING) it.copy(mode = AppMode.EASY) else it }
@@ -594,6 +625,7 @@ class AppViewModel(
         val lineup = lineupOf(sorted, s.favorites, s.favoritesOnly)
         val chosen = if (opening) chosenStartChannelId(s) else null
         val target = startChannelOf(lineup, s.lastChannelStableId, chosen) ?: return
+        if (opening) BootSteps.mark(BootTimeline.Phase.START_CHANNEL)
         if (resumed && _state.value.mode == AppMode.EASY) tuneTo(target) else tuneWhenBack(target)
     }
 
@@ -1100,9 +1132,14 @@ class AppViewModel(
     fun onDigit(digit: Int) {
         val current = _state.value
         val base = if (current.overlay == EasyOverlay.NUMBER_ENTRY) current.numberEntry else ""
-        val entry = (base + digit.toString()).take(4)
+        val entry = (base + digit.toString()).take(NUMBER_ENTRY_DIGITS)
         _state.update { it.copy(overlay = EasyOverlay.NUMBER_ENTRY, numberEntry = entry, showInfoBanner = false) }
         numberJob?.cancel()
+        // No longer number starts with these digits: tune now rather than wait for ones that cannot come.
+        if (_state.value.numberEntryDecided(entry)) {
+            confirmNumberEntry()
+            return
+        }
         numberJob = viewModelScope.launch {
             delay(2500)
             confirmNumberEntry()
@@ -2118,6 +2155,7 @@ class AppViewModel(
 
     /** The video surface has been (re)created, so the player has somewhere to put the picture. */
     fun onVideoSurfaceReady() {
+        BootSteps.mark(BootTimeline.Phase.SURFACE)
         videoSurfaceReady = true
         surfaceWatchJob?.cancel()
         retuneIfReturning()

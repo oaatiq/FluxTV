@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -160,6 +161,10 @@ class FluxPlayerController(
 
     /** Each start, step by step, for Diagnostics: MotionTV's ([BuildConfig.START_STEPS]). */
     private val startTimeline: StartTimeline? = if (BuildConfig.START_STEPS) StartTimeline() else null
+
+    /** For the start steps: the player was built since the last tune, and why the next load is made. */
+    private var playerIsNew = false
+    private var nextLoadReason: String? = null
 
     private var retryJob: Job? = null
     private var bufferingWatchdog: Job? = null
@@ -413,7 +418,13 @@ class FluxPlayerController(
         prepareStartMs = SystemClock.elapsedRealtime()
         // A channel left before its picture showed is not counted: only the waits seen to their end.
         if (BuildConfig.PICTURE_TIMING) pictureAskedAtMs = prepareStartMs
-        startTimeline?.tune(prepareStartMs)
+        startTimeline?.tune(prepareStartMs, newPlayer = playerIsNew)
+        // A first channel that played but is left before its picture came is told without it, so
+        // that the next channel's picture is not taken for its.
+        if (BootSteps.timeline?.told == false) tellBootSteps(needPicture = false)
+        BootSteps.markAt(BootTimeline.Phase.TUNE, prepareStartMs)
+        playerIsNew = false
+        nextLoadReason = null
 
         // Reported before the player is handed the channel, so that a channel it cannot open at all
         // ends on the failure that load() reports rather than on "preparing".
@@ -768,6 +779,7 @@ class FluxPlayerController(
                 .build()
         }
         bundle = created
+        playerIsNew = true
         _activePlayer.value = created.player
     }
 
@@ -914,6 +926,7 @@ class FluxPlayerController(
         soundFaults.restarted()
         prepareStartMs = SystemClock.elapsedRealtime()
         if (reason != null) logEvent("recovery", "Recovery attempt ${recovery.attempt} for ${channel.name}: $reason")
+        nextLoadReason = reason
         if (load(p, channel)) {
             startBufferingWatchdog(START_TIMEOUT_MS)
             startNoDataWatch()
@@ -943,7 +956,8 @@ class FluxPlayerController(
         framesAtLoad = countersAtLoad?.run { ensureUpdated(); renderedOutputBufferCount } ?: 0
         channelStarted = false
         rememberedPlaylists.newLoad()
-        if (thisLoad != null) startTimeline?.begin(thisLoad, loadedAtMs)
+        if (thisLoad != null) startTimeline?.begin(thisLoad, loadedAtMs, nextLoadReason, loadAsHls)
+        nextLoadReason = null
         p.setMediaItem(
             MediaItem.Builder()
                 .setUri(request.address)
@@ -952,6 +966,8 @@ class FluxPlayerController(
                 .build()
         )
         p.prepare()
+        startTimeline?.prepared(SystemClock.elapsedRealtime())
+        BootSteps.mark(BootTimeline.Phase.HANDED_OVER)
         // The load this one replaces lets go of the provider now, not when a silent read times out
         // (PlayerFactory.ChannelCalls).
         if (thisLoad != null) calls?.closeOlder(thisLoad)
@@ -1771,7 +1787,26 @@ class FluxPlayerController(
         val video = bundle?.player?.currentTracks?.isTypeSelected(C.TRACK_TYPE_VIDEO) == true
         if (steps.pictureMs == null && video) return
         timeline.markTold()
-        logEvent("startup", steps.historyLine())
+        val line = steps.historyLine()
+        logEvent("startup", line)
+        // For a TV on adb: `adb logcat -s FluxTV:I | findstr startsteps`. The line has no address in it.
+        Log.i("FluxTV", "[startsteps] $line")
+    }
+
+    /**
+     * The app's own cold start, phase by phase ([BootSteps]), once its first channel plays and its
+     * picture is in (at once for a channel with no picture, or when [needPicture] is false: the
+     * channel is being left before its picture came). Once per process; the player is only looked at
+     * while the start is still to be told, so builds without start steps do nothing here.
+     */
+    private fun tellBootSteps(needPicture: Boolean? = null) {
+        val timeline = BootSteps.timeline ?: return
+        if (timeline.told) return
+        val line = timeline.takeLine(
+            needPicture ?: (bundle?.player?.currentTracks?.isTypeSelected(C.TRACK_TYPE_VIDEO) == true)
+        ) ?: return
+        logEvent("startup", line)
+        Log.i("FluxTV", "[startsteps] $line")
     }
 
     /** Whether the current load's master playlist was answered from memory ([rememberedPlaylists]). */
@@ -1942,6 +1977,8 @@ class FluxPlayerController(
                         logEvent("startup", "Ready in $startup ms" + fromMemoryNote())
                         startTimeline?.playing(SystemClock.elapsedRealtime())
                         tellStartSteps()
+                        BootSteps.mark(BootTimeline.Phase.PLAYING)
+                        tellBootSteps()
                     }
                     if (BootTrace.awaitingFirstPlay) {
                         BootTrace.awaitingFirstPlay = false
@@ -1972,6 +2009,8 @@ class FluxPlayerController(
                 it.picture(SystemClock.elapsedRealtime())
                 tellStartSteps()
             }
+            BootSteps.mark(BootTimeline.Phase.PICTURE)
+            tellBootSteps()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -2036,6 +2075,7 @@ class FluxPlayerController(
 
         override fun onTracksChanged(tracks: Tracks) {
             if (tracks.isEmpty) return
+            startTimeline?.tracks(SystemClock.elapsedRealtime())
             val video = tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, /* allowExceedsCapabilities = */ true)
             val audio = tracks.isTypeSupported(C.TRACK_TYPE_AUDIO, /* allowExceedsCapabilities = */ true)
             if (!video && !audio) {
@@ -2180,6 +2220,7 @@ class FluxPlayerController(
                     hardwareDecoding = !isSoftwareDecoderName(kept.decoderName),
                     videoDecoderKept = true
                 )
+                startTimeline?.decoderKept(kept.decoderName, !isSoftwareDecoderName(kept.decoderName), SystemClock.elapsedRealtime())
             }
             val fps = if (format.frameRate > 0f) format.frameRate else 0f
             if (fps > 0f) {
@@ -2234,6 +2275,7 @@ class FluxPlayerController(
             initializationDurationMs: Long
         ) {
             val hardware = !isSoftwareDecoderName(decoderName)
+            startTimeline?.decoderCreated(decoderName, hardware, initializationDurationMs, SystemClock.elapsedRealtime())
             val previous = lastVideoDecoder
             lastVideoDecoder = decoderName
             _diagnostics.value = _diagnostics.value.copy(
