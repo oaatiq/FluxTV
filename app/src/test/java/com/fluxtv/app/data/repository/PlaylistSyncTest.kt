@@ -29,6 +29,7 @@ class PlaylistSyncTest {
 
     private val context = RuntimeEnvironment.getApplication()
     private val source = File(context.filesDir, "source.m3u")
+    private val source2 = File(context.filesDir, "source2.m3u")
     private val playlist = SavedPlaylist(id = "p1", name = "Home", url = source.absolutePath, type = "file")
     private var now = 1_800_000_000_000L
     private val log = ArrayList<String>()
@@ -459,6 +460,33 @@ class PlaylistSyncTest {
         serve(many(30).map { E(it.name, it.url.replace("p.example", "q.example"), group = it.group) })
         assertTrue(repo.update() is RefreshOutcome.Success)
         assertEquals(ids, repo.channels.value.map { it.stableId })
+    }
+
+    @Test
+    fun aRefreshAskedBeforeTheLinkWasChangedDoesNotBringTheOldListBack() {
+        serve(base)
+        val repo = repository()
+        repo.update()
+        // Another playlist takes long; meanwhile the link is edited in Settings.
+        serve(many(10))
+        val edited = playlist.copy(url = source2.absolutePath)
+        source2.writeText(
+            "#EXTM3U\n" + many(10).joinToString("") { e ->
+                "#EXTINF:-1 group-title=\"All\",${e.name}\n${e.url}\n"
+            }
+        )
+        val stale = runBlocking {
+            repo.refresh(playlist) {
+                // The playlist saved under this id is no longer the one asked to refresh.
+                false
+            }
+        } as RefreshOutcome.Failed
+        assertTrue(stale.keptExisting)
+        assertEquals(5, repo.channels.value.size)
+        // The playlist as it now stands, at its new link, still goes in use afterwards.
+        val current = runBlocking { repo.refresh(edited) }
+        assertTrue(current is RefreshOutcome.Success)
+        assertEquals(10, repo.channels.value.size)
     }
 
     // ---- what Diagnostics is told ----

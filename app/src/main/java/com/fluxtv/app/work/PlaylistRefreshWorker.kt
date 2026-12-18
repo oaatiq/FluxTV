@@ -34,8 +34,13 @@ class PlaylistRefreshWorker(
         if (app.container.channelRepository.channels.value.isEmpty()) {
             app.container.channelRepository.loadFromCache(playlist.id)
         }
-        // Nobody waits for it, and a channel may be playing: it gives way to the picture.
-        val outcome = app.container.channelRepository.refresh(playlist, settings.effectiveUserAgent, inBackground = true)
+        // Nobody waits for it, and a channel may be playing: it gives way to the picture. Read again
+        // just before the download: Settings may have changed the link (or the playlist in use) while
+        // this waited for another load to finish.
+        val outcome = app.container.channelRepository.refresh(playlist, settings.effectiveUserAgent, inBackground = true) {
+            val current = (app.container.settingsRepository.settings.first()).activePlaylist
+            current?.id == playlist.id && current.url == playlist.url && current.type == playlist.type
+        }
         return when {
             outcome is RefreshOutcome.Success -> Result.success()
             // Too large for this TV: trying again within minutes would only run it out of memory

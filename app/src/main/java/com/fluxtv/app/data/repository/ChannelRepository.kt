@@ -275,18 +275,28 @@ class ChannelRepository(
      * another refresh, at least [SHRINK_CONFIRM_MS] after the first that brought it, brings the same
      * (the same old channels in it): then the provider did remove them. [manual]: Refresh now, whose
      * result is on screen, puts it in use at once.
+     *
+     * [stillCurrent], for callers that read the playlist some time before the refresh can start: it is
+     * asked, inside the lock just before fetching, whether that same playlist is still the one saved
+     * (same id, link and kind). A long wait for another load covers a change in Settings: an edit to
+     * the link would otherwise pass the id check and put the old link's channels back over it.
      */
     suspend fun refresh(
         playlist: SavedPlaylist,
         userAgent: String = DEFAULT_USER_AGENT,
         onProgress: ((LoadStep) -> Unit)? = null,
         inBackground: Boolean = false,
-        manual: Boolean = false
+        manual: Boolean = false,
+        stillCurrent: (suspend () -> Boolean)? = null
     ): RefreshOutcome =
         refreshLock.withLock {
             val loaded = playlistId
             if (loaded != null && loaded != playlist.id) {
                 return@withLock RefreshOutcome.Failed("another playlist is in use", keptExisting = true)
+            }
+            if (stillCurrent != null && !stillCurrent()) {
+                log("Playlist “${playlist.name}” was not refreshed: it was changed meanwhile")
+                return@withLock RefreshOutcome.Failed("the playlist was changed meanwhile", keptExisting = true)
             }
             val before = _channels.value.size
             val outcome = load(

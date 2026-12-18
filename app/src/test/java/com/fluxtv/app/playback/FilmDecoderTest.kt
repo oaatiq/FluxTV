@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.DecoderReuseEvaluation
+import com.fluxtv.app.ffmpegvideo.FfmpegVideoRenderer
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -72,8 +73,11 @@ class FilmDecoderTest {
             val video = (0 until player.rendererCount)
                 .filter { player.getRendererType(it) == C.TRACK_TYPE_VIDEO }
                 .map { player.getRenderer(it) }
-            assertEquals(1, video.size)
-            assertTrue(video.single() is FilmVideoRenderer)
+            // Its own MediaCodec renderer first, then the bundled FFmpeg one for MPEG-2 video where
+            // the device has no decoder of its own: the track selector picks the first wherever it can.
+            assertEquals(2, video.size)
+            assertTrue(video[0] is FilmVideoRenderer)
+            assertTrue(video[1] is FfmpegVideoRenderer)
             // FFmpeg's sound decoder is still there, after the device's own.
             assertTrue((0 until player.rendererCount).any { player.getRenderer(it).javaClass.simpleName == "FfmpegAudioRenderer" })
         } finally {

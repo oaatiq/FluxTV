@@ -240,6 +240,13 @@ kotlin {
     }
 }
 
+tasks.withType(Test::class.java).configureEach {
+    // The unit tests run Robolectric 4.14, whose ASM cannot read class files of Java 25 — the JDK a
+    // build here can be started on (gradle-daemon-jvm.properties). A JDK 21 runs them wherever the
+    // build itself runs; installed alongside JDK 25, or fetched by the toolchain if it is not.
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+}
+
 androidComponents {
     // The Google Play edition's own package and target API level (a build type cannot set either).
     beforeVariants(selector().withBuildType("play")) { variant ->

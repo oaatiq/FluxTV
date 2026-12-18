@@ -715,7 +715,10 @@ class AppViewModel(
         // Read again: Settings may have changed the playlist's link meanwhile, or put another in use.
         val settings = container.settingsRepository.settings.first()
         val playlist = settings.activePlaylist ?: return
-        container.channelRepository.refresh(playlist, settings.effectiveUserAgent, inBackground = true)
+        container.channelRepository.refresh(playlist, settings.effectiveUserAgent, inBackground = true) {
+            val current = container.settingsRepository.settings.first().activePlaylist
+            current?.id == playlist.id && current.url == playlist.url && current.type == playlist.type
+        }
     }
 
     /**
@@ -728,7 +731,10 @@ class AppViewModel(
     private suspend fun reloadPlaylistForRecovery() {
         val settings = container.settingsRepository.settings.first()
         val playlist = settings.activePlaylist ?: return
-        val outcome = container.channelRepository.refresh(playlist, settings.effectiveUserAgent)
+        val outcome = container.channelRepository.refresh(playlist, settings.effectiveUserAgent) {
+            val current = container.settingsRepository.settings.first().activePlaylist
+            current?.id == playlist.id && current.url == playlist.url && current.type == playlist.type
+        }
         val result = when (outcome) {
             is RefreshOutcome.Success -> "Playlist reloaded: ${channelsText(outcome.count)}" +
                 (outcome.account?.let { " (${XtreamClient.describe(it)})" } ?: "")
