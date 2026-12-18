@@ -5,8 +5,13 @@ import org.xmlpull.v1.XmlPullParser
 /** One channel of an XMLTV guide that the playlist has: the keys it is found by, and its programmes. */
 class GuideChannel(val keys: List<String>, val programmes: List<Programme>)
 
-/** What [XmltvParser.parse] read: the channels it kept, and whether the file ended early in an error. */
-class XmltvResult(val channels: List<GuideChannel>, val brokenOff: Boolean)
+/** What [XmltvParser.parse] read: the channels it kept, whether the file ended early in an error, and whether it was a `<tv>` guide at all. */
+class XmltvResult(
+    val channels: List<GuideChannel>,
+    val brokenOff: Boolean,
+    /** Whether the document was rooted in `<tv>`; anything else is not an XMLTV guide. */
+    val root: Boolean
+)
 
 /**
  * Reads an XMLTV programme guide (`<tv>`, its `<channel>`s, then its `<programme>`s) as it arrives.
@@ -15,6 +20,8 @@ class XmltvResult(val channels: List<GuideChannel>, val brokenOff: Boolean)
  * megabytes, so nothing is held but what the TV will show: the programmes of the channels [wanted]
  * names (see [Guide.keysOf]) that end after [fromMs] and start before [toMs], with their titles only.
  * A guide that breaks off (a bad character, a dropped connection) keeps what was read before.
+ * A document not rooted in `<tv>` (an error page, another format) is not a guide at all: nothing
+ * of it is kept, however much its elements happen to look like ones.
  */
 object XmltvParser {
 
@@ -32,6 +39,9 @@ object XmltvParser {
         val titles = HashMap<String, String>()
         var total = 0
         var brokenOff = false
+        // What the document is rooted in is what says it is an XMLTV guide at all: an error page
+        // sent in its place, or another format, is not one, whatever its elements happen to be named.
+        var root = false
         // HTML names for letters ("M&eacute;t&eacute;o"), which XML does not know: the relaxed parser
         // would drop them, and the title with them.
         for ((name, text) in NAMED) {
@@ -41,6 +51,14 @@ object XmltvParser {
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
                 if (event == XmlPullParser.START_TAG) {
+                    if (!root) {
+                        // The first element decides. Past it, only channel and programme are read;
+                        // their nested tags (a `<desc>` with a `<title>` in it) are not roots.
+                        if (parser.name != "tv") return XmltvResult(emptyList(), false, false)
+                        root = true
+                        event = parser.next()
+                        continue
+                    }
                     when (parser.name) {
                         "channel" -> {
                             val id = parser.getAttributeValue(null, "id")
@@ -82,7 +100,7 @@ object XmltvParser {
             val keys = kept[id] ?: return@mapNotNull null
             GuideChannel(keys, tidy(list, fromMs))
         }
-        return XmltvResult(channels.filter { it.programmes.isNotEmpty() }, brokenOff)
+        return XmltvResult(channels.filter { it.programmes.isNotEmpty() }, brokenOff, root)
     }
 
     private const val UNKNOWN_END = Long.MIN_VALUE

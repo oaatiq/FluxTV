@@ -185,8 +185,11 @@ class GuideRepository(
                         parser.setInput(stream, null)
                         XmltvParser.parse(parser, wanted, from, to, language)
                     }
-                    if (result.brokenOff && result.channels.isEmpty()) {
+                    if (!result.root || (result.brokenOff && result.channels.isEmpty())) {
                         // An error page sent as if it were the guide, say: not a guide at all.
+                        // A document rooted in <tv> that breaks off before any of this playlist's
+                        // channels was read counts the same: nothing of it can take the place of
+                        // the guide there is.
                         failure = failure ?: GuideOutcome.Failed(
                             "The programme guide link opened, but what it sent is not a programme guide.",
                             "not an XMLTV guide"
@@ -212,6 +215,19 @@ class GuideRepository(
                 // Every guide failed: the one there is stays, unless it was another playlist's.
                 if (_guide.value.playlistId != playlistId) _guide.value = Guide.EMPTY
                 return failure
+            }
+            if (brokenOff && failure == null) {
+                // Every guide was read only part-way (a dropped connection): what was read before
+                // the break is real, and is shown, but it may be far less than the guide there is
+                // was. A current guide made for the same playlist is not displaced by less of the
+                // same thing; the hourly look fetches it again.
+                val there = _guide.value
+                if (there.playlistId == playlistId && there.updatedAtMs > 0L && there.channelCount > all.size) {
+                    return GuideOutcome.Failed(
+                        "The programme guide could only partly be read just now; the one there is stays.",
+                        "partly read"
+                    )
+                }
             }
 
             // Read whole, it is put in order to be looked up, which takes memory again: none left
