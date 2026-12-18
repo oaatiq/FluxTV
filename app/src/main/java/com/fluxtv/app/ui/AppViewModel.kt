@@ -523,6 +523,19 @@ class AppViewModel(
             }
         }
         viewModelScope.launch {
+            container.playerController.decoderSurfaceRebuildWanted.collect {
+                // The FFmpeg renderer has drawn to the view's surface, and no decoder can start on
+                // that surface again: a new view, and the channel is tuned again once its surface is
+                // in place (see FluxPlayerController.decoderSurfaceRebuildWanted).
+                if (!resumed || _state.value.mode != AppMode.EASY || _state.value.currentChannel == null) return@collect
+                retuneWhenOnScreen = true
+                videoSurfaceReady = false
+                container.playerController.onPause()
+                _surfaceGeneration.update { it + 1 }
+                watchForSurface()
+            }
+        }
+        viewModelScope.launch {
             container.updateManager.status.map { it.updatingOnScreen }.distinctUntilChanged().collect { covering ->
                 if (!covering) return@collect
                 // "Updating FluxTV…" has taken the screen and Android is about to close FluxTV: the

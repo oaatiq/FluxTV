@@ -1,0 +1,184 @@
+package com.fluxtv.app.ffmpegvideo;
+
+import android.view.Surface;
+import androidx.annotation.Nullable;
+import androidx.media3.common.C;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.common.util.Util;
+import androidx.media3.decoder.CryptoConfig;
+import androidx.media3.decoder.DecoderInputBuffer;
+import androidx.media3.decoder.SimpleDecoder;
+import androidx.media3.decoder.VideoDecoderOutputBuffer;
+import java.nio.ByteBuffer;
+
+/** MPEG-2 video decoder backed by the bundled FFmpeg build (software). */
+@UnstableApi
+public final class FfmpegVideoDecoder
+    extends SimpleDecoder<DecoderInputBuffer, VideoDecoderOutputBuffer, FfmpegVideoDecoderException> {
+
+  // Codes returned from the videoDecode JNI function.
+  private static final int NO_ERROR = 0;
+  private static final int DECODE_ERROR = -1;
+
+  private final long nativeContext;
+
+  @Nullable private ByteBuffer lastSupplementalData;
+
+  private volatile @C.VideoOutputMode int outputMode;
+
+  /**
+   * Creates an MPEG-2 video decoder.
+   *
+   * @param numInputBuffers The number of input buffers.
+   * @param numOutputBuffers The number of output buffers.
+   * @param initialInputBufferSize The initial size of each input buffer.
+   * @param cryptoConfig The {@link CryptoConfig} object required for decoding encrypted content.
+   *     May be null and can be ignored if decoder does not handle encrypted content.
+   * @param threads Number of threads FFmpeg will use to decode.
+   * @throws FfmpegVideoDecoderException Thrown if an exception occurs when initializing the
+   *     decoder.
+   */
+  public FfmpegVideoDecoder(
+      int numInputBuffers,
+      int numOutputBuffers,
+      int initialInputBufferSize,
+      @Nullable CryptoConfig cryptoConfig,
+      int threads)
+      throws FfmpegVideoDecoderException {
+    super(new DecoderInputBuffer[numInputBuffers], new VideoDecoderOutputBuffer[numOutputBuffers]);
+    if (!FfmpegVideoLibrary.isAvailable()) {
+      throw new FfmpegVideoDecoderException("Failed to load decoder native libraries.");
+    }
+    if (cryptoConfig != null) {
+      throw new FfmpegVideoDecoderException("MPEG-2 decoder does not support secure decode.");
+    }
+    nativeContext = videoInit(threads);
+    if (nativeContext == 0) {
+      throw new FfmpegVideoDecoderException("Failed to initialize decoder");
+    }
+    setInitialInputBufferSize(initialInputBufferSize);
+  }
+
+  @Override
+  public String getName() {
+    return "ffmpegMpeg2" + FfmpegVideoLibrary.getVersion();
+  }
+
+  @Override
+  protected DecoderInputBuffer createInputBuffer() {
+    return new DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DIRECT);
+  }
+
+  @Override
+  protected VideoDecoderOutputBuffer createOutputBuffer() {
+    return new VideoDecoderOutputBuffer(this::releaseOutputBuffer);
+  }
+
+  @Override
+  protected void releaseOutputBuffer(VideoDecoderOutputBuffer outputBuffer) {
+    // Skipped frames do not acquire a reference on the internal decoder frame and thus do not
+    // require a call to videoReleaseFrame.
+    if (outputMode == C.VIDEO_OUTPUT_MODE_SURFACE_YUV && !outputBuffer.shouldBeSkipped) {
+      videoReleaseFrame(nativeContext, outputBuffer);
+    }
+    super.releaseOutputBuffer(outputBuffer);
+  }
+
+  @Override
+  protected FfmpegVideoDecoderException createUnexpectedDecodeException(Throwable error) {
+    return new FfmpegVideoDecoderException("Unexpected decode error", error);
+  }
+
+  @Override
+  @Nullable
+  protected FfmpegVideoDecoderException decode(
+      DecoderInputBuffer inputBuffer, VideoDecoderOutputBuffer outputBuffer, boolean reset) {
+    if (reset && lastSupplementalData != null) {
+      // Don't propagate supplemental data across calls to flush the decoder.
+      lastSupplementalData.clear();
+    }
+
+    ByteBuffer inputData = Util.castNonNull(inputBuffer.data);
+    int inputSize = inputData.limit();
+    if (inputBuffer.isEncrypted()) {
+      return new FfmpegVideoDecoderException("MPEG-2 decoder does not support DRM.");
+    }
+    long result = videoDecode(nativeContext, inputData, inputSize);
+    if (result != NO_ERROR) {
+      return new FfmpegVideoDecoderException(
+          "Decode error: " + videoGetErrorMessage(nativeContext));
+    }
+
+    if (inputBuffer.hasSupplementalData()) {
+      ByteBuffer supplementalData = Util.castNonNull(inputBuffer.supplementalData);
+      int size = supplementalData.remaining();
+      if (size > 0) {
+        if (lastSupplementalData == null || lastSupplementalData.capacity() < size) {
+          lastSupplementalData = ByteBuffer.allocate(size);
+        } else {
+          lastSupplementalData.clear();
+        }
+        lastSupplementalData.put(supplementalData);
+        lastSupplementalData.flip();
+      }
+    }
+
+    if (isAtLeastOutputStartTimeUs(inputBuffer.timeUs)) {
+      outputBuffer.init(inputBuffer.timeUs, outputMode, lastSupplementalData);
+      int getFrameResult = videoGetFrame(nativeContext, outputBuffer);
+      if (getFrameResult == 1) {
+        outputBuffer.shouldBeSkipped = true;
+      } else if (getFrameResult == -1) {
+        return new FfmpegVideoDecoderException("Buffer initialization failed.");
+      }
+      outputBuffer.format = inputBuffer.format;
+    } else {
+      outputBuffer.shouldBeSkipped = true;
+    }
+    return null;
+  }
+
+  @Override
+  public void release() {
+    super.release();
+    lastSupplementalData = null;
+    videoClose(nativeContext);
+  }
+
+  /**
+   * Sets the output mode for frames rendered by the decoder.
+   *
+   * @param outputMode The output mode.
+   */
+  public void setOutputMode(@C.VideoOutputMode int outputMode) {
+    this.outputMode = outputMode;
+  }
+
+  /** Renders the outputBuffer to the surface. Used with OUTPUT_MODE_SURFACE_YUV only. */
+  public void renderToSurface(VideoDecoderOutputBuffer outputBuffer, Surface surface)
+      throws FfmpegVideoDecoderException {
+    int getFrameResult = videoRenderFrame(nativeContext, surface, outputBuffer);
+    if (getFrameResult == -1) {
+      throw new FfmpegVideoDecoderException("Buffer render failed.");
+    }
+  }
+
+  private native long videoInit(int threads);
+
+  private native long videoClose(long context);
+
+  private native long videoDecode(long context, ByteBuffer encoded, int length);
+
+  private native int videoGetFrame(long context, VideoDecoderOutputBuffer outputBuffer);
+
+  private native int videoRenderFrame(
+      long context, Surface surface, VideoDecoderOutputBuffer outputBuffer);
+
+  private native void videoReleaseFrame(long context, VideoDecoderOutputBuffer outputBuffer);
+
+  private native void videoFlush(long context);
+
+  private native int videoGetErrorCode(long context);
+
+  private native String videoGetErrorMessage(long context);
+}

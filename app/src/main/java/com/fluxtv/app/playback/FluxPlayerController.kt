@@ -316,6 +316,28 @@ class FluxPlayerController(
     private var noPictureViewRebuiltFor: String? = null
 
     /**
+     * Emits when the video decoder failed to start after the FFmpeg software renderer had drawn to
+     * the video view's surface: its CPU connection to the surface's buffer queue outlives it, and no
+     * hardware decoder can be configured on that surface again — only a new video view (a new
+     * surface) lets the next decoder start. The app rebuilds the video view, and the channel is
+     * tuned again on it. Once per channel until a frame of it shows
+     * ([decoderSurfaceRebuiltFor]), so a failure a new view cannot fix never loops.
+     */
+    private val _decoderSurfaceRebuildWanted = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val decoderSurfaceRebuildWanted: SharedFlow<Unit> = _decoderSurfaceRebuildWanted.asSharedFlow()
+
+    /**
+     * The channel (stable id) whose video view was rebuilt for a decoder the FFmpeg renderer had
+     * poisoned ([decoderSurfaceRebuildWanted]), until a frame of it reaches the screen or another
+     * channel is tuned. A tune clears [noPictureReported] and so on as for [noPictureViewRebuiltFor]:
+     * kept across the tune that the rebuild starts, it lets the view be rebuilt once per episode.
+     */
+    private var decoderSurfaceRebuiltFor: String? = null
+
+    /**
      * Android paused the channel on its own: another app took the sound for good, or, on a phone,
      * the headphones were unplugged. Nothing resumes it by itself, so the phone layout offers Play:
      * retries and healing rounds reconnect the channel paused (see [load]). Cleared as soon as it
@@ -396,6 +418,7 @@ class FluxPlayerController(
         frozenRestarts = 0
         noPictureReported = false
         if (channel.stableId != noPictureViewRebuiltFor) noPictureViewRebuiltFor = null
+        if (channel.stableId != decoderSurfaceRebuiltFor) decoderSurfaceRebuiltFor = null
         frozenPictureWatch?.cancel()
         tuneNumber++
         frameRateSaid = false
@@ -1649,6 +1672,7 @@ class FluxPlayerController(
      */
     private fun pictureReachedScreen() {
         noPictureViewRebuiltFor = null
+        decoderSurfaceRebuiltFor = null
         // A frame of this load really showed: the no-picture episode is over. The next one — after an
         // automatic reprepare, say — is a new episode, and gets its own fresh verdict (one rebuilt
         // view, then said on screen), not this episode's silence. When no frame ever arrives this is
@@ -2067,7 +2091,27 @@ class FluxPlayerController(
             }
             when {
                 mapped.recoverable -> scheduleRetry(mapped.userMessage, mapped.technical, mapped.problem, mapped.answered)
-                (mapped.kind == ErrorKind.DECODER || mapped.kind == ErrorKind.SOUND_OUTPUT) && !decoderRetried -> retryDecoderOnce()
+                (mapped.kind == ErrorKind.DECODER || mapped.kind == ErrorKind.SOUND_OUTPUT) && !decoderRetried -> {
+                    // The FFmpeg renderer draws to the video view's surface, and its connection to it
+                    // outlives it: the next hardware decoder cannot be configured on that surface, and
+                    // fails however often it is started again on it. Only a new video view helps, so
+                    // the app rebuilds it and the channel is tuned again once — else this fault, once
+                    // the sound of an MPEG-2 channel has played through the software renderer, would
+                    // end every later channel's picture (H.264, say) for good.
+                    val poisonedSurface = mapped.kind == ErrorKind.DECODER && !ErrorMapper.fromSound(error) &&
+                        lastVideoDecoder?.startsWith("ffmpegMpeg2") == true
+                    val channel = currentChannel
+                    if (poisonedSurface && channel != null && channel.stableId != decoderSurfaceRebuiltFor) {
+                        decoderSurfaceRebuiltFor = channel.stableId
+                        logEvent(
+                            "decoder",
+                            "${channel.name}: the software decoder used the video view's surface, so the next " +
+                                "decoder cannot start on it — rebuilding the video view"
+                        )
+                        _decoderSurfaceRebuildWanted.tryEmit(Unit)
+                    }
+                    retryDecoderOnce()
+                }
                 mapped.keepTrying -> failAndKeepTrying(mapped.userMessage, mapped.technical, mapped.problem)
                 else -> updateStatus(PlaybackPhase.FAILED, mapped.userMessage, prompt = true, problem = mapped.problem)
             }

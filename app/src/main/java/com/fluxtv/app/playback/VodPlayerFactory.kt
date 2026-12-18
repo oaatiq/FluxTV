@@ -25,6 +25,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
+import com.fluxtv.app.ffmpegvideo.FfmpegVideoRenderer
 import okhttp3.Call
 import okhttp3.OkHttpClient
 
@@ -148,9 +149,10 @@ object VodPlayerFactory {
 }
 
 /**
- * Media3's renderers for films, but for the video renderer ([FilmVideoRenderer]). Its only video
- * renderer: FFmpeg, which extension renderers are on for, decodes sound here; the video renderer its
- * library brings (ExperimentalFfmpegVideoRenderer) plays no format at all.
+ * Media3's renderers for films, but for the video renderer ([FilmVideoRenderer]). The MediaCodec
+ * renderer is followed by an FFmpeg one, which claims MPEG-2 video only; the track selector picks
+ * the MediaCodec renderer wherever the device has a decoder for the format, and this bundled
+ * software decoder only where it has none.
  */
 internal class FilmRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
     override fun buildVideoRenderers(
@@ -167,6 +169,16 @@ internal class FilmRenderersFactory(context: Context) : DefaultRenderersFactory(
             FilmVideoRenderer(
                 context, codecAdapterFactory, mediaCodecSelector, allowedVideoJoiningTimeMs, enableDecoderFallback,
                 eventHandler, eventListener
+            )
+        )
+        // The bundled FFmpeg software decoder, for MPEG-2 video where the device has no hardware
+        // decoder for it (the MediaCodec renderer above claims the format first when it has).
+        out.add(
+            FfmpegVideoRenderer(
+                allowedVideoJoiningTimeMs,
+                eventHandler,
+                eventListener,
+                DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY
             )
         )
     }

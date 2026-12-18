@@ -34,6 +34,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import com.fluxtv.app.data.remote.DEFAULT_USER_AGENT
+import com.fluxtv.app.ffmpegvideo.FfmpegVideoRenderer
 import okhttp3.Call
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
@@ -517,8 +518,10 @@ internal fun keepsLastChannelsScaling(decoderName: String): Boolean =
  * busy, which leaves the channel on a software decoder. Resolution changes inside one stream are left
  * to ExoPlayer.
  *
- * This replaces the default video renderers, so the one here is the only video renderer and no
- * extension adds one: FFmpeg, which extension renderers are switched on for, only ever decodes sound.
+ * The MediaCodec renderer is followed by an FFmpeg one, which claims MPEG-2 video only. The track
+ * selector picks the MediaCodec renderer first wherever the TV has a decoder for the format, and
+ * this bundled software decoder only where it has none (some sets have no MPEG-2 decoder of their
+ * own).
  *
  * Its audio sink is the default one with [evenVolume] added to the sound's path, for the TV's own
  * decoders and FFmpeg alike.
@@ -588,6 +591,16 @@ private class FreshCodecOnChannelSwitchRenderersFactory(
                     )
                 }
             }
+        )
+        // The bundled FFmpeg software decoder, for MPEG-2 video where the TV has no hardware
+        // decoder for it (the MediaCodec renderer above claims the format first when it has).
+        out.add(
+            FfmpegVideoRenderer(
+                allowedVideoJoiningTimeMs,
+                eventHandler,
+                eventListener,
+                DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY
+            )
         )
     }
 }
