@@ -1471,6 +1471,12 @@ class AppViewModel(
             _state.update { it.copy(firstLoadFailed = false, lastRefreshMessage = null) }
             tuneActivePlaylist()
         }
+        // With the provider's sign-in (direct method), its films and series are read while the
+        // Viewer watches TV: Movies and Series then open on their categories at once.
+        if (isAccountLink(link, type)) {
+            val login = XtreamLogin.fromLink(link)
+            if (login != null) library.prefetchAll(login, playlist.id, s.effectiveUserAgent)
+        }
         return AddStatus.Added(playlist.id, playlist.name, outcome.count, inUse = first)
     }
 

@@ -158,7 +158,10 @@ data class LibraryUiState(
  * - the categories, what each holds and the pages read are kept on the box: shown at once the next
  *   time, from that copy (or from the index, for a category not opened before), while the provider is
  *   asked again in the background; what changed is shown when it answers ([LibraryUiState.updated]);
- * - the page of the poster the remote rests on is read before OK is pressed ([prefetch]).
+ * - the page of the poster the remote rests on is read before OK is pressed ([prefetch]);
+ * - after a first sign-in, with nothing asked for yet, the categories of films and series are read
+ *   in the background ([prefetchAll]), so Movies and Series open on them at once, and search finds
+ *   them straight away.
  */
 class LibraryModel(
     private val library: XtreamLibrary,
@@ -215,6 +218,9 @@ class LibraryModel(
     private var itemsJob: Job? = null
     private var searchJob: Job? = null
     private var detailJob: Job? = null
+
+    /** Reads in [prefetchAll] still running, by kind. */
+    private val prefetchJobs = HashMap<LibraryKind, Job>()
 
     /** The last search that found everything there was, for narrowing it down without the provider. */
     private var completeSearch: CompleteSearch? = null
@@ -277,6 +283,8 @@ class LibraryModel(
      */
     fun close() {
         listOf(categoriesJob, itemsJob, searchJob, detailJob, prefetchJob, updatedJob, resumeJob).forEach { it?.cancel() }
+        prefetchJobs.values.forEach { it.cancel() }
+        prefetchJobs.clear()
         resumeSeriesId = null
         indexBuilds.values.forEach { it.cancel() }
         indexBuilds.clear()
@@ -284,6 +292,48 @@ class LibraryModel(
         detailReads.clear()
         _state.update { LibraryUiState(kind = it.kind, playlistId = it.playlistId) }
         makeRoom()
+    }
+
+    /**
+     * Reads the categories of films and of series into the box's copy, when there is none fresh
+     * ([REVALIDATE_MS]), for the account of [playlistId]: called after a first sign-in, while the
+     * Viewer watches TV, so that Movies and Series open on their categories at once instead of
+     * waiting for the provider (8 to 12 seconds the first time). On the copy read, each kind's index
+     * is built for search ([ensureIndex]) — the categories are small, the whole list is read once a
+     * day regardless.
+     *
+     * The account in use takes precedence: when the Viewer is already in Movies or Series ([open]
+     * ran, which reads these itself), or has switched there before the read arrives, this keeps off.
+     * The screen is never touched, and a read that fails is left to the next opening ([loadCategories]
+     * reads again then; [healing]'s retries wait for FluxTV to be on screen in this model, which a
+     * background prefetch is not).
+     */
+    fun prefetchAll(account: XtreamLogin, playlistId: String, userAgent: String) {
+        if (_state.value.playlistId != null || login != null) return
+        if (prefetchJobs.isNotEmpty()) return
+        this.login = account
+        this.userAgent = userAgent
+        for (kind in LibraryKind.entries) {
+            val job = scope.launch(Dispatchers.IO) {
+                val saved = store?.categories(account, kind)
+                if (saved != null && now() - saved.savedAtMs < REVALIDATE_MS) {
+                    cache.put(fullKey("cat|${kind.name}"), saved.value, now(), keep = true)
+                    ensureIndex(kind)
+                    return@launch
+                }
+                val result = fetch { calls -> library.categories(account, kind, userAgent, calls) }
+                if (login?.sameAccount(account) != true) return@launch
+                if (result is LibraryResult.Ok) {
+                    cache.put(fullKey("cat|${kind.name}"), result.value, now(), keep = true)
+                    store?.let { withContext(Dispatchers.IO) { it.saveCategories(account, kind, result.value) } }
+                    if (_state.value.playlistId == playlistId) ensureIndex(kind)
+                } else if (result is LibraryResult.Failed) {
+                    log("Could not read the ${noun(kind)} categories early: ${result.reason}")
+                }
+            }
+            prefetchJobs[kind] = job
+            job.invokeOnCompletion { prefetchJobs.remove(kind, job) }
+        }
     }
 
     fun switchKind(kind: LibraryKind) {
@@ -651,7 +701,9 @@ class LibraryModel(
         val store = store ?: return
         if (indexBuilds[kind]?.isActive == true) return
         val generation = trimGeneration
-        _state.update { it.copy(indexing = it.indexing + (kind to 0)) }
+        // Only when the grid is showing (open ran) may the build say "reading films" on screen; a
+        // background build's progress is otherwise invisible but its work the same.
+        if (_state.value.playlistId != null) _state.update { it.copy(indexing = it.indexing + (kind to 0)) }
         val build = scope.async {
             val started = now()
             try {
