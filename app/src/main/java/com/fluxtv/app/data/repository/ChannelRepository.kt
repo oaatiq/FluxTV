@@ -146,6 +146,9 @@ internal const val SHRINK_GUARD_MIN_CHANNELS = 20
 /** How long after it was first seen the same held-back list is taken for what the provider sends. */
 internal const val SHRINK_CONFIRM_MS = 60 * 60_000L
 
+/** The most digits a channel number can have (MTV-018): one policy for allocation, entry, picker. */
+internal const val MAX_CHANNEL_DIGITS = 6
+
 /** A provider number above this (a mistyped field, a test feed) is no claim on a channel number. */
 internal const val MAX_PROVIDER_NUMBER = 999_999
 

@@ -21,6 +21,7 @@ import com.fluxtv.app.data.guide.GuideRepository
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.data.model.DiagnosticsEvent
 import com.fluxtv.app.data.remote.LoadStep
+import com.fluxtv.app.data.repository.MAX_CHANNEL_DIGITS
 import com.fluxtv.app.data.repository.RefreshOutcome
 import com.fluxtv.app.data.repository.RefreshProblem
 import com.fluxtv.app.data.repository.accountNote
@@ -299,7 +300,9 @@ data class UiState(
      * Whether the digits typed so far can only mean one channel, so number entry need not wait for
      * more: a channel has that number and no longer number starts with them (with 1, 10 and 25, "25"
      * is decided, "1" is not). Checked against every channel, as [channelNumbered] reaches any of
-     * them. A leading 0 always waits, and so does a number no channel has.
+     * them. A leading 0 always waits, and so does a number no channel has. At the last digit
+     * [MAX_CHANNEL_DIGITS] allows, a longer number can no longer follow, so any channel named is
+     * decided (MTV-018): "1234" waits while 12345 exists, "12345" tunes without waiting for a sixth.
      */
     fun numberEntryDecided(entry: String): Boolean {
         if (entry.isEmpty() || entry[0] == '0') return false
@@ -311,7 +314,7 @@ data class UiState(
                 exists = true
                 continue
             }
-            if (entry.length >= NUMBER_ENTRY_DIGITS) continue
+            if (entry.length >= MAX_CHANNEL_DIGITS) continue
             while (n > typed) n /= 10
             if (n == typed && channel.number > typed) return false
         }
@@ -319,8 +322,11 @@ data class UiState(
     }
 }
 
-/** The most digits number entry takes; a fourth one ends it. */
-const val NUMBER_ENTRY_DIGITS = 4
+/**
+ * The most digits number entry takes (MTV-018): [MAX_CHANNEL_DIGITS], the widest number the channel
+ * allocator hands out. A further digit is no longer a longer number, so the last one taken ends it.
+ */
+const val NUMBER_ENTRY_DIGITS = MAX_CHANNEL_DIGITS
 
 /**
  * Single source of UI truth and the Easy Mode state machine (§25).
@@ -1153,7 +1159,9 @@ class AppViewModel(
     fun onDigit(digit: Int) {
         val current = _state.value
         val base = if (current.overlay == EasyOverlay.NUMBER_ENTRY) current.numberEntry else ""
-        val entry = (base + digit.toString()).take(NUMBER_ENTRY_DIGITS)
+        // The most digits the allocator hands out: a longer entry cannot mean a longer number, so
+        // the extra digit is not swallowed silently — the last allowed digit simply ends it (MTV-018).
+        val entry = (base + digit.toString()).take(MAX_CHANNEL_DIGITS)
         _state.update { it.copy(overlay = EasyOverlay.NUMBER_ENTRY, numberEntry = entry, showInfoBanner = false) }
         numberJob?.cancel()
         // No longer number starts with these digits: tune now rather than wait for ones that cannot come.

@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.fluxtv.app.AppName
 import com.fluxtv.app.BuildConfig
 import com.fluxtv.app.data.model.Channel
+import com.fluxtv.app.data.repository.MAX_CHANNEL_DIGITS
 import com.fluxtv.app.ui.AppViewModel
 import com.fluxtv.app.ui.StartChannelState
 import com.fluxtv.app.ui.UiState
@@ -324,7 +325,10 @@ private fun TvStartChannelList(state: UiState, info: StartChannelInfo, choose: (
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val digit = DIGIT_KEYS[event.key] ?: return@onPreviewKeyEvent false
-                        typed = (typed + digit).takeLast(MAX_DIGITS)
+                        // One shared number policy with number entry (MTV-018): digits beyond the
+                        // widest number the allocator hands out cannot start a longer one, so the
+                        // last taken stays shown and keeps leading to its channel.
+                        typed = (typed + digit).takeLast(MAX_CHANNEL_DIGITS)
                         channelAtNumber(lineup, typed)?.let {
                             target = it.stableId
                             jumps++
@@ -410,9 +414,6 @@ private fun TouchStartChannelList(state: UiState, info: StartChannelInfo, choose
 
 /** How long a number typed in the TV's list stays, for the next digit to add to it. */
 private const val NUMBER_KEPT_MS = 1_500L
-
-/** The longest channel number typed. */
-private const val MAX_DIGITS = 5
 
 private val DIGIT_KEYS = mapOf(
     Key.Zero to '0', Key.One to '1', Key.Two to '2', Key.Three to '3', Key.Four to '4',
