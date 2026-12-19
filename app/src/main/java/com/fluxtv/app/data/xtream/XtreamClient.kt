@@ -74,8 +74,12 @@ sealed class SignIn {
 
 /** An account's live channels, or why the panel would not list them. */
 sealed class LiveList {
-    /** [entries] in the panel's order. [listed]: how many the panel listed, adult channels included. */
-    data class Channels(val entries: List<M3uEntry>, val listed: Int) : LiveList()
+    /**
+     * [entries] in the panel's order. [listed]: how many the panel listed, adult channels included.
+     * [malformed]: how many listed rows named a channel but had no usable stream id, so the panel
+     * listed channels we could not tell how to play.
+     */
+    data class Channels(val entries: List<M3uEntry>, val listed: Int, val malformed: Int = 0) : LiveList()
     data class Unreachable(val reason: String) : LiveList()
     data class NoInterface(val reason: String, val httpCode: Int? = null) : LiveList()
 }
@@ -214,6 +218,9 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
             is LiveList.NoInterface -> fromM3u(login, m3uLink, m3u, account)
             is LiveList.Channels -> when {
                 live.listed == 0 -> fromM3u(login, m3uLink, m3u, account)
+                // A panel that listed only rows without a usable stream id may still serve a usable
+                // playlist: that is a parsing problem, not an adults-only account (MTV-021).
+                live.entries.isEmpty() && live.malformed > 0 -> fromM3u(login, m3uLink, m3u, account)
                 live.entries.isEmpty() -> FetchResult.Failure("only adult channels", account = AccountProblem.NoLiveChannels)
                 else -> FetchResult.Success(live.entries, listOf(login.guideUrl()), account)
             }
@@ -305,11 +312,15 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
 
         val found = ArrayList<Numbered>()
         var listed = 0
+        var malformed = 0
         for (element in xtreamJson.decodeToSequence(input, JsonElement.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)) {
             val stream = element as? JsonObject ?: continue
             listed++
             if (stream["is_adult"].flag()) continue
-            val id = stream["stream_id"].id() ?: continue
+            val id = stream["stream_id"].id() ?: run {
+                malformed++
+                null
+            } ?: continue
             val url = login.liveUrl(id, extension)
             // The title get.php writes; the M3U parser cuts nothing from it, and takes the identity
             // from what follows its last comma, as it always did (see M3uEntry.idName).
@@ -327,7 +338,7 @@ class XtreamClient(private val baseClient: () -> OkHttpClient) {
             progress.channels(found.size)
         }
         // The panel's order: its numbers, and the order it listed them in where those are the same or missing.
-        return LiveList.Channels(found.sortedBy { it.num }.map { it.entry }, listed)
+        return LiveList.Channels(found.sortedBy { it.num }.map { it.entry }, listed, malformed)
     }
 
     private class Numbered(val num: Long, val entry: M3uEntry)

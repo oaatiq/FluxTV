@@ -256,6 +256,24 @@ class XtreamClientTest {
         assertEquals(AccountProblem.NoLiveChannels, (playlist() as FetchResult.Failure).account)
     }
 
+    @Test
+    fun aChannelListWithNoUsableStreamIdsFallsBackToGetPhp() {
+        // The panel listed channels but gave no stream id for any of them: malformed rows, not an
+        // adults-only account, so get.php still gets its chance (MTV-021).
+        streams = { json("""[{"num":1,"name":"A","is_adult":"0","category_id":"1"},{"num":2,"name":"B","category_id":"1"}]""") }
+        val success = playlist() as FetchResult.Success
+        assertEquals(CHANNELS.size, success.entries.size)
+        assertEquals(1, m3uDownloads)
+    }
+
+    @Test
+    fun mixedValidAndBrokenRowsKeepTheValidChannels() {
+        streams = { json("""[{"num":1,"name":"Broken","is_adult":"0"},{"num":2,"name":"Good","stream_id":101,"is_adult":"0"}]""") }
+        val success = playlist() as FetchResult.Success
+        assertEquals(listOf("$base/live/$USER/$PASSWORD/101.ts"), success.entries.map { it.url })
+        assertEquals(0, m3uDownloads)
+    }
+
     // ---- small rules ----
 
     @Test
