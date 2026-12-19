@@ -132,10 +132,34 @@ public final class FfmpegVideoDecoder
         return new FfmpegVideoDecoderException("Buffer initialization failed.");
       }
       outputBuffer.format = inputBuffer.format;
+      // DecoderVideoRenderer reports the frame's raw pixel size with square pixels and ignores
+      // the format's ratio, so reinstate the anamorphic display width the extractor parsed
+      // (e.g. 720x576 flagged 16:9 -> 1024x576) by folding the ratio into width. Scaling only
+      // while the frame width still matches the declared format width keeps this idempotent
+      // across frames, whatever the native layer does to the width field.
+      if (outputBuffer.format != null
+          && outputBuffer.width == outputBuffer.format.width) {
+        outputBuffer.width =
+            displayWidth(outputBuffer.width, outputBuffer.format.pixelWidthHeightRatio);
+      }
     } else {
       outputBuffer.shouldBeSkipped = true;
     }
     return null;
+  }
+
+  /**
+   * Returns the display width for [width] stored pixels with [pixelWidthHeightRatio], keeping
+   * the stored width when the ratio is square or unusable.
+   */
+  static int displayWidth(int width, float pixelWidthHeightRatio) {
+    if (width <= 0
+        || !Float.isFinite(pixelWidthHeightRatio)
+        || pixelWidthHeightRatio <= 0f
+        || pixelWidthHeightRatio == 1f) {
+      return width;
+    }
+    return Math.round(width * pixelWidthHeightRatio);
   }
 
   @Override
