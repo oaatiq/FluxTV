@@ -695,7 +695,12 @@ sections) is met in this implementation.
   playlists share one OkHttp client, which accepts older TLS after the modern versions.
 - **REQ-PLAY-003/REQ-REL-004** — `setEnableDecoderFallback(true)`; one bad channel/track doesn't
   break the next. Sound formats the TV cannot decode (AC-3, E-AC-3, MP2, DTS) go to Media3's FFmpeg
-  extension; formats the TV decodes or passes through still go to the TV first.
+  extension; formats the TV decodes or passes through still go to the TV first. MPEG-2 video the
+  device has no decoder for goes to FluxTV's own one, also FFmpeg's (`ffmpegvideo/`, 64-bit ARM
+  only). A picture is shown there at its own time, not that of the one sent last: an I or P picture
+  comes out after the B pictures shown before it. A jump empties the decoder, and pictures decoded
+  on the way to the new place are let go at once. Without a surface it decodes on, unseen, and its
+  next picture goes to the new surface (`FfmpegVideoDecoderTest`).
 - **REQ-PLAY-005** — large buffer + ABR minimise stutter/freezes. Live channels play at exactly
   1×: every media item's `LiveConfiguration` pins the speed, so Media3 never stretches the sound or
   shifts the frame cadence to hold a live offset (`FluxPlayerController.STEADY_LIVE_SPEED`).

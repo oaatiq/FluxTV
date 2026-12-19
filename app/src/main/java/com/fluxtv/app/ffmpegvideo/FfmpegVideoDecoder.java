@@ -76,9 +76,9 @@ public final class FfmpegVideoDecoder
 
   @Override
   protected void releaseOutputBuffer(VideoDecoderOutputBuffer outputBuffer) {
-    // Skipped frames do not acquire a reference on the internal decoder frame and thus do not
-    // require a call to videoReleaseFrame.
-    if (outputMode == C.VIDEO_OUTPUT_MODE_SURFACE_YUV && !outputBuffer.shouldBeSkipped) {
+    // Only a frame decoded for the surface is kept by the native side, whatever the mode is by now;
+    // a skipped one never is.
+    if (outputBuffer.mode == C.VIDEO_OUTPUT_MODE_SURFACE_YUV && !outputBuffer.shouldBeSkipped) {
       videoReleaseFrame(nativeContext, outputBuffer);
     }
     super.releaseOutputBuffer(outputBuffer);
@@ -93,9 +93,13 @@ public final class FfmpegVideoDecoder
   @Nullable
   protected FfmpegVideoDecoderException decode(
       DecoderInputBuffer inputBuffer, VideoDecoderOutputBuffer outputBuffer, boolean reset) {
-    if (reset && lastSupplementalData != null) {
-      // Don't propagate supplemental data across calls to flush the decoder.
-      lastSupplementalData.clear();
+    if (reset) {
+      // After a jump, the pictures FFmpeg holds and decodes the next ones from are of another place.
+      videoFlush(nativeContext);
+      if (lastSupplementalData != null) {
+        // Don't propagate supplemental data across calls to flush the decoder.
+        lastSupplementalData.clear();
+      }
     }
 
     ByteBuffer inputData = Util.castNonNull(inputBuffer.data);
@@ -103,7 +107,7 @@ public final class FfmpegVideoDecoder
     if (inputBuffer.isEncrypted()) {
       return new FfmpegVideoDecoderException("MPEG-2 decoder does not support DRM.");
     }
-    long result = videoDecode(nativeContext, inputData, inputSize);
+    long result = videoDecode(nativeContext, inputData, inputSize, inputBuffer.timeUs);
     if (result != NO_ERROR) {
       return new FfmpegVideoDecoderException(
           "Decode error: " + videoGetErrorMessage(nativeContext));
@@ -123,27 +127,41 @@ public final class FfmpegVideoDecoder
       }
     }
 
-    if (isAtLeastOutputStartTimeUs(inputBuffer.timeUs)) {
-      outputBuffer.init(inputBuffer.timeUs, outputMode, lastSupplementalData);
-      int getFrameResult = videoGetFrame(nativeContext, outputBuffer);
-      if (getFrameResult == 1) {
-        outputBuffer.shouldBeSkipped = true;
-      } else if (getFrameResult == -1) {
-        return new FfmpegVideoDecoderException("Buffer initialization failed.");
-      }
-      outputBuffer.format = inputBuffer.format;
-      // DecoderVideoRenderer reports the frame's raw pixel size with square pixels and ignores
-      // the format's ratio, so reinstate the anamorphic display width the extractor parsed
-      // (e.g. 720x576 flagged 16:9 -> 1024x576) by folding the ratio into width. Scaling only
-      // while the frame width still matches the declared format width keeps this idempotent
-      // across frames, whatever the native layer does to the width field.
-      if (outputBuffer.format != null
-          && outputBuffer.width == outputBuffer.format.width) {
-        outputBuffer.width =
-            displayWidth(outputBuffer.width, outputBuffer.format.pixelWidthHeightRatio);
-      }
-    } else {
+    // The picture that comes out now, if one does, is not the one that went in, and has a time of
+    // its own: an I or P picture comes out once the next of them has gone in, after the B pictures
+    // shown before it. Given the time of what went in, it came after them on screen as well, and
+    // they were too late to be shown: two pictures in three were lost on a channel with B pictures.
+    long timeUs = videoGetFrameTimeUs(nativeContext);
+    if (timeUs == C.TIME_UNSET) {
       outputBuffer.shouldBeSkipped = true;
+      return null;
+    }
+    if (outputBuffer.shouldBeSkipped || !isAtLeastOutputStartTimeUs(timeUs)) {
+      // Decoded only on the way to where playback starts. Left with the native side, it would come
+      // out in place of the next one, every picture from then on late, until those waiting took up
+      // all its room and playback failed.
+      videoDropFrame(nativeContext);
+      outputBuffer.shouldBeSkipped = true;
+      return null;
+    }
+    outputBuffer.init(timeUs, outputMode, lastSupplementalData);
+    int getFrameResult = videoGetFrame(nativeContext, outputBuffer);
+    if (getFrameResult == 1) {
+      outputBuffer.shouldBeSkipped = true;
+      return null;
+    } else if (getFrameResult == -1) {
+      return new FfmpegVideoDecoderException("Buffer initialization failed.");
+    }
+    outputBuffer.format = inputBuffer.format;
+    // DecoderVideoRenderer reports the frame's raw pixel size with square pixels and ignores
+    // the format's ratio, so reinstate the anamorphic display width the extractor parsed
+    // (e.g. 720x576 flagged 16:9 -> 1024x576) by folding the ratio into width. Scaling only
+    // while the frame width still matches the declared format width keeps this idempotent
+    // across frames, whatever the native layer does to the width field.
+    if (outputBuffer.format != null
+        && outputBuffer.width == outputBuffer.format.width) {
+      outputBuffer.width =
+          displayWidth(outputBuffer.width, outputBuffer.format.pixelWidthHeightRatio);
     }
     return null;
   }
@@ -191,7 +209,12 @@ public final class FfmpegVideoDecoder
 
   private native long videoClose(long context);
 
-  private native long videoDecode(long context, ByteBuffer encoded, int length);
+  private native long videoDecode(long context, ByteBuffer encoded, int length, long timeUs);
+
+  /** The time of the picture {@link #videoGetFrame} gives next; {@link C#TIME_UNSET}: none. */
+  private native long videoGetFrameTimeUs(long context);
+
+  private native void videoDropFrame(long context);
 
   private native int videoGetFrame(long context, VideoDecoderOutputBuffer outputBuffer);
 
