@@ -63,4 +63,4 @@ check for any third-party Content ID claim that could place ads on it.
 
 ## Published video
 
-The published MotionTV promo is [MotionTV – IPTV Player for Android TV & Phone | M3U · EPG · Free App, No Ads](https://www.youtube.com/watch?v=2YRwef76Hq0).
+The published MotionTV promo is [MotionTV IPTV Player & M3U](https://www.youtube.com/watch?v=BV0nMgFe2nc).
