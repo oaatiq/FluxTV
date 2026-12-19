@@ -44,7 +44,11 @@ private class ThrowingInputStream(private val data: ByteArray, private val limit
 @Config(sdk = [34])
 class XmltvParserTest {
 
-    private val wanted = setOf("i:tf1.fr", "b:tf1.fr", "i:tf1", "b:tf1")
+    private val wanted = setOf(
+        "i:tf1.fr", "b:tf1.fr", "i:tf1", "b:tf1",
+        // A second wanted channel, for the test that one capped channel leaves room for the rest.
+        "i:france2.fr", "b:france2.fr"
+    )
 
     /** A time [offsetMs] from now, as an XMLTV guide writes it. */
     private fun at(offsetMs: Long): String = TIME_FORMAT.format(Date(System.currentTimeMillis() + offsetMs))
@@ -56,16 +60,26 @@ class XmltvParserTest {
 
     private fun parse(xml: String): XmltvResult = parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
 
-    private fun parse(stream: InputStream): XmltvResult {
+    private fun parse(xml: String, maxProgrammes: Int = XmltvParser.MAX_PROGRAMMES, maxPerChannel: Int = XmltvParser.MAX_PER_CHANNEL): XmltvResult =
+        parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)), maxProgrammes, maxPerChannel)
+
+    private fun parse(
+        stream: InputStream,
+        maxProgrammes: Int = XmltvParser.MAX_PROGRAMMES,
+        maxPerChannel: Int = XmltvParser.MAX_PER_CHANNEL
+    ): XmltvResult {
         val parser = Xml.newPullParser()
         // As GuideRepository does: guides are not always well-formed XML.
         runCatching { parser.setFeature("http://xmlpull.org/v1/doc/features.html#relaxed", true) }
         parser.setInput(stream, null)
-        return XmltvParser.parse(parser, wanted, window.from, window.to, "en")
+        return XmltvParser.parse(parser, wanted, window.from, window.to, "en", maxProgrammes, maxPerChannel)
     }
 
     private fun guide(startMs: String, stopMs: String, title: String = "Journal") =
         "<programme channel=\"tf1.fr\" start=\"$startMs\" stop=\"$stopMs\"><title>$title</title></programme>"
+
+    private fun guideOn(channel: String, startMs: String, stopMs: String, title: String) =
+        "<programme channel=\"$channel\" start=\"$startMs\" stop=\"$stopMs\"><title>$title</title></programme>"
 
     private fun withRoot(vararg elements: String) = "<tv>" + elements.joinToString("") + "</tv>"
 
@@ -175,5 +189,63 @@ class XmltvParserTest {
         assertTrue(result.root)
         assertFalse(result.brokenOff)
         assertNull(result.channels.firstOrNull())
+    }
+
+    @Test
+    fun aChannelCappedAtItsShareLeavesRoomForTheChannelsAfterIt() {
+        // One wanted channel lists far more programmes than its share keeps: it is capped there,
+        // and the wanted channel listed after it still keeps its own programmes (MTV-014).
+        val huge = (1..5).joinToString("") { guide(at(1_800_000L * it), at(1_800_000L * it + 1_800_000L), "Show $it") }
+        val france2 = guideOn("france2.fr", at(-1_800_000), at(1_800_000), "Soir")
+        val result = parse(
+            withRoot(
+                "<channel id=\"tf1.fr\"><display-name>TF1</display-name></channel>",
+                "<channel id=\"france2.fr\"><display-name>France 2</display-name></channel>",
+                huge,
+                france2
+            ),
+            maxPerChannel = 2
+        )
+        assertTrue(result.root)
+        assertFalse(result.brokenOff)
+        assertTrue("the cap is said", result.truncated)
+        val tf1 = result.channels.first { it.keys.contains("i:tf1.fr") }
+        val france2Result = result.channels.first { it.keys.contains("i:france2.fr") }
+        assertEquals("no more than the share", 2, tf1.programmes.size)
+        assertEquals("the channel after the huge one keeps its own", 1, france2Result.programmes.size)
+        assertEquals("Soir", france2Result.programmes[0].title)
+    }
+
+    @Test
+    fun entriesOutsideTheWindowChargeNothingAndAreNotACap() {
+        // Yesterday's programmes of a wanted channel, far more than the bounds keep: none is
+        // charged, and the bounds are not said to be reached for what was never kept.
+        val old = (1..5).joinToString("") {
+            guide(at(-(24 * 3_600_000L) - 1_800_000L * it), at(-(24 * 3_600_000L) - 1_800_000L * (it - 1)), "Old $it")
+        }
+        val result = parse(withRoot("<channel id=\"tf1.fr\"><display-name>TF1</display-name></channel>", old), maxProgrammes = 2)
+        assertTrue(result.root)
+        assertEquals(0, result.channels.size)
+        assertFalse("out-of-window entries never set the cap", result.truncated)
+    }
+
+    @Test
+    fun aGuideCappedAtItsTotalKeepsWhatFitsAndSaysSo() {
+        // Two wanted channels, each one programme in the window, and room for one: what came
+        // first keeps its place, the rest is left out, and the cap is said.
+        val result = parse(
+            withRoot(
+                "<channel id=\"tf1.fr\"><display-name>TF1</display-name></channel>",
+                "<channel id=\"france2.fr\"><display-name>France 2</display-name></channel>",
+                guide(at(-1_800_000), at(1_800_000)),
+                guide(at(-1_800_000), at(1_800_000), "Soir")
+            ),
+            maxProgrammes = 1
+        )
+        assertTrue(result.root)
+        assertTrue(result.truncated)
+        assertEquals(1, result.channels.size)
+        assertEquals(1, result.channels[0].programmes.size)
+        assertEquals("Journal", result.channels[0].programmes[0].title)
     }
 }

@@ -822,7 +822,8 @@ class AppViewModel(
         val message = when (outcome) {
             is GuideOutcome.Loaded ->
                 "Programme guide loaded: ${channelsText(outcome.channelCount)}" +
-                    if (outcome.brokenOff) " (the guide broke off part-way)" else ""
+                    (if (outcome.brokenOff) " (the guide broke off part-way)" else "") +
+                    (if (outcome.truncated) " (more entries were left out than the TV keeps)" else "")
             is GuideOutcome.Failed -> "Could not load the programme guide: ${outcome.reason}"
         }
         container.diagnosticsStore.append(DiagnosticsEvent(System.currentTimeMillis(), null, "guide", message))

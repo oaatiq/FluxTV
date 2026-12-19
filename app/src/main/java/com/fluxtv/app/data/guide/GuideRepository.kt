@@ -57,7 +57,7 @@ private class CachedGuide(
 
 /** How loading the guide went. [problem] is in plain words, for Settings; [reason] is for the history. */
 sealed class GuideOutcome {
-    data class Loaded(val channelCount: Int, val brokenOff: Boolean) : GuideOutcome()
+    data class Loaded(val channelCount: Int, val brokenOff: Boolean, /** Entries were left out: the guide holds more than its bounds keep. */ val truncated: Boolean) : GuideOutcome()
     data class Failed(val problem: String, val reason: String) : GuideOutcome()
 }
 
@@ -188,6 +188,7 @@ class GuideRepository(
         try {
             val all = ArrayList<GuideChannel>()
             var brokenOff = false
+            var truncated = false
             var failure: GuideOutcome.Failed? = null
             for (source in sources.take(MAX_SOURCES)) {
                 try {
@@ -211,6 +212,7 @@ class GuideRepository(
                     } else {
                         all.addAll(result.channels)
                         brokenOff = brokenOff || result.brokenOff
+                        truncated = truncated || result.truncated
                     }
                 } catch (e: GuideHttpException) {
                     failure = failure ?: GuideOutcome.Failed(httpProblem(e.code), "HTTP ${e.code}")
@@ -235,16 +237,17 @@ class GuideRepository(
                 if (_guide.value.playlistId != playlistId) _guide.value = Guide.EMPTY
                 return failure
             }
-            if (brokenOff && failure == null) {
-                // Every guide was read only part-way (a dropped connection): what was read before
-                // the break is real, and is shown, but it may be far less than the guide there is
-                // was. A current guide made for the same playlist is not displaced by less of the
-                // same thing; the hourly look fetches it again.
+            if ((brokenOff || truncated) && failure == null) {
+                // Every guide was read only part-way (a dropped connection), or holds more than
+                // its bounds keep: what was read is real, and is shown, but it may be far less
+                // than the guide there is was. A current guide made for the same playlist is not
+                // displaced by less of the same thing; the hourly look fetches it again.
                 val there = _guide.value
                 if (there.playlistId == playlistId && there.updatedAtMs > 0L && there.channelCount > all.size) {
                     return GuideOutcome.Failed(
-                        "The programme guide could only partly be read just now; the one there is stays.",
-                        "partly read"
+                        if (truncated) "The programme guide holds more than the $thisDevice keeps; the one there is stays."
+                        else "The programme guide could only partly be read just now; the one there is stays.",
+                        if (truncated) "more than is kept" else "partly read"
                     )
                 }
             }
@@ -260,7 +263,7 @@ class GuideRepository(
                 guide.madeFor(channels)
                 _guide.value = guide
                 save(now, sources, playlistId, all, wantedHashes)
-                return GuideOutcome.Loaded(guide.channelCount, brokenOff)
+                return GuideOutcome.Loaded(guide.channelCount, brokenOff, truncated)
             } catch (_: OutOfMemoryError) {
                 all.clear()
                 if (_guide.value.playlistId != playlistId) _guide.value = Guide.EMPTY

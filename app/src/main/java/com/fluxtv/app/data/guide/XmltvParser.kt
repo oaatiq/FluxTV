@@ -10,7 +10,9 @@ class XmltvResult(
     val channels: List<GuideChannel>,
     val brokenOff: Boolean,
     /** Whether the document was rooted in `<tv>`; anything else is not an XMLTV guide. */
-    val root: Boolean
+    val root: Boolean,
+    /** Whether entries were left out because a bound was reached: what was read is not the whole guide. */
+    val truncated: Boolean
 )
 
 /**
@@ -20,24 +22,38 @@ class XmltvResult(
  * megabytes, so nothing is held but what the TV will show: the programmes of the channels [wanted]
  * names (see [Guide.keysOf]) that end after [fromMs] and start before [toMs], with their titles only.
  * A guide that breaks off (a bad character, a dropped connection) keeps what was read before.
- * A document not rooted in `<tv>` (an error page, another format) is not a guide at all: nothing
- * of it is kept, however much its elements happen to look like ones.
+ * One too full for its bounds (the whole guide, or one channel of it) keeps what fits, and says it
+ * was capped. A document not rooted in `<tv>` (an error page, another format) is not a guide at
+ * all: nothing of it is kept, however much its elements happen to look like ones.
  */
 object XmltvParser {
 
     /** Enough for a few thousand channels over a day and a half; a guide with more stops there. */
     const val MAX_PROGRAMMES = 250_000
 
+    /** The most programmes one channel can keep in the window; a channel that lists more stops there, so that it cannot take the room of the channels that follow it. */
+    const val MAX_PER_CHANNEL = 1_000
+
     /**
      * [language]: the TV's language ("fr"); a programme with titles in several languages shows the
-     * one in it, else its first.
+     * one in it, else its first. [maxProgrammes] and [maxPerChannel] bound what is kept (the tests
+     * pass smaller ones than the real bounds).
      */
-    fun parse(parser: XmlPullParser, wanted: Set<String>, fromMs: Long, toMs: Long, language: String): XmltvResult {
+    fun parse(
+        parser: XmlPullParser,
+        wanted: Set<String>,
+        fromMs: Long,
+        toMs: Long,
+        language: String,
+        maxProgrammes: Int = MAX_PROGRAMMES,
+        maxPerChannel: Int = MAX_PER_CHANNEL
+    ): XmltvResult {
         // By the guide's own channel id: the keys of each channel the playlist has.
         val kept = HashMap<String, List<String>>()
         val programmes = HashMap<String, ArrayList<Programme>>()
         val titles = HashMap<String, String>()
         var total = 0
+        var truncated = false
         var brokenOff = false
         // What the document is rooted in is what says it is an XMLTV guide at all: an error page
         // sent in its place, or another format, is not one, whatever its elements happen to be named.
@@ -54,7 +70,7 @@ object XmltvParser {
                     if (!root) {
                         // The first element decides. Past it, only channel and programme are read;
                         // their nested tags (a `<desc>` with a `<title>` in it) are not roots.
-                        if (parser.name != "tv") return XmltvResult(emptyList(), false, false)
+                        if (parser.name != "tv") return XmltvResult(emptyList(), false, false, false)
                         root = true
                         event = parser.next()
                         continue
@@ -76,16 +92,26 @@ object XmltvParser {
                                 val keys = Guide.idKeys(id)
                                 if (keys.any { it in wanted }) kept[id] = keys
                             }
-                            if (id == null || id !in kept || total >= MAX_PROGRAMMES) {
+                            if (id == null || id !in kept) {
                                 skip(parser)
                             } else {
                                 val start = parseTime(parser.getAttributeValue(null, "start"))
                                 val stop = parseTime(parser.getAttributeValue(null, "stop"))
-                                val title = readTitle(parser, language)
-                                if (start != null && title != null && start < toMs && (stop == null || stop > fromMs)) {
-                                    val shared = titles.getOrPut(title) { title }
-                                    programmes.getOrPut(id) { ArrayList() }.add(Programme(start, stop ?: UNKNOWN_END, shared))
-                                    total++
+                                val inWindow = start != null && start < toMs && (stop == null || stop > fromMs)
+                                if (inWindow && (total >= maxProgrammes || (programmes[id]?.size ?: 0) >= maxPerChannel)) {
+                                    // The room the bounds keep goes to what came first: a channel
+                                    // that lists more than its share stops there, so that the
+                                    // channels after it keep theirs. That the guide was capped is
+                                    // said, for a fuller one there is not to be traded away for less.
+                                    truncated = true
+                                    skip(parser)
+                                } else {
+                                    val title = readTitle(parser, language)
+                                    if (start != null && title != null && inWindow) {
+                                        val shared = titles.getOrPut(title) { title }
+                                        programmes.getOrPut(id) { ArrayList() }.add(Programme(start, stop ?: UNKNOWN_END, shared))
+                                        total++
+                                    }
                                 }
                             }
                         }
@@ -100,7 +126,7 @@ object XmltvParser {
             val keys = kept[id] ?: return@mapNotNull null
             GuideChannel(keys, tidy(list, fromMs))
         }
-        return XmltvResult(channels.filter { it.programmes.isNotEmpty() }, brokenOff, root)
+        return XmltvResult(channels.filter { it.programmes.isNotEmpty() }, brokenOff, root, truncated)
     }
 
     private const val UNKNOWN_END = Long.MIN_VALUE
