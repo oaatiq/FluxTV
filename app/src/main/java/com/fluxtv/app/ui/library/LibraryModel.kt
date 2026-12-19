@@ -224,6 +224,10 @@ class LibraryModel(
     private val indexBuilds = HashMap<LibraryKind, Deferred<CatalogueIndex?>>()
     private val indexFailedAt = HashMap<LibraryKind, Long>()
 
+    /** Bumped by [makeRoom]; a build started before it does not put back what trimming let go of. */
+    @Volatile
+    private var trimGeneration = 0
+
     /** Pages being read from the provider, by [detailKey]: a page opened while its prefetch runs waits for it. */
     private val detailReads = HashMap<String, Deferred<LibraryResult<Saved<Any>>>>()
     private var prefetchJob: Job? = null
@@ -632,10 +636,11 @@ class LibraryModel(
         val account = login ?: return
         val store = store ?: return
         if (indexBuilds[kind]?.isActive == true) return
+        val generation = trimGeneration
         scope.launch {
             val index = indexes[kind] ?: withContext(Dispatchers.IO) { store.index(account, kind) }
             if (login?.sameAccount(account) != true) return@launch
-            if (index != null && indexes[kind] == null) indexes[kind] = index
+            if (index != null && indexes[kind] == null && trimGeneration == generation) indexes[kind] = index
             val stale = index == null || now() - index.builtAtMs > INDEX_MAX_AGE_MS || !index.knowsCategories
             val failedAt = indexFailedAt[kind]
             if (stale && (failedAt == null || now() - failedAt > INDEX_RETRY_MS)) buildIndex(account, kind, index?.size ?: 0)
@@ -645,6 +650,7 @@ class LibraryModel(
     private fun buildIndex(account: XtreamLogin, kind: LibraryKind, previousSize: Int) {
         val store = store ?: return
         if (indexBuilds[kind]?.isActive == true) return
+        val generation = trimGeneration
         _state.update { it.copy(indexing = it.indexing + (kind to 0)) }
         val build = scope.async {
             val started = now()
@@ -657,7 +663,7 @@ class LibraryModel(
                 if (login?.sameAccount(account) != true) return@async null
                 when (result) {
                     is LibraryResult.Ok -> {
-                        indexes[kind] = result.value
+                        if (trimGeneration == generation) indexes[kind] = result.value
                         indexFailedAt.remove(kind)
                         log("Read the ${result.value.size} ${noun(kind)} for search in ${(now() - started) / 100 / 10.0} s")
                         result.value
@@ -673,6 +679,8 @@ class LibraryModel(
             }
         }
         indexBuilds[kind] = build
+        // The coordination map keeps only jobs still running: a finished one would hold its whole catalogue.
+        build.invokeOnCompletion { indexBuilds.remove(kind, build) }
     }
 
     // ---- a film's or a series' page ----
@@ -1006,10 +1014,17 @@ class LibraryModel(
      */
     private fun makeRoom() {
         if (lowMemory) {
+            trimGeneration++
             cache.trim()
             indexes.clear()
         }
     }
+
+    /** Builds still registered in the coordination map; for tests of the low-memory path. */
+    internal fun pendingIndexBuilds(): Int = indexBuilds.size
+
+    /** Whether the index of [kind] is in memory; for tests of the low-memory path. */
+    internal fun hasIndex(kind: LibraryKind): Boolean = indexes.containsKey(kind)
 
     /**
      * Back from the player. A series' page then has the focus on the episode just watched, or on the

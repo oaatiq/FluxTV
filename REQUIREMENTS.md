@@ -753,7 +753,9 @@ sections) is met in this implementation.
   Languages first in it. The catalogue is read one category at a time and kept 3 h; search streams the whole
   list and keeps the matches (`XtreamLibrary`), a list a panel sends as an object as well
   (`forEachEntry`). An answer too large for the memory free fails as `TOO_LARGE`, said and not
-  retried by itself. Live TV is stopped (its connection closed) while it
+  retried by itself. A finished index build leaves the coordination map once done, so it holds no
+  catalogue in memory; on a low-memory device the indexes let go as a film starts, and a build that
+  answers afterwards does not put them back (the box's copy serves the next search) (`LibraryModel`). Live TV is stopped (its connection closed) while it
   is open and tuned again after. Films and episodes play in a player of their own (`VodPlayer`,
   `VodPlayerFactory`), with FluxTV's own controls for remote and touch (`FilmControls`: play/pause,
   time bar with 10 s steps sought 0.7 s after the last press, 10 s back, 30 s forward, previous and
