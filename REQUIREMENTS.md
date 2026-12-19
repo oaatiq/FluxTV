@@ -785,7 +785,8 @@ sections) is met in this implementation.
   network returns (`NetworkImage`). The film player's six tries (`VodRecovery`) are followed by
   healing behind its error screen, every 30 s (60 s for 403/429/458/509) and on the network's
   return, for as long as it is on screen (`healsFrom`, `healRoundMs`); a stall says why after 8 s
-  and is reconnected once it has filled no further for 28 s (`stuckAfter`); a lost network is said
+  and is reconnected once it has filled no further for 28 s (`stuckAfter`), as is a try to start again
+  that the provider leaves unanswered; a lost network is said
   at the top right while the buffer plays. On a TV the grid shows two whole rows (`TvPosterGrid`),
   scrolls a row at a time (`RowScroll`) and pages two rows on CH+ CH− (`pageJumpTarget`); a
   category can be sorted (`GridOrder`). A name's language label is a badge (`LanguageTags`), and

@@ -172,18 +172,14 @@ fun VodPlayer(
         model.recordProgress(playable, position, if (duration == C.TIME_UNSET) 0 else duration)
     }
 
-    // Set to [watchStall] just below. The recovery jobs ask for a fresh look at the stall after their
-    // prepare(), which can have begun one that no later change of state would answer; the look needs
-    // [reconnectStall], which needs the jobs, so it is reached through here.
-    var recheckStall: () -> Unit = {}
     // Set once [reconnectStall] is declared: the stall's own look reaches it through here, for it in
-    // turn needs the recovery jobs above it.
+    // turn needs the recovery jobs, which need the look.
     var doReconnectStall: (String, Boolean) -> Unit = { _, _ -> }
 
-    // A film stopped to load, on screen and with nothing else said: after a moment the screen says why
-    // ([stalled]), and one that fills up no further is reconnected. Looked at again at every change of
-    // the player's state — and asked again after a recovery's prepare() ([recheckStall]) — the look
-    // ends with the stall.
+    // A film stopped to load, on screen: after a moment the screen says why ([stalled]), and one that
+    // fills up no further is reconnected. Looked at again at every change of the player's state; the
+    // look ends with the stall. Not while a try only waits for its time, nor on the error screen, whose
+    // background tries end by their loads' own timeouts.
     fun watchStall() {
         val stalling = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady &&
             error == null && recovery.retry?.isActive != true
@@ -240,11 +236,13 @@ fun VodPlayer(
             lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
             // Where it stopped, in the episode it stopped in.
             resumeAt?.let { (i, at) -> player.seekTo(i, at) }
+            // The wait is over, and what comes is the film loading, watched as any of its stalls: said
+            // here, before prepare(), which tells of it at once and nothing after. With this try still
+            // counted as waiting, one that the provider left unanswered was not looked at at all.
+            recovery.retry = null
             player.prepare()
-            // What prepare() told before this job ended: it can have started to buffer at once, and
-            // with no further change of state after it no listener says so (watchStall's look at the
-            // stall would then never start).
-            recheckStall()
+            // Nor does prepare() tell anything of a film that Play has set loading meanwhile.
+            watchStall()
         }
     }
 
@@ -269,9 +267,6 @@ fun VodPlayer(
             }
             resumeAt?.let { (i, at) -> player.seekTo(i, at) }
             player.prepare()
-            // What prepare() told before this job ended, as recoverLater above: a stall that began
-            // with it is watched for, with no further change of state needed.
-            recheckStall()
         }
     }
 
@@ -299,9 +294,6 @@ fun VodPlayer(
         }
     }
 
-    // Set here to [watchStall]: the recovery jobs ask for a fresh look at the stall after their
-    // prepare(), and this is the first place it can be set after the look's whole path exists.
-    recheckStall = { watchStall() }
     doReconnectStall = { reason, usesATry -> reconnectStall(reason, usesATry) }
 
     DisposableEffect(player) {
