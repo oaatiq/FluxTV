@@ -928,7 +928,9 @@ sections) is met in this implementation.
   the quick setup (`exitAdmin`). Once a PIN is set, Settings and its PIN come first, as before.
 - **Errors keep what was typed** — a refused sign-in or link comes back with the reason, *Nothing was
   changed*, and the fields as typed (`Draft`); with a remote, the focus is on the button that
-  retries.
+  retries. The demo has no form of its own: on the TV's choice screen, a failed download of the demo
+  channels is said under the cards and OK waits on the demo card to try again (`chooseState`,
+  unit-tested).
 - **Back** steps back a screen; on the first it leaves the app; while loading it waits. On standby,
   once channels have loaded, it closes to TV like Settings (`closeSettingsForStandby`).
 

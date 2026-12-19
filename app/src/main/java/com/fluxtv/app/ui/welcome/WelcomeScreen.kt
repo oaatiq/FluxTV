@@ -179,7 +179,7 @@ fun WelcomeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
                     WelcomePage.START ->
                         if (touch) TouchStart(state, vm, draft, onSignIn = { page = WelcomePage.SIGN_IN }, onLink = { page = WelcomePage.LINK }, onPhone = { page = WelcomePage.PHONE })
                         else TvStart(state, vm, onRemote = { page = WelcomePage.CHOOSE })
-                    WelcomePage.CHOOSE -> TvChoose(vm, onSignIn = { page = WelcomePage.SIGN_IN }, onLink = { page = WelcomePage.LINK }, onPhone = { page = WelcomePage.START })
+                    WelcomePage.CHOOSE -> TvChoose(state, vm, onSignIn = { page = WelcomePage.SIGN_IN }, onLink = { page = WelcomePage.LINK }, onPhone = { page = WelcomePage.START })
                     WelcomePage.SIGN_IN -> SignInPage(state, vm, draft, onBack = { page = if (touch) WelcomePage.START else WelcomePage.CHOOSE })
                     WelcomePage.LINK -> LinkPage(state, vm, draft, onSignIn = { page = WelcomePage.SIGN_IN }, onBack = { page = if (touch) WelcomePage.START else WelcomePage.CHOOSE })
                     WelcomePage.PHONE -> TouchPhonePage(state, onBack = { page = WelcomePage.START }, onNewCode = vm::startPhoneSetup)
@@ -422,9 +422,18 @@ private fun TvStart(state: UiState, vm: AppViewModel, onRemote: () -> Unit) {
  * provider yet. A file, a name and the rest are in Settings, one button away.
  */
 @Composable
-private fun TvChoose(vm: AppViewModel, onSignIn: () -> Unit, onLink: () -> Unit, onPhone: () -> Unit) {
+private fun TvChoose(state: UiState, vm: AppViewModel, onSignIn: () -> Unit, onLink: () -> Unit, onPhone: () -> Unit) {
+    // The demo has no form of its own, so its add is answered here: a failure is said under the
+    // cards, and OK waits on the demo card to try again. Anything else keeps its own place —
+    // loading and All set take the whole screen, a refused sign-in or link comes back in its form.
+    val choose = chooseState(state.addStatus)
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    val demo = remember { FocusRequester() }
+    LaunchedEffect(choose) {
+        runCatching {
+            if (choose is ChooseState.Failed) demo.requestFocus() else first.requestFocus()
+        }
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -460,8 +469,12 @@ private fun TvChoose(vm: AppViewModel, onSignIn: () -> Unit, onLink: () -> Unit,
                 "No provider yet",
                 "Free test channels, to see how $AppName works.",
                 sample = null,
-                modifier = card
+                modifier = card.then(if (choose is ChooseState.Failed) Modifier.focusRequester(demo) else Modifier)
             ) { addDemo(vm) }
+        }
+        if (choose is ChooseState.Failed) {
+            Spacer(Modifier.height(16.dp))
+            Failure(state)
         }
         Spacer(Modifier.height(20.dp))
         ButtonRow(spacing = 14.dp) {
