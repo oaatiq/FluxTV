@@ -194,14 +194,16 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
     }
 
     BackHandler(enabled = true) {
-        when {
+        when (backAction(state.overlay, listMore, state.channels.isNotEmpty())) {
             // More beside the channels closes first, the focus staying on the same channel.
-            state.overlay == EasyOverlay.CHANNEL_LIST && listMore -> listMore = false
+            BackAction.CLOSE_MORE -> listMore = false
             // The channel list, whichever of its columns has focus, is the last stop: Back leaves the
-            // app. (◀ is what steps from the channels to the categories and Settings.)
-            state.overlay == EasyOverlay.CHANNEL_LIST -> onExit()
-            state.overlay != EasyOverlay.NONE -> vm.closeOverlay()
-            else -> vm.openChannelList()
+            // app. (◀ is what steps from the channels to the categories and Settings.) With no
+            // channels there is no list to open, so Back leaves the app straight away instead of
+            // answering with nothing.
+            BackAction.EXIT, BackAction.EXIT_EMPTY -> onExit()
+            BackAction.CLOSE_OVERLAY -> vm.closeOverlay()
+            BackAction.OPEN_LIST -> vm.openChannelList()
         }
     }
 }

@@ -126,6 +126,10 @@ sections) is met in this implementation.
   ring fills: in Settings the rest of the hold, and its key repeats, would press what has the focus.
   Only the ring is drawn again at each frame; a stream notice in the middle gives way to it while OK
   is held. Not with no channels, where any press of OK opens Settings.
+- **Back always answers on the picture** — with channels, Back opens the channel list as always; with
+  none (a configured TV that starts offline), where there is no list to open, Back leaves the app like
+  the list's Back does (`backAction`, unit-tested), instead of answering with nothing and leaving the
+  Viewer stuck.
 
 ## 8–9. Channel list & favorites
 - **REQ-CH-001/002/004** — `ChannelListOverlay` shows number/name/logo/★/current.
