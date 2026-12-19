@@ -135,7 +135,8 @@ private val NAVIGATION_KEYS = setOf(
  * [shown] is kept by [VodPlayer], which places its notices by it. [active]: false while the error
  * screen is over the film, whose buttons have the focus then. [rootFocus]: the focus while the controls
  * are away, so that the remote's keys still come here. [hasQueue]: episodes, one after another, which
- * have the previous and next buttons.
+ * have the previous and next buttons. [onLiveTv]: back to live TV, the row's last button; by touch it
+ * is the chip above the film's name instead, which [VodPlayer] shows itself.
  */
 @Composable
 internal fun FilmControls(
@@ -145,6 +146,8 @@ internal fun FilmControls(
     active: Boolean,
     rootFocus: FocusRequester,
     hasQueue: Boolean,
+    /** Goes back to live TV at once, as the library's own back handlers do. */
+    onLiveTv: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val touch = LocalTouchUi.current
@@ -366,6 +369,13 @@ internal fun FilmControls(
                         ControlButton(painterResource(R.drawable.ic_subtitles), choices.title, focusRequester = tracksFocus) {
                             touches++
                             panelOpen = true
+                        }
+                    }
+                    // By touch the chip above the film's name carries it, so the row stays as it was.
+                    if (!touch) {
+                        ControlButton(painterResource(R.drawable.ic_live_tv), "Live TV") {
+                            touches++
+                            onLiveTv()
                         }
                     }
                 }

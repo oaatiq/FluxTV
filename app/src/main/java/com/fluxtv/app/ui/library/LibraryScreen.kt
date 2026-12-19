@@ -223,6 +223,7 @@ fun LibraryScreen(state: UiState, vm: AppViewModel, onFullscreen: (Boolean) -> U
             maxVideoHeight = state.settings.maxVideoHeight,
             networkStatus = vm.networkStatus,
             networkReturns = vm.networkReturns,
+            onLiveTv = vm::closeLibrary,
             onFullscreen = onFullscreen
         )
         detail is LibraryDetail.Movie -> MoviePage(detail, model, watched, lib.playlistId.orEmpty(), onBack = vm::libraryBack)

@@ -58,6 +58,7 @@ import com.fluxtv.app.playback.VodPlayerFactory
 import com.fluxtv.app.playback.VodRecovery
 import com.fluxtv.app.ui.components.ButtonRow
 import com.fluxtv.app.ui.components.FluxButton
+import com.fluxtv.app.ui.components.TouchBackButton
 import com.fluxtv.app.ui.components.overscan
 import com.fluxtv.app.ui.easymode.ConnectionBadge
 import com.fluxtv.app.ui.easymode.ConnectionNotice
@@ -134,7 +135,9 @@ fun VodPlayer(
     networkStatus: StateFlow<NetworkStatus>,
     /** Goes up each time the network comes back, or another takes over (NetworkMonitor.returns). */
     networkReturns: StateFlow<Int>,
-    onFullscreen: (Boolean) -> Unit
+    onFullscreen: (Boolean) -> Unit,
+    /** Leaves the film at once for live TV, as [AppViewModel.closeLibrary] does from the grid. */
+    onLiveTv: () -> Unit
 ) {
     val context = LocalContext.current
     val touch = LocalTouchUi.current
@@ -624,7 +627,8 @@ fun VodPlayer(
             onShownChange = { controlsShown = it },
             active = error == null,
             rootFocus = controlsFocus,
-            hasQueue = request.queue.size > 1
+            hasQueue = request.queue.size > 1,
+            onLiveTv = onLiveTv
         )
 
         if (playable != null && (controlsShown || error != null)) {
@@ -634,6 +638,12 @@ fun VodPlayer(
                     .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
                     .padding(horizontal = if (touch) 24.dp else 48.dp, vertical = if (touch) 16.dp else 27.dp)
             ) {
+                // By touch, the way out to live TV sits above the film's name, as the pages' chips do; with
+                // a remote, the controls' Live TV button carries it instead.
+                if (touch) {
+                    TouchBackButton("Live TV", onClick = onLiveTv)
+                    Spacer(Modifier.height(6.dp))
+                }
                 BasicText(
                     playable.title,
                     maxLines = 1,
