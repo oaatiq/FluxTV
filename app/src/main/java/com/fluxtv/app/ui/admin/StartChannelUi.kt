@@ -365,8 +365,13 @@ private fun TouchStartChannelList(state: UiState, info: StartChannelInfo, choose
     val index = remember(lineup) { ChannelSearchIndex(lineup) }
     val found = rememberChannelSearch(index, query)
     val channels = if (query.isBlank()) lineup else found?.channels ?: lineup
-    val startIndex = remember(lineup) { lineup.indexOfFirst { it.stableId == firstInList(state, info) }.coerceAtLeast(0) }
-    // A search's list starts at its top; the whole list, at the channel chosen.
+    // A search's list starts at its top; the whole list, at the channel chosen. The channel is
+    // resolved once, before the look through the lineup: asking for it again for each channel
+    // would go through the lineup once for every channel of it.
+    val startIndex = remember(lineup) {
+        val startId = firstInList(state, info)
+        lineup.indexOfFirst { it.stableId == startId }.coerceAtLeast(0)
+    }
     val listState = remember(lineup, found?.query, query.isBlank()) {
         LazyListState(firstVisibleItemIndex = if (query.isBlank()) (startIndex - 1).coerceAtLeast(0) else 0)
     }
