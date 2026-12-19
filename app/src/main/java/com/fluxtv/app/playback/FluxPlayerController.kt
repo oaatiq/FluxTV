@@ -865,12 +865,20 @@ class FluxPlayerController(
         // Off screen (Settings, another app, standby) nobody is watching, and the way back re-tunes or
         // retries anyway; re-preparing here started the channel's sound over whatever was on screen.
         if (!onScreen) return
-        if (currentChannel != null && waitingToPlayAgain()) connectOnNetwork("network restored")
+        if (currentChannel != null && waitingToPlayAgain() && !stillCannotPlay()) connectOnNetwork("network restored")
     }
 
     /** The channel is waiting for a retry, or failed and is tried again in the background. */
     private fun waitingToPlayAgain(): Boolean =
         _status.value.phase == PlaybackPhase.RECOVERING || _status.value.phase == PlaybackPhase.FAILED
+
+    /**
+     * Whether the standing failure is one nothing brings back ([PlaybackProblem.healing] false, e.g.
+     * a channel this TV cannot decode, or one that is protected): the network coming back must not
+     * reopen it, the Viewer would only wait out another round of the same (MTV-023). Manual retry
+     * and tuning another channel stay free to try.
+     */
+    private fun stillCannotPlay(): Boolean = _status.value.problem?.healing == false
 
     /**
      * Connects the channel again at once, the network having come back or changed: the failures so far
@@ -918,7 +926,8 @@ class FluxPlayerController(
         if (!onScreen) return
         val p = bundle?.player ?: return
         if (currentChannel == null) return
-        if (waitingToPlayAgain() || p.playbackState == Player.STATE_BUFFERING) connectOnNetwork("another network took over")
+        if ((waitingToPlayAgain() && !stillCannotPlay()) || p.playbackState == Player.STATE_BUFFERING)
+            connectOnNetwork("another network took over")
     }
 
     /**
@@ -1027,14 +1036,23 @@ class FluxPlayerController(
      * sound output, while the TV set or an amplifier sets the HDMI sound up again.
      */
     private fun retryDecoderOnce() {
-        decoderRetried = true
-        updateStatus(PlaybackPhase.RECOVERING, message = null, prompt = false)
-        retryJob?.cancel()
-        retryJob = scope.launch {
-            delay(DECODER_RETRY_DELAY_MS)
-            reprepareCurrent("decoder error, trying once more")
+        // A terminal failure (no decoder for the format, a protected stream) does not say the
+        // decoder was merely busy: retrying it once more just adds the same wait (MTV-023). A
+        // transient decoder fault keeps its bounded retry, and Try again is not routed through
+        // this, so it still retries a channel that cannot play.
+        if (!retryingTerminal) {
+            decoderRetried = true
+            updateStatus(PlaybackPhase.RECOVERING, message = null, prompt = false)
+            retryJob?.cancel()
+            retryJob = scope.launch {
+                delay(DECODER_RETRY_DELAY_MS)
+                reprepareCurrent("decoder error, trying once more")
+            }
         }
     }
+
+    /** Set while retrying a decoder failure the error mapper has classed as terminal. */
+    private var retryingTerminal = false
 
     /**
      * Some IPTV addresses serve an HLS playlist without ".m3u8" in their path. The player then takes
@@ -2113,7 +2131,11 @@ class FluxPlayerController(
                         )
                         _decoderSurfaceRebuildWanted.tryEmit(Unit)
                     }
+                    // A CANNOT_PLAY decoder failure (nothing this TV has decodes the format) gets no
+                    // further try: the failure stands at once (MTV-023).
+                    retryingTerminal = mapped.problem == PlaybackProblem.CANNOT_PLAY
                     retryDecoderOnce()
+                    retryingTerminal = false
                 }
                 mapped.keepTrying -> failAndKeepTrying(mapped.userMessage, mapped.technical, mapped.problem)
                 else -> updateStatus(PlaybackPhase.FAILED, mapped.userMessage, prompt = true, problem = mapped.problem)
