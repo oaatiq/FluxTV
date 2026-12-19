@@ -77,6 +77,9 @@ class Guide(
     private val found = ConcurrentHashMap<Channel, List<Programme>>()
 
     fun programmesFor(channel: Channel): List<Programme>? {
+        // Nothing to match on — the shared empty guide: answered before anything is remembered, so
+        // browsing many channels with no guide keeps none of them in it.
+        if (byKey.isEmpty()) return null
         found[channel]?.let { return it.takeUnless { list -> list === NONE } }
         val list = lookUp(channel)
         // Bounded, for a playlist larger than anyone scrolls through: it starts again.

@@ -45,6 +45,14 @@ class GuideLookupTest {
     }
 
     @Test
+    fun theSharedEmptyGuideRemembersNoChannelItHasNothingToMatchOn() {
+        repeat(3) { i -> assertNull(Guide.EMPTY.programmesFor(channel("Unknown $i", number = i))) }
+        // A populated guide that simply has no programmes keeps its useful memoization.
+        assertNull(guide.programmesFor(channel("Arte")))
+        assertNull(guide.programmesFor(channel("Arte")))
+    }
+
+    @Test
     fun aChannelRenamedByARefreshIsLookedUpAgain() {
         // Same identity, another name: what the guide finds goes by the channel as it is now.
         assertNull(guide.programmesFor(channel("Arte")))
