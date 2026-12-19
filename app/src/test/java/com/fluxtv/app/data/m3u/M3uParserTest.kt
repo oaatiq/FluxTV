@@ -90,6 +90,64 @@ class M3uParserTest {
         assertEquals(1, parsed.notAddresses)
     }
 
+    /** A broken record's VLC options must not pass to the next record (MTV-020). */
+    @Test
+    fun aRecordWithOutAnAddressLeavesItsVlcOptionsBehind() {
+        val parsed = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1,Agent
+            #EXTVLCOPT:http-user-agent=abandoned/1.0
+            #EXTVLCOPT:http-referrer=http://gone.example/
+            #EXTINF:-1,Fresh
+            http://a.example/2.ts
+            """.trimIndent()
+        )
+        assertEquals(1, parsed.entries.size)
+        assertEquals("Fresh", parsed.entries[0].name)
+        assertEquals(null, parsed.entries[0].userAgent)
+        assertEquals(null, parsed.entries[0].referer)
+    }
+
+    /** Options before the address still belong to their own record: harmless text changes nothing. */
+    @Test
+    fun aRecordKeepsItsOwnOptionsAcrossHarmlessTextBetweenItAndItsAddress() {
+        val parsed = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1,Agent
+            #EXTVLCOPT:http-user-agent=own/2.0
+            #EXTVLCOPT:http-referrer=http://own.example/
+            (stream offline)
+            #EXTGRP:Agents
+            http://a.example/3.ts
+            """.trimIndent()
+        )
+        assertEquals(1, parsed.entries.size)
+        assertEquals("own/2.0", parsed.entries[0].userAgent)
+        assertEquals("http://own.example/", parsed.entries[0].referer)
+        assertEquals("Agents", parsed.entries[0].group)
+    }
+
+    /** A record with no options of its own stays clean after one that had them. */
+    @Test
+    fun aRecordAfterOneWithOptionsStaysCleanWhenItHasNoneOfItsOwn() {
+        val parsed = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1,Agent
+            #EXTVLCOPT:http-user-agent=own/2.0
+            http://a.example/3.ts
+            #EXTINF:-1,Plain
+            http://a.example/4.ts
+            """.trimIndent()
+        )
+        assertEquals(2, parsed.entries.size)
+        assertEquals("own/2.0", parsed.entries[0].userAgent)
+        assertEquals(null, parsed.entries[1].userAgent)
+        assertEquals(null, parsed.entries[1].referer)
+    }
+
     @Test
     fun everyKindOfStreamAddressIsAChannel() {
         val addresses = listOf(

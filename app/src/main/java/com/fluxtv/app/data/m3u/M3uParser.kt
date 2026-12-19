@@ -121,6 +121,10 @@ object M3uParser {
                     }
 
                     line.startsWith("#EXTINF", ignoreCase = true) -> {
+                        // The record boundary: a record that had VLC options but no address must not
+                        // pass them to the next one (MTV-020), any more than its other metadata.
+                        userAgent = null
+                        referer = null
                         val attrs = HashMap<String, String>()
                         for (m in ATTR.findAll(line)) {
                             attrs[m.groupValues[1].lowercase()] = m.groupValues[2]
