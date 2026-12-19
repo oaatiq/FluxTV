@@ -681,9 +681,13 @@ sections) is met in this implementation.
   type with no player module (RTSP, Smooth Streaming) reads "Unable to play this channel" instead of
   closing the app (`FluxPlayerController.load`). Live TV never pauses itself when the audio output
   changes (HDMI counts as one), and picking the channel already on screen plays it on. An address
-  whose format the player cannot recognise (HLS served without ".m3u8") is tried once as HLS, and
-  one that plays that way is opened as HLS from then on (`tryAsHls`). A ".m3u" address is opened as
-  HLS from its first try, and as it is if it turns out not to be HLS (`firstTryAsHls`, `tryAsPlain`).
+  whose format the player cannot recognise (HLS served without ".m3u8") is tried once as HLS
+  (`tryAsHls`). A ".m3u" address is opened as HLS from its first try, and as it is if what comes is
+  not an HLS playlist (`firstTryAsHls`, `tryAsPlain`). Only a channel that plays settles which way its
+  address goes, and is opened that way from then on. A provider that is down for a moment can send a
+  web page in a channel's place, as a good answer: that counts for nothing, a channel that was playing
+  is tried again as it was, and each background round opens the address as a tune does (`tryOtherWay`,
+  `startFormat`, `ChannelFormatTest`).
   What such an address turned out to be is kept across starts, as a hash of the address, for the
   latest 3,000 (`StreamTypeStore`, unit-tested): its first try is right after a restart too, and a
   provider that changes a stream still gets the other way tried. Kodi-style headers after "|" in an address are sent as headers
@@ -847,8 +851,11 @@ sections) is met in this implementation.
   Android says about the network (an HTTP answer counts as proof the network works); a channel that
   keeps being refused or not found has the playlist reloaded, at most every 30 min, and a new
   address in it is tried at once; a decoder that would not start, or failed mid-stream, is tried
-  again too. A channel that cannot
-  play at all (DRM-protected, or nothing this TV can decode) says so at once and is not retried. A
+  again too. A channel that such a try has brought back, and that stops again before it has played
+  for 20 s, gets one quick retry before the screen says once more that it is not on
+  (`RecoveryPolicy.healed`, `HealedChannelTest`): a provider coming back is not steady at once. A
+  channel that cannot play at all (DRM-protected, or nothing this TV can decode) says so at once and
+  is not retried. A
   picture that stops while the sound plays on (no new frame for 6 s after frames had been coming)
   gets a fresh decoder, 3 times at once per tune; after those, *The picture has stopped.* is shown
   and the decoder restarted every 30 s while it stays stopped (`startFrozenPictureWatch`).

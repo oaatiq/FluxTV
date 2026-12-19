@@ -89,4 +89,35 @@ class RecoveryPolicyTest {
         policy.reset()
         assertTrue(policy.canRetry(PlaybackProblem.REFUSED))
     }
+
+    @Test
+    fun aChannelABackgroundRoundBroughtBackGetsOneQuickRetryWhateverStopsIt() {
+        for (problem in PlaybackProblem.entries) {
+            val policy = RecoveryPolicy()
+            policy.parkForHealing()
+            policy.healed()
+            assertTrue("$problem", policy.canRetry(problem, answered = true))
+            assertEquals("a quick one", 1_000L, policy.nextDelayMs())
+            assertFalse("and no more of them", policy.canRetry(problem, answered = true))
+            // The next round that brings it back gives one again, not two.
+            policy.parkForHealing()
+            policy.healed()
+            policy.nextDelayMs()
+            assertFalse(policy.canRetry(problem))
+        }
+    }
+
+    @Test
+    fun theQuickRetryOfAChannelBroughtBackGoesWithTheRoundAndWithTheWholeBudget() {
+        val policy = RecoveryPolicy()
+        policy.parkForHealing()
+        policy.healed()
+        policy.parkForHealing()
+        assertFalse("a round that fails has none", policy.canRetry(PlaybackProblem.CONNECTION))
+        policy.healed()
+        policy.reset()
+        val pauses = ArrayList<Long>()
+        while (policy.canRetry(PlaybackProblem.CONNECTION)) pauses.add(policy.nextDelayMs())
+        assertEquals("steady again: the six, and not one more", listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L, 15_000L), pauses)
+    }
 }

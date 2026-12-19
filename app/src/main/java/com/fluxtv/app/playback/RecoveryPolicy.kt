@@ -27,8 +27,12 @@ class RecoveryPolicy(
     var attempt: Int = 0
         private set
 
+    /** One quick retry on top of what [attempt] leaves, see [healed]. */
+    private var oneMore = false
+
     fun reset() {
         attempt = 0
+        oneMore = false
     }
 
     /**
@@ -40,6 +44,18 @@ class RecoveryPolicy(
      */
     fun parkForHealing() {
         attempt = maxAttempts
+        oneMore = false
+    }
+
+    /**
+     * A background round has the channel playing again. The budget stays spent until it has played
+     * stably for a while ([reset]), but for one quick retry: a provider that is only just back can
+     * drop the channel again within seconds, and the screen then said for another 30 s that it was
+     * not on. One alone: a channel that plays for a moment at each connection is then asked for twice
+     * a round, and not seven times.
+     */
+    fun healed() {
+        oneMore = true
     }
 
     /**
@@ -47,6 +63,7 @@ class RecoveryPolicy(
      * provider said so with an HTTP status.
      */
     fun canRetry(problem: PlaybackProblem, answered: Boolean = false): Boolean {
+        if (oneMore) return true
         val short = problem == PlaybackProblem.GONE || problem == PlaybackProblem.STREAM ||
             (answered && problem == PlaybackProblem.UNAVAILABLE)
         return attempt < if (short) maxAttemptsWhenAnswered else maxAttempts
@@ -62,6 +79,10 @@ class RecoveryPolicy(
 
     /** Returns the delay to wait before the next attempt and advances the counter. */
     fun nextDelayMs(): Long {
+        if (oneMore) {
+            oneMore = false
+            return baseDelayMs
+        }
         val shift = attempt.coerceAtMost(4)
         val delay = (baseDelayMs shl shift).coerceAtMost(maxDelayMs)
         attempt++

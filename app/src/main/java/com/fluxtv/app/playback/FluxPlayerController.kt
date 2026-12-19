@@ -129,19 +129,19 @@ class FluxPlayerController(
     /** Whether this start of the channel has had its one retry after a decoder error. */
     private var decoderRetried = false
 
-    /** Whether this start of the channel has had its one try as HLS, see [tryAsHls]. */
-    private var hlsTried = false
-
-    /** Whether this start of the channel has opened its address as it is, see [tryAsPlain]. */
-    private var plainTried = false
-
     /** Whether the channel is loaded as HLS, whatever its address looks like. */
     private var loadAsHls = false
+
+    /**
+     * Whether this start of the channel has opened its address the other way as well, as HLS or as it
+     * is, what came not having read the first way ([tryOtherWay]).
+     */
+    private var otherWayTried = false
 
     /** Addresses that played as HLS: opened that way from the start, until FluxTV is closed. */
     private val knownHls = RecencyCappedSet(FORMAT_HINTS_MAX)
 
-    /** ".m3u" addresses that turned out not to be HLS: opened as they are from the start. */
+    /** Addresses that played opened as they are: opened that way from the start, likewise. */
     private val knownPlain = RecencyCappedSet(FORMAT_HINTS_MAX)
 
     /**
@@ -415,9 +415,7 @@ class FluxPlayerController(
         recovery.reset()
         silentTries = 0
         decoderRetried = false
-        loadAsHls = firstTryAsHls(channel.url)
-        hlsTried = loadAsHls
-        plainTried = !loadAsHls
+        startFormat(channel.url)
         frozenRestarts = 0
         noPictureReported = false
         if (channel.stableId != noPictureViewRebuiltFor) noPictureViewRebuiltFor = null
@@ -486,12 +484,9 @@ class FluxPlayerController(
         if (previous.stableId != channel.stableId) return
         currentChannel = channel
         if (channel.url != previous.url) {
-            // A new address is a new question about its format: what was tried for the old one
-            // (one try as HLS, one as it is) does not carry over to this source. This mirrors what
-            // playChannel derives for a tune.
-            loadAsHls = firstTryAsHls(channel.url)
-            hlsTried = loadAsHls
-            plainTried = !loadAsHls
+            // A new address is a new question about its format, as at a tune: what was tried for the
+            // old one does not carry over to this source.
+            startFormat(channel.url)
             if (slowRetryJob?.isActive == true) {
                 logEvent("recovery", "The reloaded playlist has a new address for ${channel.name}: trying it now")
                 scheduleHealRound(delayMs = 0)
@@ -508,8 +503,7 @@ class FluxPlayerController(
         healRound = 0
         lastHealFailure = null
         decoderRetried = false
-        hlsTried = loadAsHls
-        plainTried = !loadAsHls
+        currentChannel?.let { startFormat(it.url) }
         _pausedBySystem.value = false
         _pausedByViewer.value = false
         updateStatus(PlaybackPhase.PREPARING, message = null, prompt = false)
@@ -895,6 +889,8 @@ class FluxPlayerController(
         recovery.reset()
         healRound = 0
         lastHealFailure = null
+        // What came over the old network, a hotel's sign-in page say, is not the channel's format.
+        currentChannel?.let { startFormat(it.url) }
         updateStatus(PlaybackPhase.PREPARING, message = null, prompt = false)
         reprepareCurrent(reason)
     }
@@ -1064,35 +1060,91 @@ class FluxPlayerController(
     /**
      * Some IPTV addresses serve an HLS playlist without ".m3u8" in their path. The player then takes
      * the stream for a single file, finds no format it can read in it, and the channel never played,
-     * however often it was retried. Such a channel gets one try as HLS, straight away and without
-     * using the retry budget; one that plays that way is loaded as HLS from the start next time, also
-     * after FluxTV is closed ([streamTypes]).
+     * however often it was retried. Such a channel gets a try as HLS ([tryOtherWay]); one that plays
+     * that way is loaded as HLS from the start next time, also after FluxTV is closed ([streamTypes]).
      */
     private fun tryAsHls(): Boolean {
         val channel = currentChannel ?: return false
-        if (hlsTried || loadAsHls) return false
-        // Answer the load that failed, not one a refresh prepared meanwhile (as tryAsPlain checks).
-        if (loadedAddress != streamAddress(channel.url)) return false
+        if (loadAsHls) return false
         // An address that does say what it is (.m3u8, .mpd) was opened as that already.
         if (Util.inferContentType(Uri.parse(streamAddress(channel.url))) != C.CONTENT_TYPE_OTHER) return false
-        hlsTried = true
-        loadAsHls = true
-        logEvent("recovery", "Stream format of ${channel.name} not recognised: trying it as HLS")
-        reprepareCurrent("trying the stream as HLS")
+        return tryOtherWay(channel)
+    }
+
+    /**
+     * Opened as HLS, and the answer is not an HLS playlist: the address gets a try as it is
+     * ([tryOtherWay]), and is opened that way from the start next time if it plays.
+     */
+    private fun tryAsPlain(): Boolean {
+        val channel = currentChannel ?: return false
+        if (!loadAsHls) return false
+        return tryOtherWay(channel)
+    }
+
+    /**
+     * What came for [channel] did not read the way its address was opened: it is opened the other way,
+     * straight away and without using the retry budget, once per start. Whether it was.
+     *
+     * A provider that is down for a moment can send a web page in the channel's place, as a good
+     * answer. That reads neither way and says nothing of the channel, so only a load that plays teaches
+     * which way its address goes (STATE_READY), and no failure shuts a way out:
+     * - a channel that was playing from this load is tried again as it was: it has not changed, and one
+     *   update of its playlist went wrong;
+     * - once neither way has read, the retries go the way the channel has played before, and take the
+     *   two ways in turn for one that never has;
+     * - each background round is a start of its own ([startFormat]).
+     * One such page had an HLS channel opened as a plain stream from then on, and it stayed off,
+     * however long the provider had been sending it again, until the Viewer tuned it anew (2.1, 2.2).
+     *
+     * Only for the load actually prepared ([loadedAddress]): a refresh can have replaced the channel's
+     * address, with a way of its own, while the old load was still reporting.
+     */
+    private fun tryOtherWay(channel: Channel): Boolean {
+        if (loadedAddress != streamAddress(channel.url) || channelStarted) return false
+        if (otherWayTried) {
+            loadAsHls = playedAsHls(channel.url) ?: !loadAsHls
+            return false
+        }
+        otherWayTried = true
+        loadAsHls = !loadAsHls
+        val toldInHistory = healRoundIsTold()
+        if (toldInHistory) logEvent(
+            "recovery",
+            if (loadAsHls) "Stream format of ${channel.name} not recognised: trying it as HLS"
+            else "${channel.name} is not an HLS stream: opening its address as it is"
+        )
+        val reason = if (loadAsHls) "trying the stream as HLS" else "opening the address as it is"
+        reprepareCurrent(reason.takeIf { toldInHistory })
         return true
     }
 
     /**
-     * Whether [url]'s first try opens it as HLS: one that played that way before, since FluxTV
-     * started or at an earlier start ([streamTypes]), and else as its address looks
-     * ([looksLikeHlsList]). A wrong first try costs a failed one, a second or more, before the other
-     * way is tried ([tryAsHls], [tryAsPlain]).
+     * How [url] is opened at a start of its channel: the way it goes as far as is known
+     * ([firstTryAsHls]), and the other way after it should what comes not read that way
+     * ([tryOtherWay]). A start is a tune, Try again, a new address, the network back, or a round of
+     * background healing.
      */
-    private fun firstTryAsHls(url: String): Boolean {
-        if (url in knownHls) return true
-        if (url in knownPlain) return false
-        streamTypes.isHls(url)?.let { return it }
-        return looksLikeHlsList(url)
+    private fun startFormat(url: String) {
+        loadAsHls = firstTryAsHls(url)
+        otherWayTried = false
+    }
+
+    /**
+     * Whether [url]'s first try opens it as HLS: the way it played before, and else as its address
+     * looks ([looksLikeHlsList]). A wrong first try costs a failed one, a second or more, before the
+     * other way is tried ([tryAsHls], [tryAsPlain]).
+     */
+    private fun firstTryAsHls(url: String): Boolean = playedAsHls(url) ?: looksLikeHlsList(url)
+
+    /**
+     * Whether [url] played as HLS or opened as it is, since FluxTV started or at an earlier start
+     * ([streamTypes], which keeps only what an address does not look); null for one not known to have
+     * played.
+     */
+    private fun playedAsHls(url: String): Boolean? = when (url) {
+        in knownHls -> true
+        in knownPlain -> false
+        else -> streamTypes.isHls(url)
     }
 
     /**
@@ -1101,33 +1153,6 @@ class FluxPlayerController(
      */
     private fun looksLikeHlsList(url: String): Boolean =
         streamAddress(url).substringBefore('?').substringBefore('#').endsWith(".m3u", ignoreCase = true)
-
-    /**
-     * Opened as HLS on its first try, and the answer is not an HLS playlist: the address is opened as
-     * it is, straight away and without a message, and from the start next time. One that has played
-     * as HLS before stays HLS, and its retries go on that way.
-     *
-     * The refusal is only honored when it answers the load actually prepared ([loadedAddress]): a
-     * learned "HLS" hint can be stale, and a refresh can have replaced the channel's address while
-     * the old load was still reporting. Either way, this load's hint is not this refusal's business.
-     */
-    private fun tryAsPlain(): Boolean {
-        val channel = currentChannel ?: return false
-        if (!loadAsHls) return false
-        if (loadedAddress != streamAddress(channel.url)) return false
-        if (channel.url in knownHls) {
-            // The hint this start trusted was wrong: forget it and let the address be tried as it is.
-            knownHls.remove(channel.url)
-            knownPlain.add(channel.url)
-        }
-        loadAsHls = false
-        knownPlain.add(channel.url)
-        if (plainTried) return false  // opened as it is already, this start: the error stands
-        plainTried = true
-        logEvent("recovery", "${channel.name} is not an HLS stream: opening its address as it is")
-        reprepareCurrent("opening the address as it is")
-        return true
-    }
 
     /** The address answered with something that does not read as an HLS playlist at all. */
     private fun isNotHlsPlaylist(error: PlaybackException) =
@@ -1165,8 +1190,10 @@ class FluxPlayerController(
      */
     private fun failAndKeepTrying(message: String, reason: String, problem: PlaybackProblem) {
         // Healing is the active phase from here on: no failure of a round may reopen the quick
-        // retries, not even one classed under a problem with a larger allowance (MTV-022).
+        // retries, not even one classed under a problem with a larger allowance (MTV-022). Nor may
+        // the timer of a stream that played for a moment and ended: nothing plays from here on.
         recovery.parkForHealing()
+        stabilityJob?.cancel()
         updateStatus(PlaybackPhase.FAILED, message, prompt = true, problem = problem)
         if (problem.notOn) markNotOn(currentChannel, notOn = true)
         when {
@@ -1188,7 +1215,8 @@ class FluxPlayerController(
      * [HEAL_ROUND_MS] (REQ-REC-007): a flood of reconnects can get a subscription blocked.
      *
      * Each round starts the channel afresh: new connections to the provider in place of ones that may
-     * have died quietly, and a new player ([rebuildPlayer]). It tries whatever Android says about the
+     * have died quietly, a new player ([rebuildPlayer]), and the address opened as at a tune, whatever
+     * came for it since ([startFormat]). It tries whatever Android says about the
      * network: a TV that wrongly reports none would otherwise never heal, and a network that is
      * really down costs one failed connection per round. While FluxTV is off screen the round waits
      * for it to come back; leaving the screen for good (onStop) or a new tune cancels it.
@@ -1200,9 +1228,7 @@ class FluxPlayerController(
             while (!onScreen) delay(HEAL_ROUND_MS)
             val channel = currentChannel ?: return@launch
             healRound++
-            // Written for the first rounds and then every tenth, so a long outage does not push
-            // everything else out of the history.
-            if (healRound <= 3 || healRound % 10 == 0) {
+            if (healRoundIsTold()) {
                 val network = if (networkMonitor.hasNetwork()) "" else " (Android reports no network: trying anyway)"
                 logEvent("recovery", "Background try $healRound for ${channel.name}: new player and connections$network")
             }
@@ -1213,9 +1239,16 @@ class FluxPlayerController(
             // decoder could get its surface late, which some TV decoders answer with sound and no
             // picture (see onStop); so the round waits for the surface, a moment at most.
             bundle?.player?.let { p -> withTimeoutOrNull(SURFACE_WAIT_MS) { while (p.surfaceSize.width <= 0) delay(20) } }
+            currentChannel?.let { startFormat(it.url) }
             reprepareCurrent(reason = null)
         }
     }
+
+    /**
+     * Whether the history tells of this background round: of the first few and then of every tenth, so
+     * that a long outage does not push everything else out of it. Always true outside the rounds.
+     */
+    private fun healRoundIsTold(): Boolean = healRound <= 3 || healRound % 10 == 0
 
     /**
      * Asks the app to reload the playlist ([playlistReloadWanted]), at most once every
@@ -2010,18 +2043,19 @@ class FluxPlayerController(
                     // reported. Only a load of the channel now current teaches its format.
                     currentChannel?.let {
                         if (loadedAddress == streamAddress(it.url)) {
-                            if (loadAsHls) {
-                                knownHls.add(it.url)
-                                knownPlain.remove(it.url)
-                            }
+                            (if (loadAsHls) knownHls else knownPlain).add(it.url)
+                            (if (loadAsHls) knownPlain else knownHls).remove(it.url)
                             streamTypes.played(it.url, hls = loadAsHls, asAddressLooks = looksLikeHlsList(it.url))
                         }
                     }
+                    // Should it stop and what comes next not read, that is a new question.
+                    otherWayTried = false
                     if (healRound > 0) {
                         val tries = if (healRound == 1) "1 background try" else "$healRound background tries"
                         logEvent("recovery", "${currentChannel?.name} is playing again after $tries")
                         healRound = 0
                         lastHealFailure = null
+                        recovery.healed()
                     }
                     // A kept master playlist that got the channel this far worked.
                     rememberedPlaylists.started()
@@ -2104,7 +2138,6 @@ class FluxPlayerController(
                 return
             }
             if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && tryAsHls()) return
-            // Not an HLS playlist after all: the address is opened as it is again, now or by the retries.
             if (isNotHlsPlaylist(error) && tryAsPlain()) return
             val hasNetwork = networkMonitor.hasNetwork()
             val mapped = ErrorMapper.map(error, hasNetwork)
