@@ -838,6 +838,11 @@ class AppViewModel(
 
     // ---------- tuning ----------
 
+    /**
+     * A tune the Viewer chose now: it is a fresh selection, so overlays and a half-typed number give
+     * way to it, as does a step still waiting to tune (MTV-019). The delayed commit of a step's own
+     * channel goes through [commitStepTune] instead, which keeps newer input.
+     */
     fun tuneTo(channel: Channel) {
         runTuneJob?.cancel()
         runTuneJob = null
@@ -870,6 +875,30 @@ class AppViewModel(
         container.playerController.playChannel(channel)
         saveLastChannel(LAST_CHANNEL_SAVE_DELAY_MS)
         showBanner(channel)
+    }
+
+    /**
+     * The delayed tune of a channel a step run already selected (the last of CH+ CH−, a key held
+     * down): the Viewer chose it when stepping, so it goes to the picture whatever has opened since,
+     * but it is not a fresh selection and must not undo what the Viewer did after stepping — a
+     * channel list or a number being typed stays on screen (MTV-019). A tune of another channel
+     * meanwhile has superseded it ([tuneTo] cancelled this job), and a smaller player × stopped
+     * everything for good ([closePlayer]); then nothing plays.
+     */
+    private fun commitStepTune(channel: Channel) {
+        if (currentChannelId != channel.stableId) return
+        if (!videoSurfaceReady) {
+            // Nowhere to show the picture: as tuneTo, the channel is tuned once the surface is in
+            // place ([retuneIfReturning]), a surface that does not come is rebuilt ([watchForSurface]).
+            retuneWhenOnScreen = true
+            tuneAwaitsSurface = true
+            container.playerController.showWaitingForPicture(channel)
+            if (resumed && _state.value.mode == AppMode.EASY) watchForSurface()
+            saveLastChannel(LAST_CHANNEL_SAVE_DELAY_MS)
+            return
+        }
+        container.playerController.playChannel(channel)
+        saveLastChannel(LAST_CHANNEL_SAVE_DELAY_MS)
     }
 
     /**
@@ -1022,7 +1051,9 @@ class AppViewModel(
         runTuneJob = viewModelScope.launch {
             delay(if (held) HELD_STEP_WAIT_MS else QUICK_STEP_MS)
             runTuneJob = null
-            if (resumed && _state.value.mode == AppMode.EASY) tuneTo(channel) else tuneWhenBack(channel)
+            // The commit keeps newer overlays and number entry, and a newer tune cancels this job
+            // (its channel differs, or [tuneTo] itself cancelled it): the explicit selection wins.
+            if (resumed && _state.value.mode == AppMode.EASY) commitStepTune(channel) else tuneWhenBack(channel)
         }
     }
 
