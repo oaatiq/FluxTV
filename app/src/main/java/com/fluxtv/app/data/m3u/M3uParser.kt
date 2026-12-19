@@ -128,7 +128,9 @@ object M3uParser {
                         tvgId = attrs["tvg-id"]?.ifBlank { null }
                         logo = attrs["tvg-logo"]?.ifBlank { null }
                         group = attrs["group-title"]?.ifBlank { null }
-                        tvgChno = attrs["tvg-chno"]?.trim()?.toIntOrNull()
+                        // A chno of 0 or less is the provider's "none" (MTV-017): not a number to
+                        // tune by, so the entry is numbered as if it had none.
+                        tvgChno = attrs["tvg-chno"]?.trim()?.toIntOrNull()?.takeIf { it > 0 }
                         tvgName = attrs["tvg-name"]?.trim()?.takeIf { it.isNotBlank() }
                         shift = shiftMinutes(attrs["tvg-shift"])
                         name = titleAt(line, titleComma(line)) ?: tvgName

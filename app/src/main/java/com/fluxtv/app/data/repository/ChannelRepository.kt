@@ -146,6 +146,9 @@ internal const val SHRINK_GUARD_MIN_CHANNELS = 20
 /** How long after it was first seen the same held-back list is taken for what the provider sends. */
 internal const val SHRINK_CONFIRM_MS = 60 * 60_000L
 
+/** A provider number above this (a mistyped field, a test feed) is no claim on a channel number. */
+internal const val MAX_PROVIDER_NUMBER = 999_999
+
 /**
  * Single source of truth for the channel line-up, which is always one saved playlist's: channels of
  * different playlists are never combined.
@@ -615,6 +618,23 @@ class ChannelRepository(
         for (id in ids) if (id != null && id in oldByStable) found++
         val renumber = renumberIfMostlyNew && 2 * found < old.size && 2 * found < kept
         var maxNumber = if (renumber) 0 else old.maxOfOrNull { it.number } ?: 0
+        // Provider numbers are reserved before any gap is filled (MTV-017), so that an entry whose
+        // claim comes later in the list keeps it. The first entry to claim a number has it: two that
+        // claim the same one would both get it, and digit tuning would then start the second of
+        // them. An absurd number (a test feed, a mistyped field) is no claim at all; the highest
+        // number an EPG can name has four digits (9999), and 999999 keeps any real provider list
+        // comfortably inside it.
+        val reserved = HashSet<Int>()
+        val claimed = arrayOfNulls<Int>(parsed.size)
+        for (i in parsed.indices) {
+            val chno = parsed[i].tvgChno ?: continue
+            if (chno > MAX_PROVIDER_NUMBER || !reserved.add(chno)) continue
+            claimed[i] = chno
+        }
+        // Every number the list hands out, claims included, so that a second keeper of one a claim
+        // took, or of one the list already has (a list an old version saved with two channels of
+        // one number), is numbered afresh and the next refresh finds the numbers unique.
+        val seen = HashSet(reserved)
         val result = ArrayList<Channel>(kept)
         var keptHash = 0L
         var incomingHash = 0L
@@ -627,7 +647,8 @@ class ChannelRepository(
             // parameters the provider renewed (see [withoutTransport]): an order-independent
             // signature of the list itself, which the shrink safeguard confirms by.
             incomingHash += spread((id + "|" + withoutTransport(e.url)).hashCode())
-            val number = e.tvgChno ?: (if (renumber) null else before?.number) ?: (++maxNumber)
+            val number = claimed[i] ?: (if (renumber) null else before?.number?.takeIf { seen.add(it) }) ?: nextFreeNumber(maxNumber, seen)
+            seen.add(number)
             if (number > maxNumber) maxNumber = number
             result.add(
                 Channel(
@@ -791,5 +812,25 @@ class ChannelRepository(
     private fun withoutTransport(url: String): String {
         val i = url.indexOfAny(charArrayOf('?', ';'))
         return if (i < 0) url else url.substring(0, i)
+    }
+
+    /**
+     * The next channel number the list has not taken (MTV-017): one past the highest the list has,
+     * or, when that range is claimed (an entry whose chno sits near the top, a legacy list numbered
+     * past the cap), the first free one at or under the cap. Should every number be taken — more
+     * channels than the cap has room for — the model still needs one: the one past [max].
+     */
+    private fun nextFreeNumber(max: Int, taken: Set<Int>): Int {
+        var n = minOf(max, MAX_PROVIDER_NUMBER)
+        while (n < MAX_PROVIDER_NUMBER) {
+            n++
+            if (n !in taken) return n
+        }
+        n = 0
+        while (n <= MAX_PROVIDER_NUMBER) {
+            n++
+            if (n !in taken) return n
+        }
+        return if (max == Int.MAX_VALUE) MAX_PROVIDER_NUMBER else max + 1
     }
 }

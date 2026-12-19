@@ -111,6 +111,30 @@ class M3uParserTest {
     }
 
     @Test
+    fun aProviderNumberThatIsNoneOrNonsenseIsNotAChannelNumber() {
+        // 0 and negatives are the provider's "none" (MTV-017); blanks and text are no number at all.
+        for (no in listOf("-1", "0", "-100", "", "1e2", "one")) {
+            val parsed = parse("#EXTM3U\n#EXTINF:-1 tvg-chno=\"$no\",One\nhttp://a.example/1.ts")
+            assertEquals("One", parsed.entries[0].name)
+            assertEquals(null, parsed.entries[0].tvgChno)
+        }
+        val parsed = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1 tvg-chno="5",Five
+            http://a.example/1.ts
+            #EXTINF:-1 tvg-chno="+5 ",SignedFive
+            http://a.example/2.ts
+            #EXTINF:-1 tvg-chno="2147483648",PastInt
+            http://a.example/3.ts
+            """.trimIndent()
+        )
+        assertEquals(5, parsed.entries[0].tvgChno)
+        assertEquals(5, parsed.entries[1].tvgChno)
+        assertEquals(null, parsed.entries[2].tvgChno)
+    }
+
+    @Test
     fun whatIsAndIsNotAStreamAddress() {
         for (yes in listOf("http://a", "a+b.c-d://x", "file:x", "content:x", "/x")) {
             assertTrue(yes, M3uParser.isStreamAddress(yes))

@@ -1,5 +1,6 @@
 package com.fluxtv.app.data.repository
 
+import com.fluxtv.app.data.cache.CachedPlaylist
 import com.fluxtv.app.data.cache.PlaylistCache
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.data.remote.PlaylistFetcher
@@ -34,7 +35,7 @@ class PlaylistSyncTest {
     private var now = 1_800_000_000_000L
     private val log = ArrayList<String>()
 
-    private class E(val name: String, val url: String, val tvgId: String? = null, val group: String? = null, val logo: String? = null)
+    private class E(val name: String, val url: String, val tvgId: String? = null, val group: String? = null, val logo: String? = null, val chno: Int? = null)
 
     private fun serve(vararg entries: E) = serve(entries.toList())
 
@@ -44,7 +45,8 @@ class PlaylistSyncTest {
                 val attrs = listOfNotNull(
                     e.tvgId?.let { "tvg-id=\"$it\"" },
                     e.logo?.let { "tvg-logo=\"$it\"" },
-                    e.group?.let { "group-title=\"$it\"" }
+                    e.group?.let { "group-title=\"$it\"" },
+                    e.chno?.let { "tvg-chno=\"$it\"" }
                 ).joinToString(" ")
                 "#EXTINF:-1 $attrs,${e.name}\n${e.url}\n"
             }
@@ -136,6 +138,63 @@ class PlaylistSyncTest {
         val renamed = repo.named("News 24")!!
         assertEquals(before.stableId, renamed.stableId)
         assertEquals("news24.fr", renamed.tvgId)
+    }
+
+    @Test
+    fun aProviderNumberThatIsNoneOrADuplicateOrAbsurdIsNotHonoured() {
+        // MTV-017: 0 and less are the provider's "none"; the first claim to a number has it; a
+        // number absurdly large claims nothing; and no number the list hands out is taken twice.
+        // Unclaimed entries are numbered past the highest the list has (First's 5), not into a gap.
+        serve(
+            E("None", "http://p.example/live/u/p/1.ts", chno = 0),
+            E("Negative", "http://p.example/live/u/p/2.ts", chno = -3),
+            E("First", "http://p.example/live/u/p/3.ts", chno = 5),
+            E("Second", "http://p.example/live/u/p/4.ts", chno = 5),
+            E("Absurd", "http://p.example/live/u/p/5.ts", chno = 2_000_000_000),
+            E("Plain", "http://p.example/live/u/p/6.ts")
+        )
+        val repo = repository()
+        repo.update()
+        val numbers = repo.channels.value.associate { it.name to it.number }
+        assertEquals(1, numbers["None"])
+        assertEquals(2, numbers["Negative"])
+        assertEquals(5, numbers["First"])
+        assertEquals(6, numbers["Second"])
+        assertEquals(7, numbers["Absurd"])
+        assertEquals(8, numbers["Plain"])
+    }
+
+    @Test
+    fun aLaterClaimDoesNotTakeTheNumberAnEarlierEntryWasGiven() {
+        // The claim is reserved before any gap is filled, so the second channel is not numbered 4.
+        serve(
+            E("Late Claim", "http://p.example/live/u/p/1.ts"),
+            E("A", "http://p.example/live/u/p/2.ts"),
+            E("B", "http://p.example/live/u/p/3.ts"),
+            E("Claimed", "http://p.example/live/u/p/4.ts", chno = 4)
+        )
+        val repo = repository()
+        repo.update()
+        val numbers = repo.channels.value.associate { it.name to it.number }
+        assertEquals(1, numbers["Late Claim"])
+        assertEquals(2, numbers["A"])
+        assertEquals(3, numbers["B"])
+        assertEquals(4, numbers["Claimed"])
+    }
+
+    @Test
+    fun aListSavedWithOneNumberTwiceIsNumberedUniquelyAgain() {
+        // A list an old version saved with two channels of one number: the refresh heals it, and
+        // the cache the next start reads has one channel to each number.
+        val duplicated = Channel("id:news.fr", 7, "News", "http://p.example/live/u/p/1.ts", tvgId = "news.fr")
+        PlaylistCache(context).save(CachedPlaylist(listOf(duplicated, duplicated.copy(stableId = "hash:x", name = "News HD", url = "http://p.example/live/u/p/2.ts")), now, playlistId = "p1"))
+        serve(base)
+        val repo = repository().apply { loadFromCache("p1") }
+        repo.update()
+        val numbers = repo.channels.value.map { it.number }
+        assertEquals(numbers.size, numbers.toSet().size)
+        val restarted = repository().apply { loadFromCache("p1") }
+        assertEquals(restarted.channels.value.associate { it.stableId to it.number }, repo.channels.value.associate { it.stableId to it.number })
     }
 
     @Test
