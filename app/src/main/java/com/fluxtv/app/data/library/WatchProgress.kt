@@ -2,7 +2,6 @@ package com.fluxtv.app.data.library
 
 import android.content.Context
 import android.util.AtomicFile
-import com.fluxtv.app.data.cache.commitAtomic
 import com.fluxtv.app.data.xtream.LibraryKind
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -183,8 +182,7 @@ class WatchProgressStore(context: Context, io: CoroutineDispatcher = Dispatchers
                 try {
                     stream = file.startWrite()
                     stream.write(json.encodeToString(serializer, _entries.value).toByteArray(Charsets.UTF_8))
-                    stream.flush()
-                    commitAtomic(stream, file.baseFile)
+                    file.finishWrite(stream)
                 } catch (_: Exception) {
                     // Non-fatal: the previous file stays.
                     stream?.let { file.failWrite(it) }

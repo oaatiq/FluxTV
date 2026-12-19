@@ -151,7 +151,9 @@ sections) is met in this implementation.
   player interface instead: see *Provider sign-in* below.
 - **REQ-PL-003** — saved playlists and the one in use persisted in DataStore (`SavedPlaylist`); the
   one in use's parsed list cached as JSON, tagged with its playlist, written through `AtomicFile` so
-  a power cut mid-write keeps the previous list (`PlaylistCache`).
+  a power cut mid-write keeps the previous list (`PlaylistCache`). What is written is put in place by
+  `AtomicFile` itself (`finishWrite`), whose way of doing it is another one up to Android 10 than from
+  Android 11: `SavingTest` saves and reads the playlist, the guide and watch progress back on both.
 - **REQ-PL-004** — `work/PlaylistRefreshWorker` refreshes the playlist in use periodically with no
   Viewer action; one refresh runs at a time, and the playlist is parsed as it downloads, never held
   as one string. The interval chosen in Preferences survives restarts. Repeated values (group titles,

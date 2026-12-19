@@ -93,7 +93,7 @@ class PlaylistCache(context: Context) {
             allocating(WRITING)
             json.encodeToStream(playlist, out)
             out.flush()
-            commit(stream, file.baseFile)
+            file.finishWrite(stream)
         } catch (_: Exception) {
             // Non-fatal: an unwritable cache must never crash the app (REQ-REL). The previous one stays.
             if (stream != null) file.failWrite(stream)
@@ -102,14 +102,6 @@ class PlaylistCache(context: Context) {
             if (stream != null) file.failWrite(stream)
         }
     }
-
-    /**
-     * [AtomicFile.finishWrite]'s work, done so that it succeeds where a plain rename would not:
-     * the stream is closed first, and the new file replaces the old one even where [File.renameTo]
-     * refuses to (Windows, a base file that is already there; on Android rename(2) replaces it,
-     * atomically as before — a write cut short by the power leaves the previous file).
-     */
-    private fun commit(stream: FileOutputStream, base: File) = commitAtomic(stream, base)
 
     /** The list a refresh held back, or null: none, or a file that cannot be read. */
     @Synchronized
@@ -133,7 +125,7 @@ class PlaylistCache(context: Context) {
             val out = stream.buffered()
             json.encodeToStream(heldBack, out)
             out.flush()
-            commit(stream, heldBackFile.baseFile)
+            heldBackFile.finishWrite(stream)
         } catch (_: Exception) {
             // Only a reminder: without it, the next refresh holds the list back again.
             if (stream != null) heldBackFile.failWrite(stream)

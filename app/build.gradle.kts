@@ -166,6 +166,14 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    lint {
+        // Code that the oldest Android here (minSdk) does not have stops every release build, whose
+        // own lint run looks at fatal problems alone. It closes the app there with an Error that a
+        // "catch (_: Exception)" does not catch, and neither the compiler nor the tests notice:
+        // java.nio.file.Files, which Android 7 lacks, was in 2.1 and 2.2 each time anything was saved.
+        fatal += "NewApi"
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false

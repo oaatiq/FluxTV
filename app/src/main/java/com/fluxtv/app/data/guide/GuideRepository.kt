@@ -6,7 +6,6 @@ import android.util.AtomicFile
 import android.util.Xml
 import com.fluxtv.app.AppName
 import com.fluxtv.app.thisDevice
-import com.fluxtv.app.data.cache.commitAtomic
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.util.atBackgroundPriority
 import com.fluxtv.app.util.localFile
@@ -369,7 +368,7 @@ class GuideRepository(
             val out = stream.buffered()
             json.encodeToStream(cached, out)
             out.flush()
-            commitAtomic(stream, file.baseFile)
+            file.finishWrite(stream)
         } catch (_: Exception) {
             if (stream != null) file.failWrite(stream)
         } catch (_: OutOfMemoryError) {
