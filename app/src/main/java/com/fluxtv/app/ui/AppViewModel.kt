@@ -1255,6 +1255,9 @@ class AppViewModel(
         _state.update { it.copy(mode = AppMode.EASY) }
         // The channel comes back once the picture's new surface is in place (retuneIfReturning).
         if (retuneIfReturning()) return
+        // The surface may not have come back yet, and the activity was never left for it to arrive
+        // through onActivityResume: watch for it here too, as onActivityResume does.
+        if (retuneWhenOnScreen && !videoSurfaceReady && resumed) watchForSurface()
         if (_state.value.currentChannel == null) {
             val lineup = _state.value.lineup
             if (lineup.isNotEmpty()) tuneTo(lineup.first())
@@ -1310,6 +1313,9 @@ class AppViewModel(
         // Settings took the video surface away, so the channel is re-tuned once the new one is in
         // place; resuming the paused stream before that only played a moment of stale sound.
         if (!retuneWhenOnScreen) container.playerController.onResume()
+        // Should that new surface never come, watch for it here too: the activity was never left,
+        // so onActivityResume will not arm the watchdog on the way back from Settings.
+        if (retuneWhenOnScreen && !videoSurfaceReady && resumed) watchForSurface()
         if (_state.value.currentChannel == null) {
             val lineup = _state.value.lineup
             if (lineup.isNotEmpty()) tuneTo(lineup.first())
