@@ -361,7 +361,8 @@ sections) is met in this implementation.
   it again. Now / Next is only read from a guide made for the playlist the channels on TV are from
   (`GuideRepository.guideFor`, `AppViewModel.displayedGuide`): while another playlist's guide still
   stands during a switch, the banner, list rows and More show placeholders until the new playlist's
-  guide arrives.
+  guide arrives. It is looked at again when the guide changes as well as when the channels do, the
+  guide being read after them at every start (`DisplayedGuideTest`).
 - **Now in the channel list** — `ChannelListOverlay` gives each row on screen its current programme
   (`Guide.nowAndNext`, looked up once a minute); `ChannelRow` writes it smaller and grey after the
   name on the same line, so rows keep their height and the name is never cut short for it. Settings →

@@ -22,7 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import okhttp3.OkHttpClient
 import java.io.File
@@ -84,12 +84,15 @@ class AppContainer(context: Context) {
      * channels can be on TV before the guide there is has been replaced, and every Now / Next on TV
      * must then wait for the new one's rather than read the old one's.
      *
-     * Keyed on the channels in use: they are put in place with [ChannelRepository.playlistId] under
-     * one lock, so the emissions of this flow mark each line-up exactly.
+     * Looked at again when either one changes. The guide, which comes after the channels: read from
+     * the box just after them at each start, and downloaded again twice a day with the channels as
+     * they were. And the channels, which are put in place with [ChannelRepository.playlistId] under
+     * one lock, so that each line-up is told by its own playlist.
      */
-    val displayedGuide: StateFlow<Guide> = channelRepository.channels
-        .map { guideRepository.guideFor(channelRepository.playlistId) }
-        .stateIn(
+    val displayedGuide: StateFlow<Guide> =
+        combine(channelRepository.channels, guideRepository.guide) { _, _ ->
+            guideRepository.guideFor(channelRepository.playlistId)
+        }.stateIn(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             started = SharingStarted.Eagerly,
             initialValue = Guide.EMPTY
