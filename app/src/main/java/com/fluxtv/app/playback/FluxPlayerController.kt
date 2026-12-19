@@ -159,6 +159,9 @@ class FluxPlayerController(
     /** The address the player was last handed ([load]). */
     private var loadedAddress: String? = null
 
+    /** The request the load at [loadedAddress] is made with (RememberedPlaylists.identityOf). */
+    private var loadedIdentity: String = ""
+
     /** Each start, step by step, for Diagnostics: MotionTV's ([BuildConfig.START_STEPS]). */
     private val startTimeline: StartTimeline? = if (BuildConfig.START_STEPS) StartTimeline() else null
 
@@ -979,15 +982,19 @@ class FluxPlayerController(
             setUserAgent(request.userAgent)
             setDefaultRequestProperties(request.headers)
         }
+        // What is kept in memory is keyed by the request as well as the address (RememberedPlaylists):
+        // set before newLoad, so this load's copies are filed, and served, under it.
+        val identity = RememberedPlaylists.identityOf(request)
+        rememberedPlaylists.newLoad(identity)
         val calls = bundle?.calls
         val thisLoad = calls?.nextLoad()
         bundle?.received?.let { answersAtLoad = it.opened; bytesAtLoad = it.bytes }
         loadedAtMs = SystemClock.elapsedRealtime()
         loadedAddress = request.address
+        loadedIdentity = identity
         countersAtLoad = p.videoDecoderCounters
         framesAtLoad = countersAtLoad?.run { ensureUpdated(); renderedOutputBufferCount } ?: 0
         channelStarted = false
-        rememberedPlaylists.newLoad()
         if (thisLoad != null) startTimeline?.begin(thisLoad, loadedAtMs, nextLoadReason, loadAsHls)
         nextLoadReason = null
         p.setMediaItem(
@@ -1860,6 +1867,10 @@ class FluxPlayerController(
     /** Said after a start's times in the history when its master playlist came from memory. */
     private fun fromMemoryNote(): String = if (playlistFromMemory()) " (playlist kept from last time)" else ""
 
+    /** The key a copy of [address] for [identity] is filed under, as RememberedPlaylists keys it. */
+    private fun keyOf(address: String, identity: String): String =
+        if (identity.isEmpty()) address else identity + RememberedPlaylists.KEY_SEPARATION + address
+
     /** Re-reads the live figures (buffer, bandwidth, state); the Diagnostics page calls this once a second. */
     fun refreshDiagnostics() {
         val p = bundle?.player ?: return
@@ -2073,7 +2084,7 @@ class FluxPlayerController(
             // copies are kept for less time, or none at all (RememberedPlaylists.failed). A fault once
             // the channel plays (prepareStartMs is cleared then) is the network's.
             if (error.errorCode in LOAD_FAULTS && prepareStartMs > 0L && playlistFromMemory()) {
-                loadedAddress?.let { rememberedPlaylists.failed(it, error.errorCode) }
+                loadedAddress?.let { rememberedPlaylists.failed(keyOf(it, loadedIdentity), error.errorCode) }
                 logEvent(
                     "recovery",
                     "${currentChannel?.name}: the playlist kept from last time did not work " +

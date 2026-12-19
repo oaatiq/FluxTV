@@ -9,6 +9,7 @@ import androidx.media3.datasource.TransferListener
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -41,6 +42,11 @@ class RememberedPlaylistsTest {
     private var now = 0L
     private val remembered = RememberedPlaylists(maxAgeMs = 60_000L, clock = { now })
 
+    /** Keeps [bytes] for [address] under the current load's identity, as the data source files it. */
+    private fun RememberedPlaylists.keep(address: String, bytes: ByteArray) {
+        keep(keyFor(address), address, bytes)
+    }
+
     @Test
     fun onlyMasterPlaylistsAreKept() {
         assertTrue(RememberedPlaylists.isMasterPlaylist(master))
@@ -49,9 +55,10 @@ class RememberedPlaylistsTest {
         // A byte order mark and a blank line before the header are still a playlist.
         assertTrue(RememberedPlaylists.isMasterPlaylist(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte(), '\n'.code.toByte()) + master))
 
-        remembered.keep("http://a/media.m3u8", "http://a/media.m3u8", media)
+        remembered.newLoad()
+        remembered.keep("http://a/media.m3u8", media)
         assertNull(remembered.serve("http://a/media.m3u8"))
-        remembered.keep("http://a/live.m3u8", "http://cdn/live.m3u8?t=1", master)
+        remembered.keep(remembered.keyFor("http://a/live.m3u8"), "http://cdn/live.m3u8?t=1", master)
         val copy = remembered.serve("http://a/live.m3u8")
         assertNotNull(copy)
         assertEquals("http://cdn/live.m3u8?t=1", copy!!.finalAddress)
@@ -59,14 +66,16 @@ class RememberedPlaylistsTest {
 
     @Test
     fun aCopyTooOldIsNotUsed() {
-        remembered.keep("http://a/live.m3u8", "http://a/live.m3u8", master)
+        remembered.newLoad()
+        remembered.keep("http://a/live.m3u8", master)
         now = 60_001L
         assertNull(remembered.serve("http://a/live.m3u8"))
     }
 
     @Test
     fun whatWasServedBelongsToTheLoadItWasServedFor() {
-        remembered.keep("http://a/live.m3u8", "http://a/live.m3u8", master)
+        remembered.newLoad()
+        remembered.keep("http://a/live.m3u8", master)
         remembered.newLoad()
         assertFalse(remembered.servedThisLoad("http://a/live.m3u8"))
         remembered.serve("http://a/live.m3u8")
@@ -77,7 +86,8 @@ class RememberedPlaylistsTest {
 
     @Test
     fun aCopyIsOnTrialFromWhenItIsServedUntilTheChannelStarts() {
-        remembered.keep("http://a/live.m3u8", "http://a/live.m3u8", master)
+        remembered.newLoad()
+        remembered.keep("http://a/live.m3u8", master)
         remembered.newLoad()
         assertFalse(remembered.copyOnTrial())
         remembered.serve("http://a/live.m3u8")
@@ -88,25 +98,27 @@ class RememberedPlaylistsTest {
         remembered.newLoad()
         assertFalse(remembered.copyOnTrial())
         remembered.serve("http://a/live.m3u8")
-        remembered.refuse("http://a/live.m3u8")
+        remembered.refuse(remembered.keyFor("http://a/live.m3u8"))
         assertFalse(remembered.copyOnTrial())
     }
 
     @Test
     fun aCopyThatDidNotWorkIsNeverKeptAgain() {
-        remembered.keep("http://a/live.m3u8", "http://a/live.m3u8", master)
-        remembered.refuse("http://a/live.m3u8")
+        remembered.newLoad()
+        remembered.keep("http://a/live.m3u8", master)
+        remembered.refuse(remembered.keyFor("http://a/live.m3u8"))
         assertNull(remembered.serve("http://a/live.m3u8"))
-        remembered.keep("http://a/live.m3u8", "http://a/live.m3u8", master)
+        remembered.keep("http://a/live.m3u8", master)
         assertNull(remembered.serve("http://a/live.m3u8"))
     }
 
     /** Served, then failed before the channel started, as FluxPlayerController.onPlayerError hears it. */
     private fun servedAndFailed(address: String, errorCode: Int) {
-        remembered.keep(address, address, master)
+        remembered.newLoad()
+        remembered.keep(address, master)
         remembered.newLoad()
         assertNotNull(remembered.serve(address))
-        remembered.failed(address, errorCode)
+        remembered.failed(remembered.keyFor(address), errorCode)
         assertFalse(remembered.copyOnTrial())
         assertNull(remembered.serve(address))
     }
@@ -114,11 +126,11 @@ class RememberedPlaylistsTest {
     @Test
     fun aYoungCopyRefusedOrAPlaylistThatCannotBeReadIsNotKeptAgain() {
         servedAndFailed("http://a/live.m3u8", PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
-        remembered.keep("http://a/live.m3u8", "http://a/live.m3u8", master)
+        remembered.keep("http://a/live.m3u8", master)
         assertNull(remembered.serve("http://a/live.m3u8"))
 
         servedAndFailed("http://b/live.m3u8", PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED)
-        remembered.keep("http://b/live.m3u8", "http://b/live.m3u8", master)
+        remembered.keep("http://b/live.m3u8", master)
         assertNull(remembered.serve("http://b/live.m3u8"))
     }
 
@@ -127,12 +139,12 @@ class RememberedPlaylistsTest {
         val address = "http://a/live.m3u8"
         servedAndFailed(address, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         // The provider's next answer is kept, and used.
-        remembered.keep(address, address, master)
+        remembered.keep(address, master)
         assertNotNull(remembered.serve(address))
 
         // The same again before a copy of it worked: a copy whose links lead nowhere.
         servedAndFailed(address, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
-        remembered.keep(address, address, master)
+        remembered.keep(address, master)
         assertNull(remembered.serve(address))
     }
 
@@ -140,13 +152,13 @@ class RememberedPlaylistsTest {
     fun aCopyThatWorkedSinceIsLetOffAgain() {
         val address = "http://a/live.m3u8"
         servedAndFailed(address, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
-        remembered.keep(address, address, master)
+        remembered.keep(address, master)
         remembered.newLoad()
         assertNotNull(remembered.serve(address))
         remembered.started()
 
         servedAndFailed(address, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
-        remembered.keep(address, address, master)
+        remembered.keep(address, master)
         assertNotNull(remembered.serve(address))
     }
 
@@ -163,12 +175,12 @@ class RememberedPlaylistsTest {
         errorCode: Int = PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
         heardAfterMs: Long = 0L
     ) {
-        tenMinutes.keep(address, address, master)
+        tenMinutes.keep(address, master)
         now += servedAfterMs
         tenMinutes.newLoad()
         assertNotNull(tenMinutes.serve(address))
         now += heardAfterMs
-        tenMinutes.failed(address, errorCode)
+        tenMinutes.failed(tenMinutes.keyFor(address), errorCode)
         assertFalse(tenMinutes.copyOnTrial())
         assertNull(tenMinutes.serve(address))
     }
@@ -179,10 +191,10 @@ class RememberedPlaylistsTest {
         ranOut(address, servedAfterMs = 8 * 60_000L)
         assertEquals(4 * 60_000L, tenMinutes.maxAgeFor(address))
         // The provider's next answer is kept, and used within the new age only.
-        tenMinutes.keep(address, address, master)
+        tenMinutes.keep(address, master)
         now += 4 * 60_000L
         assertNotNull(tenMinutes.serve(address))
-        tenMinutes.keep(address, address, master)
+        tenMinutes.keep(address, master)
         now += 4 * 60_000L + 1
         assertNull(tenMinutes.serve(address))
         // Other channels keep the 10 min.
@@ -209,12 +221,12 @@ class RememberedPlaylistsTest {
         }
         assertEquals(75_000L, age)
         ranOut(address, servedAfterMs = age)
-        tenMinutes.keep(address, address, master)
+        tenMinutes.keep(address, master)
         assertNull(tenMinutes.serve(address))
 
         // A copy that fails younger than twice the least age is refused at once.
         ranOut("http://b/live.m3u8", servedAfterMs = 2 * RememberedPlaylists.MIN_AGE_MS - 1)
-        tenMinutes.keep("http://b/live.m3u8", "http://b/live.m3u8", master)
+        tenMinutes.keep("http://b/live.m3u8", master)
         assertNull(tenMinutes.serve("http://b/live.m3u8"))
     }
 
@@ -223,15 +235,74 @@ class RememberedPlaylistsTest {
         val address = "http://a/live.m3u8"
         ranOut(address, servedAfterMs = 8 * 60_000L, errorCode = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
         assertEquals(RememberedPlaylists.MAX_AGE_MS, tenMinutes.maxAgeFor(address))
-        tenMinutes.keep(address, address, master)
+        tenMinutes.keep(address, master)
         assertNotNull(tenMinutes.serve(address))
     }
 
     @Test
     fun onlyTheLatestFewAreKept() {
-        for (i in 0..RememberedPlaylists.MAX_PLAYLISTS) remembered.keep("http://a/$i.m3u8", "http://a/$i.m3u8", master)
+        for (i in 0..RememberedPlaylists.MAX_PLAYLISTS) remembered.keep("http://a/$i.m3u8", master)
         assertNull(remembered.serve("http://a/0.m3u8"))
         assertNotNull(remembered.serve("http://a/${RememberedPlaylists.MAX_PLAYLISTS}.m3u8"))
+    }
+
+    @Test
+    fun twoChannelsWithTheSameAddressButDifferentRequestsDoNotShareACopy() {
+        val address = "http://a/live.m3u8"
+        val asA = RememberedPlaylists.identityOf(StreamRequest(address, "PlayerA", emptyMap()))
+        val asB = RememberedPlaylists.identityOf(StreamRequest(address, "PlayerB", mapOf("Referer" to "http://x/")))
+
+        remembered.newLoad(asA)
+        remembered.keep(address, master)
+        assertNotNull(remembered.serve(address))
+
+        // The same address, asked for as B: nothing of A's is served, and B's own answer
+        // is kept under B's key.
+        remembered.newLoad(asB)
+        assertNull(remembered.serve(address))
+        remembered.keep(address, master)
+        assertNotNull(remembered.serve(address))
+
+        // Back and forth: each still serves its own copy.
+        remembered.newLoad(asA)
+        assertNotNull(remembered.serve(address))
+        remembered.newLoad(asB)
+        assertNotNull(remembered.serve(address))
+
+        // A's copy failing for good leaves B's alone.
+        remembered.newLoad(asA)
+        assertNotNull(remembered.serve(address))
+        remembered.refuse(remembered.keyFor(address))
+        remembered.newLoad(asB)
+        assertNotNull(remembered.serve(address))
+        remembered.newLoad(asA)
+        assertNull(remembered.serve(address))
+    }
+
+    @Test
+    fun equivalentRequestsShareACopy() {
+        // Two channels asked for the same way — the same user agent, no headers of their own —
+        // have one identity, so the copy one of them keeps answers the other at its address.
+        val plain = StreamRequest("http://a/live.m3u8", "FluxTV/1", emptyMap())
+        val alsoPlain = StreamRequest("http://other/live.m3u8", "FluxTV/1", emptyMap())
+        assertEquals(RememberedPlaylists.identityOf(plain), RememberedPlaylists.identityOf(alsoPlain))
+
+        remembered.newLoad(RememberedPlaylists.identityOf(plain))
+        remembered.keep("http://a/live.m3u8", master)
+        remembered.newLoad(RememberedPlaylists.identityOf(alsoPlain))
+        assertNotNull(remembered.serve("http://a/live.m3u8"))
+    }
+
+    @Test
+    fun identityOfDistinguishesRequests() {
+        val plain = RememberedPlaylists.identityOf(StreamRequest("http://a/live.m3u8", "FluxTV/1", emptyMap()))
+        val otherUserAgent = RememberedPlaylists.identityOf(StreamRequest("http://a/live.m3u8", "VLC", emptyMap()))
+        val withHeader = RememberedPlaylists.identityOf(StreamRequest("http://a/live.m3u8", "FluxTV/1", mapOf("Referer" to "http://r/")))
+        val otherValue = RememberedPlaylists.identityOf(StreamRequest("http://a/live.m3u8", "FluxTV/1", mapOf("Referer" to "http://s/")))
+        assertNotEquals("", plain)
+        assertNotEquals(plain, otherUserAgent)
+        assertNotEquals(plain, withHeader)
+        assertNotEquals(withHeader, otherValue)
     }
 
     @Test

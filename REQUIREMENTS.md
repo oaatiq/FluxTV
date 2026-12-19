@@ -846,7 +846,9 @@ sections) is met in this implementation.
 - **REQ-PERF-003/004** — single reused player; cached playlist for fast start. An HLS channel opened
   again within 10 min starts from the master playlist it had, for the last 32 (`RememberedPlaylists`);
   one whose copy the provider refused keeps its copies for half the age that one had, and none if
-  that is under a minute. A master playlist lists first the quality the track selector will start
+  that is under a minute. Copies are kept, and served, per request as well as per address: channels
+  that share an address but ask for it with a different user agent or their own headers never hand
+  each other's playlist around. A master playlist lists first the quality the track selector will start
   with (`StartingVariant`, left as it came where that is not certain), so a start does not wait for
   the playlist of a quality it does not play.
 - **REQ-PERF-005/007** — background refresh via WorkManager; UI stays responsive while loading. The

@@ -32,6 +32,11 @@ import kotlin.math.min
  * playlist at all: those channels are opened as before. Nothing is ever asked of a provider that it
  * would not have been asked anyway, so an account allowed one connection at a time is not affected.
  *
+ * A copy is kept, and looked for, under the address asked for and the request it is made with
+ * ([identityOf]): two channels that share an address but send different headers of their own do not
+ * hand each other's master playlist or redirect base around. The headers are part of the key only;
+ * they are never logged or shown.
+ *
  * A copy that does not work is forgotten and the channel is opened again the usual way at once
  * ([FluxPlayerController]); what follows depends on how it failed ([failed]). A provider that
  * refuses what the copy lists has most likely let its links run out: that channel's copies are used
@@ -72,31 +77,50 @@ class RememberedPlaylists(
     @Volatile
     private var onTrial = false
 
-    /** Keeps [bytes], what [address] answered (from [finalAddress]), if it is a master playlist. */
-    fun keep(address: String, finalAddress: String, bytes: ByteArray) {
+    /** The request the current load is made with ([identityOf]): part of every key ([keyOf]). */
+    @Volatile
+    private var identity = ""
+
+    /** The key a copy of [address] is kept and looked up under: the request ([identity]) and the address. */
+    internal fun keyFor(address: String): String = synchronized(this) { keyOf(address) }
+
+    private fun keyOf(address: String): String =
+        if (identity.isEmpty()) address else identity + KEY_SEPARATION + address
+
+    /**
+     * Keeps [bytes], what the request [key] ([keyFor] of the address asked for) answered (from
+     * [finalAddress]), if it is a master playlist.
+     */
+    fun keep(key: String, finalAddress: String, bytes: ByteArray) {
         if (bytes.size > MAX_BYTES || !isMasterPlaylist(bytes)) return
         synchronized(this) {
-            if (address in refused) return
-            kept[address] = Playlist(finalAddress, bytes, clock())
+            if (key in refused) return
+            kept[key] = Playlist(finalAddress, bytes, clock())
         }
     }
 
     /** The copy to answer [address] with, if one is kept and young enough; noted as served. */
     fun serve(address: String): Playlist? = synchronized(this) {
-        val playlist = kept[address] ?: return null
+        val key = keyOf(address)
+        val playlist = kept[key] ?: return null
         val age = clock() - playlist.keptAtMs
-        if (age > (ageLimits[address] ?: maxAgeMs).coerceAtMost(maxAgeMs)) {
-            kept.remove(address)
+        if (age > (ageLimits[key] ?: maxAgeMs).coerceAtMost(maxAgeMs)) {
+            kept.remove(key)
             return null
         }
         // The age now, not when a fault is heard: a request that times out takes seconds to say so.
-        servedThisLoad[address] = age
+        servedThisLoad[key] = age
         onTrial = true
         playlist
     }
 
-    /** A new load is handed to the player: what was served before it is no longer its. */
-    fun newLoad() = synchronized(this) {
+    /**
+     * A new load is handed to the player: what was served before it is no longer its. [identity]
+     * ([identityOf]) is the request the load is made with; a copy kept for another request is not
+     * served to this one ([serve]). Without one, the bare addresses are worked with.
+     */
+    fun newLoad(identity: String = "") = synchronized(this) {
+        this.identity = identity
         servedThisLoad.clear()
         onTrial = false
     }
@@ -111,10 +135,11 @@ class RememberedPlaylists(
     fun copyOnTrial(): Boolean = onTrial
 
     /** Whether the current load was answered from a copy for [address]. */
-    fun servedThisLoad(address: String): Boolean = synchronized(this) { address in servedThisLoad }
+    fun servedThisLoad(address: String): Boolean = synchronized(this) { keyOf(address) in servedThisLoad }
 
     /** How old a copy of [address] may be when it is served. */
-    internal fun maxAgeFor(address: String): Long = synchronized(this) { (ageLimits[address] ?: maxAgeMs).coerceAtMost(maxAgeMs) }
+    internal fun maxAgeFor(address: String): Long =
+        synchronized(this) { (ageLimits[keyOf(address)] ?: maxAgeMs).coerceAtMost(maxAgeMs) }
 
     /** [address]'s copy did not work: it goes, and is not kept again. */
     fun refuse(address: String) = synchronized(this) {
@@ -138,23 +163,23 @@ class RememberedPlaylists(
      *   worked, it is refused after all: a copy whose links lead nowhere would otherwise cost a failed
      *   connection at every return to the channel.
      */
-    fun failed(address: String, errorCode: Int) = synchronized(this) {
-        val servedAge = servedThisLoad[address]
+    fun failed(key: String, errorCode: Int) = synchronized(this) {
+        val servedAge = servedThisLoad[key]
         when {
-            errorCode in CONNECTION_FAULTS && excused.add(address) -> forget(address)
+            errorCode in CONNECTION_FAULTS && excused.add(key) -> forget(key)
             errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && servedAge != null &&
                 servedAge / 2 >= MIN_AGE_MS -> {
-                ageLimits[address] = minOf(servedAge / 2, ageLimits[address] ?: maxAgeMs)
-                forget(address)
+                ageLimits[key] = minOf(servedAge / 2, ageLimits[key] ?: maxAgeMs)
+                forget(key)
             }
-            else -> refuse(address)
+            else -> refuse(key)
         }
     }
 
-    /** [address]'s copy goes, and the current load is no longer on trial. */
-    private fun forget(address: String) {
-        kept.remove(address)
-        servedThisLoad.remove(address)
+    /** [key]'s copy goes, and the current load is no longer on trial. */
+    private fun forget(key: String) {
+        kept.remove(key)
+        servedThisLoad.remove(key)
         onTrial = false
     }
 
@@ -162,6 +187,24 @@ class RememberedPlaylists(
         /** 32 rather than 8, so that going through more than 8 HLS channels before coming back does not push the first ones out. */
         const val MAX_PLAYLISTS = 32
         const val MAX_BYTES = 64 * 1024
+
+        /** Separates the request identity from the address in a key ([keyOf]); never a URI character. */
+        internal const val KEY_SEPARATION = "\u241F"
+
+        /**
+         * The identity of the request made for [stream]: the user agent sent and the headers of its
+         * own, joined, with the address left out. Two requests with the same identity are made the
+         * same way and share copies ([keyOf]); a different user agent or header never does — not
+         * even after the default user agent changes, for the user agent is read as sent. Only
+         * [newLoad] without one (no request known) works on the bare addresses.
+         */
+        fun identityOf(stream: StreamRequest): String {
+            val parts = buildList {
+                add(stream.userAgent)
+                for ((name, value) in stream.headers) add("$name=$value")
+            }
+            return parts.joinToString(KEY_SEPARATION)
+        }
 
         /** A connection that failed or timed out: what [failed] lets off once. */
         private val CONNECTION_FAULTS = setOf(
@@ -246,7 +289,7 @@ class RememberingDataSource(
         ended = false
         if (whole && (length == C.LENGTH_UNSET.toLong() || length <= RememberedPlaylists.MAX_BYTES)) {
             recording = ByteArrayOutputStream()
-            recordingFor = address
+            recordingFor = remembered.keyFor(address)
         }
         return length
     }
