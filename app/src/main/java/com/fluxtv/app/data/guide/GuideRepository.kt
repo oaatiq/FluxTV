@@ -83,6 +83,17 @@ class GuideRepository(
     private val _guide = MutableStateFlow(Guide.EMPTY)
     val guide: StateFlow<Guide> = _guide.asStateFlow()
 
+    /**
+     * [guide] while it was made for [playlistId], and none ([Guide.EMPTY]) while the guide there is
+     * belongs to another playlist: during a switch, the new playlist's channels are on TV before its
+     * guide has been fetched, and Now / Next must wait for the guide of the lineup on TV rather than
+     * read another playlist's.
+     */
+    fun guideFor(playlistId: String?): Guide {
+        val g = _guide.value
+        return if (g.playlistId != null && g.playlistId == playlistId) g else Guide.EMPTY
+    }
+
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 

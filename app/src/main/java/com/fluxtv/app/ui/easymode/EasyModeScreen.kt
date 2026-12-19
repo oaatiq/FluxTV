@@ -65,7 +65,7 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
     val player by vm.controller.activePlayer.collectAsStateWithLifecycle()
     val pausedBySystem by vm.controller.pausedBySystem.collectAsStateWithLifecycle()
     val surfaceGeneration by vm.surfaceGeneration.collectAsStateWithLifecycle()
-    val guide by vm.guide.collectAsStateWithLifecycle()
+    val guide by vm.displayedGuide.collectAsStateWithLifecycle()
     val okHeldSince by vm.okHeldSince.collectAsStateWithLifecycle()
     // Moves on every frame while OK is held: only whether it shows is read here.
     val hold = rememberHoldProgress(okHeldSince)
@@ -135,7 +135,7 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
             val playlist = state.settings.activePlaylist
             val readiness = guideReadiness(
                 guide = guide,
-                playlistId = playlist?.id,
+                playlistId = vm.displayedPlaylistId,
                 loading = guideLoading,
                 problem = guideProblem,
                 hasSource = playlist?.guideUrl?.isNotBlank() == true || namedGuides.isNotEmpty()
@@ -161,6 +161,9 @@ fun EasyModeScreen(state: UiState, vm: AppViewModel, onExit: () -> Unit) {
                     onOpenPlaylists = if (state.switchablePlaylists.isNotEmpty()) vm::openPlaylists else null,
                     // The guide there is, whether or not the rows show it: More only reads it.
                     moreGuide = guide,
+                    // The playlist the channels are from, not the one Settings still holds during a
+                    // switch: More waits for the guide of the lineup on TV, else it says loading.
+                    guidePlaylistId = vm.displayedPlaylistId,
                     guideReadiness = readiness,
                     moreOpen = listMore,
                     onMoreOpenChange = { listMore = it }

@@ -69,17 +69,30 @@ import java.util.Date
  * up per channel, nothing fetched, parsed or kept apart for More. A guide that arrives, or a minute
  * that passes, redraws it where it stands.
  *
+ * [playlistId]: the playlist the channel in focus is from (the lineup on TV). While the guide there is
+ * was made for another playlist — during a switch, before the new one's arrives — nothing is read from
+ * it, and [readiness] says where More stands instead.
+ *
  * Without a programme on now, one card for all five reasons ([GuideGap]): its sign, one heading and
  * one line on why. Every part has a place of its own size, so going from channel to channel, or the
  * guide coming in, changes the words and moves nothing; OK ▶ Watch is at the foot, there for every
  * channel. Only the middle gives way when the largest text leaves it too little room.
  */
 @Composable
-internal fun ChannelMorePanel(channel: Channel, guide: Guide, readiness: GuideReadiness, modifier: Modifier = Modifier) {
+internal fun ChannelMorePanel(
+    channel: Channel,
+    guide: Guide,
+    playlistId: String?,
+    readiness: GuideReadiness,
+    modifier: Modifier = Modifier
+) {
     val now = rememberMinuteClock()
     val more = remember(guide, readiness, channel, now) {
-        val nowNext = if (readiness == GuideReadiness.READY) guide.nowAndNext(channel, now) else null
-        val found = readiness == GuideReadiness.READY && (nowNext != null || guide.programmesFor(channel) != null)
+        // The guide must be this channel's playlist's own ([playlistId], the lineup on TV): More is
+        // fed the guide there is, which during a switch can still be another playlist's.
+        val current = guide.playlistId != null && guide.playlistId == playlistId
+        val nowNext = if (readiness == GuideReadiness.READY && current) guide.nowAndNext(channel, now) else null
+        val found = current && readiness == GuideReadiness.READY && (nowNext != null || guide.programmesFor(channel) != null)
         moreGuideFor(readiness, found, nowNext)
     }
     val name = rememberShownName(channel.name, channel.group)

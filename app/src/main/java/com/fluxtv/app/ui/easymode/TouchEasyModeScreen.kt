@@ -355,7 +355,7 @@ fun TouchEasyModeScreen(
     // Paused either way, the phone shows the same Play button, and Play goes on from there.
     val pausedBySystem = pausedByAndroid || pausedByViewer
     val surfaceGeneration by vm.surfaceGeneration.collectAsStateWithLifecycle()
-    val guide by vm.guide.collectAsStateWithLifecycle()
+    val guide by vm.displayedGuide.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
 
     val browse = remember { BrowseState() }

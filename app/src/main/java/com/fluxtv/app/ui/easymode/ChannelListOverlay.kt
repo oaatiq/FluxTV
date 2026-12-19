@@ -187,6 +187,8 @@ fun ChannelListOverlay(
     onOpenLibrary: ((LibraryKind) -> Unit)? = null,
     onOpenPlaylists: (() -> Unit)? = null,
     moreGuide: Guide? = null,
+    /** The playlist [moreGuide] is looked up for (the channels' own): More's gap messages follow it. */
+    guidePlaylistId: String? = null,
     guideReadiness: GuideReadiness = GuideReadiness.LOADING,
     moreOpen: Boolean = false,
     onMoreOpenChange: (Boolean) -> Unit = {}
@@ -584,6 +586,7 @@ fun ChannelListOverlay(
                     FocusedChannelMore(
                         channel = focusedChannel,
                         guide = moreGuide,
+                        playlistId = guidePlaylistId,
                         readiness = guideReadiness,
                         modifier = Modifier.width(railWidth + RAIL_GAP + categoryWidth).fillMaxHeight()
                     )
@@ -631,9 +634,9 @@ private class ListPlace {
 
 /** More, for the channel [channel] holds: read here, so a move of the focus redraws only More. */
 @Composable
-private fun FocusedChannelMore(channel: State<Channel?>, guide: Guide, readiness: GuideReadiness, modifier: Modifier) {
+private fun FocusedChannelMore(channel: State<Channel?>, guide: Guide, playlistId: String?, readiness: GuideReadiness, modifier: Modifier) {
     val shown = channel.value ?: return
-    ChannelMorePanel(shown, guide, readiness, modifier)
+    ChannelMorePanel(shown, guide, playlistId, readiness, modifier)
 }
 
 /** The longest search kept: longer than any channel name worth typing. */

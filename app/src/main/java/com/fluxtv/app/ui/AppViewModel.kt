@@ -350,6 +350,17 @@ class AppViewModel(
      * [UiState]: the banner and Settings collect it themselves.
      */
     val guide: StateFlow<Guide> get() = container.guideRepository.guide
+
+    /**
+     * [guide], made for the lineup on TV, not for the playlist still in Settings: during a switch the
+     * new channels can be on TV before the settings hold them, and the guide there is belongs to the
+     * old playlist until the new one's arrives. Every Now / Next on TV reads it; while another
+     * playlist's guide stands, it has none, and the banner, list rows and More show placeholders.
+     */
+    val displayedGuide: StateFlow<Guide> get() = container.displayedGuide
+
+    /** The playlist the channels on TV are from, which during a switch can be ahead of Settings. */
+    val displayedPlaylistId: String? get() = container.channelRepository.playlistId
     val guideLoading: StateFlow<Boolean> get() = container.guideRepository.loading
     val guideProblem: StateFlow<String?> get() = container.guideRepository.problem
 
@@ -911,7 +922,9 @@ class AppViewModel(
         bannerJob?.cancel()
         bannerJob = viewModelScope.launch {
             delay(BANNER_MS)
-            val hasGuide = container.guideRepository.guide.value.nowAndNext(channel, System.currentTimeMillis()) != null
+            // Only the guide of the lineup on TV: another playlist's, still there during a switch,
+            // must not read as this channel's Now / Next, nor keep the banner on screen longer.
+            val hasGuide = container.displayedGuide.value.nowAndNext(channel, System.currentTimeMillis()) != null
             if (hasGuide) delay(BANNER_WITH_GUIDE_MS - BANNER_MS)
             _state.update { it.copy(showInfoBanner = false) }
         }

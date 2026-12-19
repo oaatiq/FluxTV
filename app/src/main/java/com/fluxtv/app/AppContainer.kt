@@ -13,9 +13,17 @@ import com.fluxtv.app.data.library.WatchProgressStore
 import com.fluxtv.app.data.xtream.CatalogueStore
 import com.fluxtv.app.data.xtream.XtreamClient
 import com.fluxtv.app.data.xtream.XtreamLibrary
+import com.fluxtv.app.data.guide.Guide
 import com.fluxtv.app.playback.FluxPlayerController
 import com.fluxtv.app.playback.NetworkMonitor
 import com.fluxtv.app.update.UpdateManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import okhttp3.OkHttpClient
 import java.io.File
 
@@ -69,6 +77,23 @@ class AppContainer(context: Context) {
         log = { message -> diagnosticsStore.append(DiagnosticsEvent(System.currentTimeMillis(), null, "playlist", message)) }
     )
     val guideRepository = GuideRepository(appContext) { httpClient }
+
+    /**
+     * The guide of the lineup on TV: [GuideRepository.guide] only while it was made for the playlist
+     * the channels are from, and none while another playlist's stands — during a switch, the new
+     * channels can be on TV before the guide there is has been replaced, and every Now / Next on TV
+     * must then wait for the new one's rather than read the old one's.
+     *
+     * Keyed on the channels in use: they are put in place with [ChannelRepository.playlistId] under
+     * one lock, so the emissions of this flow mark each line-up exactly.
+     */
+    val displayedGuide: StateFlow<Guide> = channelRepository.channels
+        .map { guideRepository.guideFor(channelRepository.playlistId) }
+        .stateIn(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            started = SharingStarted.Eagerly,
+            initialValue = Guide.EMPTY
+        )
     val networkMonitor = NetworkMonitor(appContext).apply {
         // A network that came back, or another one in place of it (a phone's Wi-Fi gone, its mobile
         // data taking over): the idle connections kept for the next request are on the network that

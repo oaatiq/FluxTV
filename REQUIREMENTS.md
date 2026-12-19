@@ -352,7 +352,10 @@ sections) is met in this implementation.
   `ProgrammeLine`) from `data/guide/Guide.kt` (`Guide.nowAndNext`). Two lines only, no guide grid
   (§26). The banner stays 7 s when it has them (`AppViewModel.showBanner`); the Info / Guide key or ▶
   on the picture (`MainActivity`, `toggleChannelInfo`) and choosing the channel already playing show
-  it again.
+  it again. Now / Next is only read from a guide made for the playlist the channels on TV are from
+  (`GuideRepository.guideFor`, `AppViewModel.displayedGuide`): while another playlist's guide still
+  stands during a switch, the banner, list rows and More show placeholders until the new playlist's
+  guide arrives.
 - **Now in the channel list** — `ChannelListOverlay` gives each row on screen its current programme
   (`Guide.nowAndNext`, looked up once a minute); `ChannelRow` writes it smaller and grey after the
   name on the same line, so rows keep their height and the name is never cut short for it. Settings →
