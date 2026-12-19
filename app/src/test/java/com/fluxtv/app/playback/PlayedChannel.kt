@@ -9,9 +9,16 @@ import android.view.Surface
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import com.fluxtv.app.data.cache.DiagnosticsStore
 import com.fluxtv.app.data.model.Channel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -24,6 +31,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.MediaCodecInfoBuilder
 import org.robolectric.shadows.ShadowMediaCodec
 import org.robolectric.shadows.ShadowMediaCodecList
+import java.io.IOException
 import java.time.Duration
 import java.util.Collections
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -31,9 +39,9 @@ import java.util.concurrent.ConcurrentLinkedQueue
 /**
  * A channel of a provider on this machine, played by the app's own player: the real
  * [FluxPlayerController] and Media3, over real connections, with a decoder that stands in for the
- * TV's (the picture alone: there is none for the sound). The clock is the test's: it stands still
- * while the provider is asked something, so that a busy build machine does not run out the app's own
- * timeouts, and [run] turns it.
+ * TV's (the picture alone: there is none for the sound). The clock is the test's: [run] turns it, and
+ * it stands still while the player is at work ([settle]), so that a busy build machine, which takes
+ * longer over that, does not run out the app's own timeouts or the test's.
  */
 internal class PlayedChannel(private val path: String) : AutoCloseable {
 
@@ -70,6 +78,10 @@ internal class PlayedChannel(private val path: String) : AutoCloseable {
     private var shownOn: Player? = null
     private val surfaces = ArrayList<Surface>()
 
+    /** What the player there is now loads; none of an earlier one's, which may end unsaid. */
+    private var loads = Loads()
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
+
     val controller: FluxPlayerController
 
     init {
@@ -90,6 +102,10 @@ internal class PlayedChannel(private val path: String) : AutoCloseable {
         }
         server.start()
         controller = FluxPlayerController(context, store, NetworkMonitor(context)) { client }
+        // At once, and not at the next step: a new player's first load is the one that takes longest.
+        scope.launch {
+            controller.activePlayer.collect { player -> loads = Loads().also { player?.addAnalyticsListener(it) } }
+        }
     }
 
     /** The test's clock, from 0. */
@@ -136,15 +152,58 @@ internal class PlayedChannel(private val path: String) : AutoCloseable {
     /** For a failed check: what the provider was asked, and the history. */
     fun told(): String = "asked: ${asked.joinToString { (at, answer) -> "${at / 1000.0} s $answer" }}\n" + history.joinToString("\n")
 
-    /** Waits for what the last step set off: the player's own thread, and the requests on their way. */
+    /** Waits for all that the last step set off, however long this machine takes over it. */
     private fun settle() {
-        val giveUpAt = System.nanoTime() + 2_000_000_000L
-        do {
+        val giveUpAt = System.nanoTime() + 10_000_000_000L
+        while (true) {
             showOnScreen()
-            Thread.sleep(1)
             controller.player?.let { shadowOf((it as ExoPlayer).playbackLooper).idle() }
             main.idle()
-        } while (client.dispatcher.runningCallsCount() > 0 && System.nanoTime() < giveUpAt)
+            if (!atWork() || System.nanoTime() > giveUpAt) return
+            Thread.sleep(1)
+        }
+    }
+
+    /**
+     * Whether what the last step set off still goes on: a load, from the request to the player having
+     * dealt with the answer, or a thread of the player, its decoder or the app that is not waiting for
+     * its next piece of work.
+     */
+    private fun atWork(): Boolean {
+        if (loads.any || client.dispatcher.runningCallsCount() > 0) return true
+        val threads = arrayOfNulls<Thread>(Thread.activeCount() + 16)
+        return (0 until Thread.enumerate(threads)).mapNotNull { threads[it] }.any { thread ->
+            WORKERS.any(thread.name::startsWith) &&
+                (thread.state == Thread.State.RUNNABLE || thread.state == Thread.State.BLOCKED)
+        }
+    }
+
+    /** What one player loads, as it tells its listeners: on the main thread, like all else here. */
+    private class Loads : AnalyticsListener {
+        private val running = HashSet<Long>()
+        val any: Boolean get() = running.isNotEmpty()
+
+        override fun onLoadStarted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
+            running += loadEventInfo.loadTaskId
+        }
+
+        override fun onLoadCompleted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
+            running -= loadEventInfo.loadTaskId
+        }
+
+        override fun onLoadCanceled(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
+            running -= loadEventInfo.loadTaskId
+        }
+
+        override fun onLoadError(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData,
+            error: IOException,
+            wasCanceled: Boolean
+        ) {
+            running -= loadEventInfo.loadTaskId
+        }
     }
 
     /** The video view: each new player gets a surface of its own. */
@@ -172,6 +231,7 @@ internal class PlayedChannel(private val path: String) : AutoCloseable {
     }
 
     override fun close() {
+        scope.cancel()
         controller.release()
         surfaces.forEach { it.release() }
         ShadowMediaCodec.clearCodecs()
@@ -184,5 +244,8 @@ internal class PlayedChannel(private val path: String) : AutoCloseable {
         const val DECODER = "test.avc.decoder"
         const val PIECE = "/piece"
         const val PIECE_MS = 5_000L
+
+        /** How the threads' names begin that the player, its decoder and the app work on. */
+        val WORKERS = listOf("ExoPlayer:", "MotionTV:", "DefaultDispatcher-worker")
     }
 }

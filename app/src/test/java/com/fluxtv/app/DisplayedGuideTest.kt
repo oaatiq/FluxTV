@@ -68,9 +68,9 @@ class DisplayedGuideTest {
         channelRepository.channels.value.firstOrNull { it.name == channel }
             ?.let { guide.nowAndNext(it, System.currentTimeMillis())?.now?.title }
 
-    /** Waits for TV to show [title] on [channel]: the guide is worked out on another thread. */
+    /** Waits for TV to show [title] on [channel]: the guide is worked out on another thread, slowly on a busy machine. */
     private suspend fun AppContainer.assertShows(title: String?, channel: String, message: String) {
-        withTimeoutOrNull(3_000L) { displayedGuide.first { titleOf(channel, it) == title } }
+        withTimeoutOrNull(20_000L) { displayedGuide.first { titleOf(channel, it) == title } }
         assertEquals(message, title, titleOf(channel, displayedGuide.value))
     }
 

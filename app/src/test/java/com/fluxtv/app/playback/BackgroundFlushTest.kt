@@ -155,7 +155,10 @@ class BackgroundFlushTest {
         val adapter = BackgroundFlushAdapter(codec, flusher, "OMX.MS.AVC.Decoder", { name, anyway -> told += name to anyway }, slowFlushMs = 100)
         adapter.flush()
         val next = thread { adapter.dequeueInputBufferIndex() }
-        next.join(400)
+        // After 100 ms, or however long a busy machine takes over them.
+        val giveUpAt = System.nanoTime() + 10_000_000_000L
+        while (told.isEmpty() && System.nanoTime() < giveUpAt) Thread.sleep(5)
+        next.join(300)
         assertTrue("the decoder is not used before its flush ends", next.isAlive)
         assertEquals("told once", listOf("OMX.MS.AVC.Decoder" to false), told.toList())
         codec.letFlushEnd.countDown()
