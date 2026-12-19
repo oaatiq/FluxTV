@@ -247,6 +247,24 @@ class RememberedPlaylistsTest {
     }
 
     @Test
+    fun refusalRecordsAreCappedByRecency() {
+        val address = "http://a/live.m3u8"
+        remembered.newLoad()
+        remembered.keep(address, master)
+        remembered.newLoad()
+        assertNotNull(remembered.serve(address))
+        remembered.failed(remembered.keyFor(address), PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        remembered.keep(address, master)
+        assertNull(remembered.serve(address))  // refused: not kept again
+
+        // Records beyond the cap give way, the most recently heard of kept: the address is
+        // opened the usual way again, at the cost of one start.
+        for (i in 0 until RememberedPlaylists.MAX_RECORDS) remembered.refuse(remembered.keyFor("http://r/$i.m3u8"))
+        remembered.keep(address, master)
+        assertNotNull(remembered.serve(address))
+    }
+
+    @Test
     fun twoChannelsWithTheSameAddressButDifferentRequestsDoNotShareACopy() {
         val address = "http://a/live.m3u8"
         val asA = RememberedPlaylists.identityOf(StreamRequest(address, "PlayerA", emptyMap()))

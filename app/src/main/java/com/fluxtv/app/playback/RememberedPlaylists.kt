@@ -61,14 +61,14 @@ class RememberedPlaylists(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Playlist>) = size > MAX_PLAYLISTS
     }
 
-    /** Addresses whose copy did not work: never kept again while FluxTV runs. */
-    private val refused = HashSet<String>()
+    /** Addresses whose copy did not work: not kept again while FluxTV runs, at most [MAX_RECORDS] of them by recency. */
+    private val refused = RecencyCappedSet(MAX_RECORDS)
 
     /** Addresses whose copy was let off for a connection that failed, and has not worked since ([failed]). */
-    private val excused = HashSet<String>()
+    private val excused = RecencyCappedSet(MAX_RECORDS)
 
     /** How old a copy of these addresses may be, where one ran out younger than [maxAgeMs] ([failed]). */
-    private val ageLimits = HashMap<String, Long>()
+    private val ageLimits = RecencyCappedMap(MAX_RECORDS)
 
     /** The addresses answered from a copy since [newLoad], with how old the copy was when it was served. */
     private val servedThisLoad = HashMap<String, Long>()
@@ -187,6 +187,12 @@ class RememberedPlaylists(
         /** 32 rather than 8, so that going through more than 8 HLS channels before coming back does not push the first ones out. */
         const val MAX_PLAYLISTS = 32
         const val MAX_BYTES = 64 * 1024
+
+        /**
+         * How many refused, excused and age-limited addresses are remembered at most, the most recently
+         * heard of: an address squeezed out is opened the usual way again, at the cost of one start.
+         */
+        internal const val MAX_RECORDS = 256
 
         /** Separates the request identity from the address in a key ([keyOf]); never a URI character. */
         internal const val KEY_SEPARATION = "\u241F"

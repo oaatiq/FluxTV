@@ -139,10 +139,10 @@ class FluxPlayerController(
     private var loadAsHls = false
 
     /** Addresses that played as HLS: opened that way from the start, until FluxTV is closed. */
-    private val knownHls = HashSet<String>()
+    private val knownHls = RecencyCappedSet(FORMAT_HINTS_MAX)
 
     /** ".m3u" addresses that turned out not to be HLS: opened as they are from the start. */
-    private val knownPlain = HashSet<String>()
+    private val knownPlain = RecencyCappedSet(FORMAT_HINTS_MAX)
 
     /**
      * What addresses that do not look it turned out to be, kept across starts of FluxTV: a channel's
@@ -2438,6 +2438,13 @@ class FluxPlayerController(
     }
 
     private companion object {
+        /**
+         * How many "plays as HLS" / "plays as it is" hints are kept at most, the most recently used:
+         * the stream in play and the channels returned to stay, addresses no longer asked about make
+         * room (MTV-030). One squeezed out costs only its next start's first try.
+         */
+        private const val FORMAT_HINTS_MAX = 256
+
         /**
          * Live channels play at their own pace, never faster or slower. Left to itself, Media3 keeps
          * a live DASH channel (and an HLS one whose playlist sets a hold-back) at a set distance

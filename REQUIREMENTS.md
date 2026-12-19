@@ -864,6 +864,9 @@ sections) is met in this implementation.
   start-up refresh waits for the first channel to play, and is skipped while the cache is fresh.
 - **REQ-PERF-006/008** — virtualised lists, sorted and grouped off the main thread; one player
   instance, and the video view detached from it when it leaves the screen, avoid leak/stutter growth.
+  The start-up format hints (which channels play as HLS) and the refusal and age records that go
+  with them are capped by recency too: at most 256 each, so a long session cannot grow them
+  without bound.
 
 ## 19. Device adaptability
 - **REQ-DEV-001/002** — ExoPlayer/track selector use device capabilities and degrade gracefully.
