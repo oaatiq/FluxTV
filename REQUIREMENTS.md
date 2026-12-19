@@ -830,7 +830,8 @@ sections) is met in this implementation.
   the channel has played, and a refusal of it tries no other quality the playlist lists; once the
   channel plays, a playlist update missing for a moment is waited out by Media3 as before. Behind the
   screen FluxTV keeps healing on its own, one try every 30 s for as long as the channel is on
-  screen (`scheduleHealRound`): each try builds a new player and opens new connections, whatever
+  screen, whatever each try fails with (`scheduleHealRound`): each try builds a new player and
+  opens new connections, whatever
   Android says about the network (an HTTP answer counts as proof the network works); a channel that
   keeps being refused or not found has the playlist reloaded, at most every 30 min, and a new
   address in it is tried at once; a decoder that would not start, or failed mid-stream, is tried

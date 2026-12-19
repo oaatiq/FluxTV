@@ -32,6 +32,17 @@ class RecoveryPolicy(
     }
 
     /**
+     * Parks the quick budget while background healing is the active phase: a round that fails is
+     * scheduled as the background's own next round, not as a new series of quick retries, however
+     * the failure is classed (MTV-022). One try every 30 s stays the cadence until something meant
+     * to restore the budget does ([reset]): a new tune, the Viewer's Try again, the network coming
+     * back, or playback stable again for a while.
+     */
+    fun parkForHealing() {
+        attempt = maxAttempts
+    }
+
+    /**
      * Whether a quick retry is left for a channel that failed with [problem]; [answered]: the
      * provider said so with an HTTP status.
      */

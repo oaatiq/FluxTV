@@ -68,4 +68,25 @@ class RecoveryPolicyTest {
         policy.reset()
         assertTrue(policy.canRetry(PlaybackProblem.GONE))
     }
+
+    @Test
+    fun aHealingPhaseKeepsNoQuickRetriesWhicheverProblemFollows() {
+        // Three 503s spend the answered budget; the background's first round then failing as a
+        // refusal (403, a larger allowance) must not reopen quick retries (MTV-022).
+        val policy = RecoveryPolicy()
+        repeat(2) { policy.nextDelayMs() }
+        assertFalse(policy.canRetry(PlaybackProblem.UNAVAILABLE, answered = true))
+        policy.parkForHealing()
+        assertFalse(policy.canRetry(PlaybackProblem.REFUSED))
+        assertFalse(policy.canRetry(PlaybackProblem.REFUSED, answered = true))
+        assertFalse(policy.canRetry(PlaybackProblem.CONNECTION))
+        assertFalse(policy.canRetry(PlaybackProblem.CONNECTION, answered = true))
+        assertFalse(policy.canRetry(PlaybackProblem.GONE))
+        assertFalse(policy.canRetry(PlaybackProblem.STREAM))
+        assertFalse(policy.canRetry(PlaybackProblem.UNAVAILABLE, answered = true))
+        // Only a reset that means to restore the budget does: a new tune, Try again, the network
+        // back, or playback stable again for a while.
+        policy.reset()
+        assertTrue(policy.canRetry(PlaybackProblem.REFUSED))
+    }
 }

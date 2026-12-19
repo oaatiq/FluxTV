@@ -1139,6 +1139,9 @@ class FluxPlayerController(
      * reloaded too, in case it moved.
      */
     private fun failAndKeepTrying(message: String, reason: String, problem: PlaybackProblem) {
+        // Healing is the active phase from here on: no failure of a round may reopen the quick
+        // retries, not even one classed under a problem with a larger allowance (MTV-022).
+        recovery.parkForHealing()
         updateStatus(PlaybackPhase.FAILED, message, prompt = true, problem = problem)
         if (problem.notOn) markNotOn(currentChannel, notOn = true)
         when {
