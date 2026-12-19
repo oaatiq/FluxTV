@@ -761,8 +761,9 @@ class AppViewModel(
      * tried again then too.
      *
      * A playlist switch hands over its channels and its guide links one after the other, so for a
-     * moment the new playlist looks as if it had the old one's guide. A guide download cannot be
-     * stopped once it runs, so a change is only acted on once nothing else has changed for a moment.
+     * moment the new playlist looks as if it had the old one's guide. A change is only acted on once
+     * nothing else has changed for a moment; should a download still be running then, stopping it
+     * leaves neither a half-read guide nor a late one in place of the guide there is.
      */
     private fun keepGuideCurrent() {
         if (guideJob != null) return

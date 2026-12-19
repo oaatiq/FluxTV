@@ -10,10 +10,15 @@ import com.fluxtv.app.data.cache.commitAtomic
 import com.fluxtv.app.data.model.Channel
 import com.fluxtv.app.util.atBackgroundPriority
 import com.fluxtv.app.util.localFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -22,16 +27,20 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
+import kotlin.coroutines.coroutineContext
 
 @Serializable
 private class CachedGuideChannel(val keys: List<String>, val programmes: List<Programme>)
@@ -158,7 +167,12 @@ class GuideRepository(
         }
     }
 
-    private fun load(sources: List<String>, playlistId: String?, channels: List<Channel>, userAgent: String): GuideOutcome {
+    private suspend fun load(
+        sources: List<String>,
+        playlistId: String?,
+        channels: List<Channel>,
+        userAgent: String
+    ): GuideOutcome {
         val wanted = HashSet<String>(channels.size * 3)
         for (c in channels) wanted.addAll(Guide.keysOf(c))
         val now = System.currentTimeMillis()
@@ -204,6 +218,11 @@ class GuideRepository(
                     all.clear()
                     failure = tooLarge()
                     break
+                } catch (e: CancellationException) {
+                    // The refresh was stopped (a change of playlist, say): neither this guide nor the
+                    // one there is is touched, and the caller is told rather than it counting as
+                    // a failure to fetch again.
+                    throw e
                 } catch (e: Exception) {
                     failure = failure ?: GuideOutcome.Failed(
                         "The $thisDevice could not open the programme guide. Check its link and the internet connection.",
@@ -232,7 +251,8 @@ class GuideRepository(
 
             // Read whole, it is put in order to be looked up, which takes memory again: none left
             // for that is the same as none left to read it. The guide there is stays then, as when
-            // every guide failed.
+            // every guide failed. Stopped after reading: the guide is not published, nor saved.
+            coroutineContext.ensureActive()
             try {
                 allocating(KEPT)
                 val wantedHashes = wanted.map { it.hashCode() }.distinct().sorted().toIntArray()
@@ -252,17 +272,62 @@ class GuideRepository(
     }
 
     /** Opens [source] (a link, or a file on the TV), unpacking it when it is gzipped (".xml.gz"). */
-    private fun <T> open(source: String, userAgent: String, read: (InputStream) -> T): T {
+    private suspend fun <T> open(source: String, userAgent: String, read: (InputStream) -> T): T {
         // A drive-letter path ("C:\tv.xml") is a file too; only the JVM's tests write those.
         if (source.startsWith("/") || source.startsWith("file:") || source.length > 2 && source[1] == ':') {
             return FileInputStream(localFile(source)).use { read(unpacked(it)) }
         }
-        val request = Request.Builder().url(source).header("User-Agent", userAgent).build()
-        client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) throw GuideHttpException(resp.code)
-            val body = resp.body ?: throw GuideHttpException(resp.code)
-            return body.byteStream().use { read(unpacked(it)) }
+        // Enqueued, not executed: OkHttp's execute() blocks on and does not stop when the refresh's
+        // coroutine is cancelled, while the call here is stopped the moment that happens — before it
+        // has the connection, in it, or reading the body, which the stream below also watches for.
+        val call = client.newCall(Request.Builder().url(source).header("User-Agent", userAgent).build())
+        val resp = suspendCancellableCoroutine { cont ->
+            call.enqueue(object : okhttp3.Callback {
+                override fun onResponse(c: Call, response: Response) {
+                    if (cont.isActive) cont.resumeWith(Result.success(response))
+                    else response.close()
+                }
+                override fun onFailure(c: Call, e: java.io.IOException) {
+                    if (cont.isActive) cont.resumeWith(Result.failure(e))
+                }
+            })
+            cont.invokeOnCancellation { call.cancel() }
         }
+        resp.use { response ->
+            if (!response.isSuccessful) throw GuideHttpException(response.code)
+            val body = response.body ?: throw GuideHttpException(response.code)
+            return body.byteStream().use { read(unpacked(CancellingStream(it, coroutineContext.job))) }
+        }
+    }
+
+    /**
+     * A stream that stops reading once [job] is cancelled, as the refresh's coroutine is when
+     * a change of playlist arrives while the guide is being fetched. OkHttp would go on to the end
+     * over the connection it holds; the reader gives up at once instead, and closing the stream
+     * stops the call.
+     */
+    private class CancellingStream(private val stream: InputStream, private val job: Job?) :
+        FilterInputStream(stream) {
+
+        private fun check() {
+            if (job != null && job.isCancelled) {
+                close()
+                throw StreamCancelledException()
+            }
+        }
+
+        override fun read(): Int {
+            check()
+            return super.read()
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            check()
+            return super.read(b, off, len)
+        }
+
+        /** Read as an error the reader keeps what it read from: a stopped guide is a broken-off one. */
+        private class StreamCancelledException : java.io.IOException("stopped")
     }
 
     /** [stream] as it is, or ungzipped when it starts as a gzip file does. */
